@@ -191,7 +191,14 @@ fn ls(args: &JsonArgs) -> Result<i32> {
                 r.name.to_string(),
                 r.backend.to_string(),
                 view::or_dash(r.address.as_deref().unwrap_or_default()),
-                ui::dim(&view::or_dash(&r.chains.join(", "))),
+                match r.chains.as_slice() {
+                    [] => ui::dim("-"),
+                    chains => chains
+                        .iter()
+                        .map(|chain| ui::chain_name(config, chain))
+                        .collect::<Vec<_>>()
+                        .join(&ui::dim(", ")),
+                },
             ]
         })
         .collect();

@@ -268,6 +268,9 @@ address = "0x…"
 
 [addresses.myrouter]
 base = "0x…"
+
+[ui]
+banner = true                           # exec names the chain on stderr first (terminal only)
 ```
 
 `${NAME}` resolves from the built-ins (`${CHAIN_ID}`, `${CHAIN}`), then the
@@ -277,6 +280,11 @@ an error. A nested `chainz exec` never inherits the outer chain's keys.
 Writing a URL with a known API key (Infura, Alchemy) or a credential
 header moves the secret into a variable and says so; `doctor --fix` does
 the same for what is already there.
+
+On a terminal chainz draws more than it does into a pipe: every chain in
+its own colour, recorded health as sparklines and bars, endpoints racing
+while `doctor CHAIN` probes them. None of it reaches a pipe, a file or
+`--json`, and `NO_COLOR` removes the colour.
 
 ## Scripting
 

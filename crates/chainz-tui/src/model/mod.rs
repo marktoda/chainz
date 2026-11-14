@@ -13,7 +13,7 @@ mod update;
 
 use std::collections::VecDeque;
 
-pub use state::{ChainState, EndpointState, State};
+pub use state::{ChainState, EndpointState, PULSE_MS, State};
 pub use status::{EndpointStatus, PROBE_EVERY_MS, Status};
 pub use traffic::{FEED_CAP, FeedItem, GatewayChain, TrafficRow, TrafficSnapshot, TrafficWindow};
 pub use update::{Fault, FaultClass, GatewayInfo, Head, Holding, Refresh, Sheet, Update, Via};

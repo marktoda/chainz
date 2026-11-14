@@ -41,6 +41,9 @@ pub type ShellFn = Box<dyn FnMut(&str) -> std::io::Result<()>>;
 const POLL: Duration = Duration::from_millis(50);
 /// Redraw at least this often, so ages keep counting.
 const TICK: Duration = Duration::from_secs(1);
+/// And this often while a new block's pulse is showing, so it fades on
+/// time.
+const PULSE_TICK: Duration = Duration::from_millis(120);
 /// With no key pressed for this long, heads are polled at the slowest pace
 /// and endpoints are not probed until the next key: a dashboard left open
 /// should cost little.
@@ -364,6 +367,7 @@ pub(crate) fn run(
 
     let mut drawn = Instant::now();
     let mut dirty = false;
+    let mut pulsed = false;
     let mut last_key = Instant::now();
     let code = 'ui: loop {
         let signal = quit.load(Ordering::SeqCst);
@@ -399,7 +403,12 @@ pub(crate) fn run(
         // The focus follows the tab, the selection and the chain list.
         dash.sync_focus();
         dirty |= dash.app.expire(now_ms());
-        if dirty || drawn.elapsed() >= TICK {
+        let now = now_ms();
+        let pulsing = dash.state.chains.iter().any(|c| c.pulse_age(now).is_some());
+        // One more frame after the last pulse ends puts the cell back.
+        let tick = if pulsing || pulsed { PULSE_TICK } else { TICK };
+        pulsed = pulsing;
+        if dirty || drawn.elapsed() >= tick {
             screen.draw(Ctx::now(&dash.app, &dash.state, theme))?;
             drawn = Instant::now();
             dirty = false;

@@ -49,11 +49,21 @@ fn row(r: &ChainRow, t: Theme) -> Vec<Cell> {
     };
     let head = chain.head.as_ref();
     let samples: Vec<Option<u32>> = chain.samples.iter().copied().collect();
+    // A block that just landed pulses in the chain's colour.
+    let head_style = match r.pulse_age_ms {
+        Some(age) if t.colored() => t.pulse(chain.info.id, age),
+        _ => live,
+    };
+    let name = if t.colored() {
+        Cell::new("◆ ", t.chain(chain.info.id)).then(chain.info.name.clone(), t.text())
+    } else {
+        Cell::new(chain.info.name.clone(), t.text())
+    };
     vec![
-        Cell::new(chain.info.name.clone(), t.text()),
+        name,
         Cell::new(chain.info.id.to_string(), t.dim()),
         match head {
-            Some(h) => Cell::new(core_fmt::group(h.number), live),
+            Some(h) => Cell::new(core_fmt::group(h.number), head_style),
             None if chain.fault.is_some() => blank(),
             None => Cell::new("…", t.faint()),
         },
@@ -137,7 +147,7 @@ pub(crate) fn body(ctx: Ctx) -> Body {
         };
     }
     let mut grid = Grid::new(vec![
-        Col::new("CHAIN").max(14),
+        Col::new("CHAIN").max(16),
         Col::new("ID").drop(6),
         Col::new("HEAD").right(),
         Col::new("AGE").right().drop(1),

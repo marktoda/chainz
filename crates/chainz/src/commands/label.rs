@@ -206,7 +206,7 @@ fn ls(args: &LabelLsArgs) -> Result<i32> {
             let note = if r.shadowed { " (shadowed)" } else { "" };
             [
                 format!("@{}", r.name),
-                r.scope.clone(),
+                ui::chain_name(config, &r.scope),
                 r.address.to_string(),
                 ui::dim(&format!("{}{note}", r.source)),
             ]

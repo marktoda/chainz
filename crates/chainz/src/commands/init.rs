@@ -38,6 +38,9 @@ pub fn run() -> Result<i32> {
         return Ok(0);
     }
     let mut chainz = open()?;
+    if ui::rich() {
+        println!("{}", ui::wordmark());
+    }
     println!("{}", ui::section("Chains"));
     add_chains(&mut chainz, ask, &mut chain::add_to)?;
     println!("{}", ui::section("Signer"));

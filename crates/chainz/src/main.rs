@@ -9,6 +9,7 @@
 mod cli;
 mod commands;
 mod complete;
+mod live;
 mod load;
 mod net;
 mod probe;

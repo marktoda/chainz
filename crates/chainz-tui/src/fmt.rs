@@ -97,27 +97,7 @@ pub fn truncate(s: &str, max: usize) -> String {
     format!("{}…", cut(s, max - 1))
 }
 
-const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-
-/// One sparkline glyph per sample (the last `width` of them); `None`
-/// samples (failures) come back as `None` so the caller can style them.
-///
-/// The scale runs from the smallest sample to at least 2.5× it, so a steady
-/// endpoint draws flat and only real spikes stand out.
-pub fn sparkline(samples: &[Option<u32>], width: usize) -> Vec<Option<char>> {
-    let tail = &samples[samples.len().saturating_sub(width)..];
-    let ok = tail.iter().flatten().copied();
-    let lo = f64::from(ok.clone().min().unwrap_or(0));
-    let hi = f64::from(ok.max().unwrap_or(0)).max(lo * 2.5).max(lo + 1.0);
-    tail.iter()
-        .map(|s| {
-            s.map(|v| {
-                let level = ((f64::from(v) - lo) / (hi - lo) * 7.0).round();
-                BARS[(level as usize).min(7)]
-            })
-        })
-        .collect()
-}
+pub use chainz_core::fmt::sparkline;
 
 #[cfg(test)]
 mod tests {

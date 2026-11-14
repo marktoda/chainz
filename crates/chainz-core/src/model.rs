@@ -35,6 +35,20 @@ pub struct Config {
     /// User labels: label name → chain name (or `"*"`) → address.
     #[serde(default)]
     pub addresses: IndexMap<String, IndexMap<String, String>>,
+    /// How chainz presents itself on a terminal.
+    #[serde(default)]
+    pub ui: Ui,
+}
+
+/// The `[ui]` table: presentation choices. None changes what a command
+/// does, or anything a pipe or a script reads.
+#[derive(Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ui {
+    /// `exec` prints one line naming the chain, endpoint and wallet
+    /// before the command runs, when stderr is a terminal.
+    #[serde(default)]
+    pub banner: bool,
 }
 
 /// One chain, keyed by its short name in [`Config::chains`].
@@ -1017,6 +1031,15 @@ address = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf"
             assert!(!debug.contains(secret), "{debug}");
         }
         assert!(debug.contains("x-secret"));
+    }
+
+    #[test]
+    fn the_ui_table_is_optional_and_strict() {
+        assert!(!Config::parse("version = 2\n").unwrap().ui.banner);
+        let on = Config::parse("version = 2\n[ui]\nbanner = true\n").unwrap();
+        assert!(on.ui.banner);
+        let err = Config::parse("version = 2\n[ui]\nbaner = true\n").unwrap_err();
+        assert!(err.to_string().contains("baner"), "{err}");
     }
 
     #[test]

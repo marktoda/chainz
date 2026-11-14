@@ -79,6 +79,11 @@ pub fn exec(args: &ExecArgs) -> Result<i32> {
     let mut command = std::process::Command::new(&argv[0].value);
     command.args(argv[1..].iter().map(|a| &a.value));
     exports(&ctx)?.apply(&mut command)?;
+    // Opt-in (`[ui] banner = true`), and only for a person: a script's
+    // stderr stays the command's own.
+    if chainz.config().ui.banner && std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+        eprintln!("{}", ui::banner(&ctx.explain()));
+    }
     run(command, &argv[0].display)
 }
 
@@ -162,16 +167,20 @@ fn shell(chainz: &Chainz, mut ctx: Context, explain_only: bool) -> Result<i32> {
     ctx.unlock_key(chainz, &SystemKeyBackend, &crate::prompt::Terminal)?;
     let exports = exports(&ctx)?;
     eprintln!(
-        "{}",
-        ui::item(&format!("entering {} shell — ctrl-d to exit", ctx.chain()))
+        "{} {}",
+        ui::banner(&ctx.explain()),
+        ui::dim(&format!(
+            "· entering {} shell — ctrl-d to exit",
+            ctx.chain()
+        ))
     );
     let mut command = std::process::Command::new(&shell);
     exports.apply(&mut command)?;
     command.env(
         "PS1",
         format!(
-            "(⛓ {}) {}",
-            ctx.chain(),
+            "{} {}",
+            prompt_tag(&shell, ctx.chain(), ctx.chain_id()),
             std::env::var("PS1").unwrap_or_default()
         ),
     );
@@ -180,6 +189,22 @@ fn shell(chainz: &Chainz, mut ctx: Context, explain_only: bool) -> Result<i32> {
         .map_err(|error| spawn_error(&shell, &error))?;
     eprintln!("{}", ui::dim(&format!("left {} shell", ctx.chain())));
     Ok(status.code().unwrap_or(1))
+}
+
+/// The chain's tag before the subshell's prompt: `◆ base` in the chain's
+/// colour for bash and zsh (each with its own marks around the escapes,
+/// so the shell still measures the prompt right), plain `(⛓ base)` for
+/// any other shell. A prompt the shell's own startup files set replaces
+/// it; `CHAINZ_CHAIN` is exported for those.
+fn prompt_tag(shell: &str, chain: &str, chain_id: u64) -> String {
+    let (r, g, b) = chainz_core::brand::chain_rgb(chain_id);
+    let color = std::env::var("COLORTERM").is_ok_and(|v| v == "truecolor" || v == "24bit")
+        && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
+    match shell.rsplit('/').next().unwrap_or_default() {
+        "zsh" if color => format!("%F{{#{r:02x}{g:02x}{b:02x}}}◆ {chain}%f"),
+        "bash" if color => format!("\\[\\e[38;2;{r};{g};{b}m\\]◆ {chain}\\[\\e[0m\\]"),
+        _ => format!("(⛓ {chain})"),
+    }
 }
 
 /// `chainz env`: shell exports for `eval`.

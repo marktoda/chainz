@@ -42,9 +42,23 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
 /// grouped under [`HELP_GROUPS`]. Parsing, completion and help all start
 /// here.
 pub fn command() -> clap::Command {
-    let command = Opt::command();
+    let command = Opt::command().styles(help_styles());
     let template = grouped_help(&command);
     command.help_template(template)
+}
+
+/// Help's colours, from the terminal's own palette: cyan headings, bold
+/// commands and flags, dim placeholders. clap drops them off a terminal.
+fn help_styles() -> clap::builder::Styles {
+    use clap::builder::styling::{AnsiColor, Style};
+    clap::builder::Styles::styled()
+        .header(Style::new().bold().fg_color(Some(AnsiColor::Cyan.into())))
+        .usage(Style::new().bold().fg_color(Some(AnsiColor::Cyan.into())))
+        .literal(Style::new().bold())
+        .placeholder(Style::new().dimmed())
+        .valid(Style::new().fg_color(Some(AnsiColor::Green.into())))
+        .invalid(Style::new().fg_color(Some(AnsiColor::Yellow.into())))
+        .error(Style::new().bold().fg_color(Some(AnsiColor::Red.into())))
 }
 
 /// Parse the process's arguments (exits on a usage error, as clap does).
@@ -82,7 +96,11 @@ fn grouped_help(command: &clap::Command) -> clap::builder::StyledStr {
         .map(|(l, _)| l.len())
         .max()
         .unwrap_or(0);
-    let mut out = String::from("{about-with-newline}\n{usage-heading} {usage}\n");
+    let mut out = String::new();
+    if crate::ui::rich() {
+        let _ = writeln!(out, "{}", crate::ui::wordmark());
+    }
+    out.push_str("{about-with-newline}\n{usage-heading} {usage}\n");
     for ((title, _), rows) in HELP_GROUPS.iter().zip(&rows) {
         let _ = write!(out, "\n{header}{title}:{header:#}\n");
         for (label, about) in rows {

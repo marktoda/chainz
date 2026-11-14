@@ -76,9 +76,15 @@ pub fn ls(args: &JsonArgs) -> Result<i32> {
         .iter()
         .map(|row| {
             [
-                row.name.to_string(),
+                match ui::rich() {
+                    true => format!("{} {}", ui::chain_mark(row.chain_id), row.name),
+                    false => row.name.to_string(),
+                },
                 row.url.clone(),
-                row.parent.to_string(),
+                match ui::rich() {
+                    true => ui::chain_colored(row.chain_id, row.parent),
+                    false => row.parent.to_string(),
+                },
                 row.block.map_or_else(|| "-".to_string(), group),
                 uptime(row.uptime_secs),
                 row.pid.to_string(),

@@ -9,6 +9,8 @@
 
 use crate::ui;
 use anyhow::{Context, Result, bail};
+use console::{Style, style};
+use dialoguer::theme::ColorfulTheme;
 use dialoguer::{Confirm, FuzzySelect, Input, MultiSelect};
 use std::io::IsTerminal;
 use zeroize::Zeroizing;
@@ -40,10 +42,40 @@ fn controlling_terminal_opens() -> bool {
     true
 }
 
+/// How every prompt looks: the question behind a `◆`, the item under
+/// the cursor behind a `❯`, an answered question ticked off with its
+/// answer. Prompts are drawn on stderr, so the styles are stderr's.
+fn theme() -> ColorfulTheme {
+    let mark = |glyph: &str| style(glyph.to_string()).for_stderr();
+    let plain = Style::new().for_stderr();
+    ColorfulTheme {
+        defaults_style: plain.clone().dim(),
+        prompt_style: plain.clone().bold(),
+        prompt_prefix: mark("◆").cyan(),
+        prompt_suffix: mark("›").dim(),
+        success_prefix: mark("✓").green(),
+        success_suffix: mark("·").dim(),
+        error_prefix: mark("✗").red(),
+        error_style: plain.clone().red(),
+        hint_style: plain.clone().dim(),
+        values_style: plain.clone().cyan(),
+        active_item_style: plain.clone().cyan().bold(),
+        inactive_item_style: plain.clone(),
+        active_item_prefix: mark("❯").cyan(),
+        inactive_item_prefix: mark(" "),
+        checked_item_prefix: mark("◉").green(),
+        unchecked_item_prefix: mark("◯").dim(),
+        picked_item_prefix: mark("❯").cyan(),
+        unpicked_item_prefix: mark(" "),
+        fuzzy_cursor_style: plain.clone().reverse(),
+        fuzzy_match_highlight_style: plain.yellow().bold(),
+    }
+}
+
 /// Yes or no.
 fn confirm(message: &str, default: bool) -> Result<bool> {
     terminal_prompt(
-        Confirm::new()
+        Confirm::with_theme(&theme())
             .with_prompt(message)
             .default(default)
             .interact(),
@@ -201,7 +233,7 @@ impl Ask for Tty {
         esc: Esc,
     ) -> Result<Option<usize>> {
         terminal_prompt(
-            FuzzySelect::new()
+            FuzzySelect::with_theme(&theme())
                 .with_prompt(format!("{message} ({})", esc.hint()))
                 .items(items)
                 .default(default)
@@ -216,7 +248,7 @@ impl Ask for Tty {
         defaults: &[bool],
     ) -> Result<Vec<usize>> {
         terminal_prompt(
-            MultiSelect::new()
+            MultiSelect::with_theme(&theme())
                 .with_prompt(message)
                 .items(items)
                 .defaults(defaults)
@@ -226,7 +258,8 @@ impl Ask for Tty {
     }
 
     fn text(&mut self, message: &str, default: Option<&str>) -> Result<String> {
-        let mut input = Input::<String>::new()
+        let theme = theme();
+        let mut input = Input::<String>::with_theme(&theme)
             .with_prompt(message)
             .allow_empty(true);
         if let Some(default) = default {

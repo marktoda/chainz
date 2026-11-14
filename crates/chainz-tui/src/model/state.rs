@@ -61,6 +61,9 @@ pub struct ChainState {
     pub source: Source,
     /// The last head read successfully.
     pub head: Option<Head>,
+    /// When a poll last found a newer block than the one shown (or the
+    /// first), unix milliseconds: the HEAD cell pulses from then.
+    pub head_changed_ms: Option<u64>,
     /// Why the last poll failed, if it did.
     pub fault: Option<Fault>,
     /// Whether the last poll went through the gateway.
@@ -85,7 +88,17 @@ pub struct ChainState {
     pub balance_fault: Option<Fault>,
 }
 
+/// How long a new block's pulse lasts on the HEAD cell.
+pub const PULSE_MS: u64 = 700;
+
 impl ChainState {
+    /// How long ago (at `now_ms`) the head last advanced, while its pulse
+    /// is still showing.
+    pub fn pulse_age(&self, now_ms: u64) -> Option<u64> {
+        let age = now_ms.checked_sub(self.head_changed_ms?)?;
+        (age < PULSE_MS).then_some(age)
+    }
+
     fn new(plan: &ChainPlan, store: &HealthStore) -> Self {
         let id = plan.info.id;
         let endpoints: Vec<EndpointState> = plan
@@ -114,6 +127,7 @@ impl ChainState {
             info: plan.info.clone(),
             source: plan.source,
             head: None,
+            head_changed_ms: None,
             fault: None,
             via_gateway: false,
             block_time: None,
@@ -308,6 +322,12 @@ impl State {
                         push_capped(&mut c.samples, Some(head.latency_ms), HealthStore::CAPACITY);
                         let best = c.best_probed_head().max(gateway_head);
                         c.lag = lag_blocks(&head, best, c.block_time, at_ms);
+                        if c.head
+                            .as_ref()
+                            .is_none_or(|shown| head.number > shown.number)
+                        {
+                            c.head_changed_ms = Some(at_ms);
+                        }
                         c.head = Some(head);
                         c.fault = None;
                     }

@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+How chainz looks on a terminal. Piped and redirected output, and `--json`,
+are unchanged.
+
+- Every chain has its own colour (close to its brand's for well-known
+  chains, derived from the chain ID otherwise), shown as a `◆` mark in
+  `ls`, `doctor`, `fork ls`, `top` and the subshell prompt.
+- `ls` shows the active endpoint's recorded health as a sparkline;
+  `ls CHAIN` and `doctor CHAIN` draw each latency as a bar.
+- `doctor CHAIN` shows the endpoints racing while they are probed, and
+  marks the three best healthy ones with a medal; `doctor` shows which
+  chain it is probing.
+- `top` pulses a chain's HEAD cell in its colour when a new block lands.
+- Prompts, pickers and menus share one style; `--help` is coloured, and
+  opens with a wordmark.
+- New config table `[ui]`: `banner = true` makes `exec` print one line
+  naming the chain, endpoint and wallet on stderr before the command, when
+  stderr is a terminal. Off by default.
+
 ## 2.0.0 - 2026-11-12
 
 A rewrite of chainz as a local multichain workbench: `exec` is faster and

@@ -30,6 +30,8 @@ pub struct ChainRow<'a> {
     pub block_time_secs: Option<f64>,
     /// The head's base fee in wei; `None` when unknown or [`SATURATED`].
     pub base_fee_wei: Option<u128>,
+    /// Milliseconds since a new block landed, while its pulse shows.
+    pub pulse_age_ms: Option<u64>,
 }
 
 impl ChainRow<'_> {
@@ -56,6 +58,7 @@ pub fn chain_rows<'a>(
             block_age_secs: chain.block_age(now_ms),
             block_time_secs: chain.block_time,
             base_fee_wei: chain.head.as_ref().and_then(|h| h.base_fee).and_then(exact),
+            pulse_age_ms: chain.pulse_age(now_ms),
         })
         .collect()
 }

@@ -8,6 +8,8 @@
 //! exist); a `clap::Error` (a handler's usage error) prints as clap's do
 //! and exits 2. `main` maps them.
 
+use chainz_core::brand::{self, Rgb};
+use chainz_core::model::Config;
 use console::style;
 
 #[derive(Debug)]
@@ -132,9 +134,193 @@ fn is_broken_pipe_panic(message: &str) -> bool {
     message.starts_with("failed printing to std") && message.contains("Broken pipe")
 }
 
-/// A section title: a blank line, then the title in bold cyan.
+/// Whether stdout is a person's terminal. There the designed look is
+/// drawn (chain colours, sparklines, latency bars); piped or redirected
+/// output keeps the plain tables, so scripts read what they always did.
+pub fn rich() -> bool {
+    console::user_attended()
+}
+
+/// `text` in an RGB colour: 24-bit where the terminal says it can
+/// (`COLORTERM`), else the nearest of the 256.
+pub fn rgb(text: &str, (r, g, b): Rgb) -> String {
+    if console::true_colors_enabled() {
+        style(text).true_color(r, g, b).to_string()
+    } else {
+        style(text)
+            .color256(brand::nearest_256((r, g, b)))
+            .to_string()
+    }
+}
+
+/// `text` in chain `id`'s colour.
+pub fn chain_colored(id: u64, text: &str) -> String {
+    rgb(text, brand::chain_rgb(id))
+}
+
+/// A chain's mark: `◆` in its colour.
+pub fn chain_mark(id: u64) -> String {
+    chain_colored(id, "◆")
+}
+
+/// `name` in its chain's colour when it is a configured chain and stdout
+/// is a person's terminal ([`rich`]); as it is otherwise (`*`, a fork, a
+/// pipe).
+pub fn chain_name(config: &Config, name: &str) -> String {
+    match config.chains.get(name) {
+        Some(chain) if rich() => chain_colored(chain.id, name),
+        _ => name.to_string(),
+    }
+}
+
+/// `text` shaded from one colour to another, a character at a time.
+pub fn gradient(text: &str, from: Rgb, to: Rgb) -> String {
+    let last = text.chars().count().saturating_sub(1).max(1) as f64;
+    let mix = |a: u8, b: u8, t: f64| (f64::from(a) + (f64::from(b) - f64::from(a)) * t) as u8;
+    text.chars()
+        .enumerate()
+        .map(|(i, c)| {
+            let t = i as f64 / last;
+            let shade = (
+                mix(from.0, to.0, t),
+                mix(from.1, to.1, t),
+                mix(from.2, to.2, t),
+            );
+            match c {
+                ' ' => " ".to_string(),
+                _ => rgb(c.encode_utf8(&mut [0; 4]), shade),
+            }
+        })
+        .collect()
+}
+
+/// The two ends of the wordmark's gradient.
+const WORDMARK: (Rgb, Rgb) = ((255, 95, 210), (125, 207, 255));
+
+/// `chainz` in block letters over a chain, shaded pink to blue: the head
+/// of the top-level help and of `init`, on a person's terminal.
+pub fn wordmark() -> String {
+    let (from, to) = WORDMARK;
+    [
+        "█▀▀ █ █ ▄▀█ █ █▄ █ ▀█",
+        "█▄▄ █▀█ █▀█ █ █ ▀█ █▄",
+        "━━━━━━━━━━━━━━━━━━━━━",
+    ]
+    .map(|line| gradient(line, from, to))
+    .join("\n")
+}
+
+/// The one line `exec` prints on stderr before a command when `[ui]
+/// banner` is on: the chain in its colour, then its ID, endpoint and
+/// wallet. Styled for stderr, which is where it goes.
+pub fn banner(context: &chainz_core::context::Explain<'_>) -> String {
+    let (r, g, b) = brand::chain_rgb(context.chain_id);
+    let chain = style(format!("◆ {}", context.chain)).for_stderr().bold();
+    let chain = if console::true_colors_enabled_stderr() {
+        chain.true_color(r, g, b)
+    } else {
+        chain.color256(brand::nearest_256((r, g, b)))
+    };
+    let mut parts = vec![context.chain_id.to_string()];
+    if let Some((parent, _)) = context.fork {
+        parts.push(format!("fork of {parent}"));
+    }
+    if let Some(endpoint) = context.endpoint {
+        parts.push(endpoint.to_string());
+    }
+    if context.via_gateway {
+        parts.push("via gateway".to_string());
+    }
+    if let Some((_, Some(address), _)) = context.signer {
+        parts.push(chainz_core::fmt::short_address(&address));
+    }
+    let rest: String = parts.iter().map(|part| format!(" · {part}")).collect();
+    format!("{chain}{}", style(rest).for_stderr().dim())
+}
+
+/// Structure that should recede: rules, bar tracks, empty cells.
+pub fn faint(msg: &str) -> String {
+    style(msg).color256(240).to_string()
+}
+
+/// How a latency reads: the colour of everything drawn from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Speed {
+    /// Under 300ms.
+    Fast,
+    /// Under 1.5s.
+    Slow,
+    /// Slower than that.
+    Crawl,
+}
+
+impl Speed {
+    pub fn of(ms: u32) -> Self {
+        match ms {
+            0..300 => Speed::Fast,
+            300..1_500 => Speed::Slow,
+            _ => Speed::Crawl,
+        }
+    }
+
+    pub fn paint(self, text: &str) -> String {
+        match self {
+            Speed::Fast => style(text).green().to_string(),
+            Speed::Slow => style(text).yellow().to_string(),
+            Speed::Crawl => style(text).red().to_string(),
+        }
+    }
+}
+
+/// How many of `width` cells a latency fills: a stopwatch on a log scale
+/// from 10ms (one cell) to 5s (all of them), so 40ms and 400ms are both
+/// readable.
+pub fn bar_cells(ms: u32, width: usize) -> usize {
+    let span = (5_000f64 / 10.0).ln();
+    let filled = (f64::from(ms.max(10)) / 10.0).ln() / span * width as f64;
+    (filled.round() as usize).clamp(1, width)
+}
+
+/// A latency as a bar `width` cells wide, coloured by its [`Speed`]:
+/// shorter is faster.
+pub fn latency_bar(ms: u32, width: usize) -> String {
+    let filled = bar_cells(ms, width);
+    format!(
+        "{}{}",
+        Speed::of(ms).paint(&"━".repeat(filled)),
+        faint(&"─".repeat(width - filled))
+    )
+}
+
+/// The last `width` latency samples as a sparkline, each bar coloured by
+/// its [`Speed`]; a failed sample is a red `×`. Always `width` cells: `·`
+/// stands for each sample not yet taken.
+pub fn spark(samples: &[Option<u32>], width: usize) -> String {
+    let tail = &samples[samples.len().saturating_sub(width)..];
+    let glyphs = chainz_core::fmt::sparkline(samples, width);
+    let mut out = faint(&"·".repeat(width - glyphs.len()));
+    for (glyph, sample) in glyphs.iter().zip(tail) {
+        match (glyph, sample) {
+            (Some(bar), Some(ms)) => out.push_str(&Speed::of(*ms).paint(&bar.to_string())),
+            _ => out.push_str(&style("×").red().to_string()),
+        }
+    }
+    out
+}
+
+/// How far a section's rule runs, in cells.
+const RULE: usize = 44;
+
+/// A section title: a blank line, then the title in bold cyan; on a
+/// person's terminal ([`rich`]) a faint rule runs on from it, so the
+/// sections of a long report (`doctor`, `init`) are easy to find.
 pub fn section(title: &str) -> String {
-    format!("\n{}", style(title).cyan().bold())
+    let heading = style(title).cyan().bold();
+    if !rich() {
+        return format!("\n{heading}");
+    }
+    let rule = RULE.saturating_sub(console::measure_text_width(title) + 1);
+    format!("\n{heading} {}", faint(&"─".repeat(rule)))
 }
 
 pub fn success(msg: &str) -> String {
@@ -147,10 +333,6 @@ pub fn warn(msg: &str) -> String {
 
 pub fn fail(msg: &str) -> String {
     format!("{} {}", style("✗").red(), msg)
-}
-
-pub fn item(msg: &str) -> String {
-    format!("{} {}", style("▸").cyan(), msg)
 }
 
 /// `1 chain`, `17 chains`: a count with its noun (plural with `s`).
@@ -231,6 +413,37 @@ mod tests {
         assert!(!is_broken_pipe_panic(
             "failed printing to stdout: No space left on device (os error 28)"
         ));
+    }
+
+    #[test]
+    fn bars_grow_with_latency_on_a_log_scale() {
+        assert_eq!(bar_cells(0, 10), 1);
+        assert_eq!(bar_cells(10, 10), 1);
+        assert_eq!(bar_cells(41, 10), 2);
+        assert_eq!(bar_cells(388, 10), 6);
+        assert_eq!(bar_cells(5_000, 10), 10);
+        assert_eq!(bar_cells(60_000, 10), 10);
+        console::set_colors_enabled(false);
+        assert_eq!(latency_bar(388, 10), "━━━━━━────");
+    }
+
+    #[test]
+    fn sparklines_fill_their_width_and_mark_failures() {
+        console::set_colors_enabled(false);
+        assert_eq!(spark(&[Some(40), None, Some(400)], 5), "··▁×█");
+        assert_eq!(spark(&[], 3), "···");
+        assert_eq!(Speed::of(299), Speed::Fast);
+        assert_eq!(Speed::of(300), Speed::Slow);
+        assert_eq!(Speed::of(1_500), Speed::Crawl);
+    }
+
+    #[test]
+    fn gradients_and_the_wordmark_keep_their_text() {
+        console::set_colors_enabled(false);
+        assert_eq!(gradient("a b", (0, 0, 0), (255, 255, 255)), "a b");
+        let mark = wordmark();
+        let widths: Vec<usize> = mark.lines().map(console::measure_text_width).collect();
+        assert_eq!(widths, [21, 21, 21]);
     }
 
     #[test]

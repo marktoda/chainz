@@ -36,7 +36,11 @@ pub fn ls(args: &ListArgs) -> Result<i32> {
             ))?
         );
     } else {
-        print!("{}", view::compact(chainz.config(), args.reveal));
+        // The health column is for a person: a pipe gets the config-only
+        // table, and the hot path stays one file read.
+        let store = ui::rich().then(health_store);
+        let health = store.as_ref().map(|s| (s, chainz_os::now_ms()));
+        print!("{}", view::compact(chainz.config(), args.reveal, health));
     }
     Ok(0)
 }
@@ -90,7 +94,7 @@ fn show(chainz: &Chainz, query: &str, args: &ListArgs) -> Result<i32> {
         println!("{}", serde_json::to_string_pretty(&v)?);
         return Ok(0);
     }
-    print!("{}", view::show(&v, chainz_os::now_ms()));
+    print!("{}", view::show(&v, chainz_os::now_ms(), ui::rich()));
     Ok(0)
 }
 

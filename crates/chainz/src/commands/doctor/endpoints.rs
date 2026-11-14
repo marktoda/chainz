@@ -3,7 +3,7 @@
 
 use super::{Finding, Groups, Report};
 use crate::net;
-use crate::probe::{self, Depth, Repair, health_problem};
+use crate::probe::{self, Depth, Repair, Show, health_problem};
 use crate::prompt::{self, Tty};
 use crate::ui;
 use crate::view;
@@ -24,6 +24,7 @@ pub(super) fn rpc_health(chainz: &mut Chainz, fix: bool, report: &mut Report) ->
         &chains,
         Depth::Health,
         &mut store,
+        Show::Progress,
     ))?;
     let mut repairs: Vec<(String, Repair)> = Vec::new();
     // Failing active endpoints, one line per endpoint name and problem;
@@ -146,14 +147,23 @@ pub(super) fn endpoints(
         &[chain.to_string()],
         Depth::Capabilities,
         &mut store,
+        Show::Race,
     ))?;
     let p = &probed[0];
     let c = &chainz.config().chains[chain];
     let (ok, probed_total) = probe::answered(p);
     let total = probed_total + p.unprobed.len();
+    let title = if ui::rich() {
+        format!(
+            "\n{} {}",
+            ui::chain_mark(c.id),
+            console::style(ui::chain_colored(c.id, &format!("endpoints of {chain}"))).bold()
+        )
+    } else {
+        ui::section(&format!("endpoints of {chain}"))
+    };
     println!(
-        "{}  {}",
-        ui::section(&format!("endpoints of {chain}")),
+        "{title}  {}",
         ui::dim(&format!("({ok} of {total} answered)"))
     );
     unprobed(p, report);

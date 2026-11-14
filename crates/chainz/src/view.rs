@@ -264,19 +264,21 @@ pub fn chains(config: &Config, reveal: bool, store: &HealthStore) -> Vec<ChainVi
 /// The compact `ls` table: the active endpoint by name, its host only
 /// when the name doesn't already say it (the full URL with `--reveal`),
 /// and the endpoint count.
-pub fn compact(config: &Config, reveal: bool) -> String {
+///
+/// With `health` (a person's terminal: see [`ui::rich`]) it is the
+/// designed table instead: each chain behind its coloured mark, the
+/// active endpoint's recorded health as a sparkline, and a summary line.
+pub fn compact(config: &Config, reveal: bool, health: Option<(&HealthStore, u64)>) -> String {
     if config.chains.is_empty() {
         return no_chains();
     }
-    let rows: Vec<[String; 7]> = config
+    let rich = health.is_some();
+    let quiet = |text: String| if rich { ui::dim(&text) } else { text };
+    let rows: Vec<Vec<String>> = config
         .chains
         .iter()
         .map(|(name, chain)| {
-            let marker = if config.default.as_deref() == Some(name) {
-                "*"
-            } else {
-                " "
-            };
+            let default = config.default.as_deref() == Some(name);
             // The host is a terse label (stricter than `redact::url`);
             // `ls CHAIN` shows the URL.
             let host = match chain.active() {
@@ -286,24 +288,115 @@ pub fn compact(config: &Config, reveal: bool) -> String {
                 }
                 _ => String::new(),
             };
-            [
-                format!("{marker}{name}"),
-                chain.id.to_string(),
-                or_dash(&chain.aliases.join(", ")),
+            let first = if rich {
+                let pointer = if default {
+                    ui::chain_colored(chain.id, "❯")
+                } else {
+                    " ".to_string()
+                };
+                let name = if default {
+                    style(name).bold().to_string()
+                } else {
+                    name.clone()
+                };
+                format!("{pointer} {} {name}", ui::chain_mark(chain.id))
+            } else {
+                format!("{}{name}", if default { "*" } else { " " })
+            };
+            let mut row = vec![
+                first,
+                quiet(chain.id.to_string()),
+                quiet(or_dash(&chain.aliases.join(", "))),
                 format!("{}{host}", chain.rpc),
-                chain.rpcs.len().to_string(),
-                or_dash(chain.signer.as_deref().unwrap_or_default()),
-                or_dash(chain.explorer.as_deref().unwrap_or_default()),
-            ]
+                quiet(chain.rpcs.len().to_string()),
+            ];
+            if let Some((store, now_ms)) = health {
+                row.push(recorded_health(store, chain, now_ms));
+            }
+            row.push(or_dash(chain.signer.as_deref().unwrap_or_default()));
+            row.push(quiet(or_dash(
+                chain.explorer.as_deref().unwrap_or_default(),
+            )));
+            row
         })
         .collect();
-    table(
-        &[" NAME", "ID", "ALIASES", "RPC", "EPS", "SIGNER", "EXPLORER"],
+    if !rich {
+        return table(
+            &[" NAME", "ID", "ALIASES", "RPC", "EPS", "SIGNER", "EXPLORER"],
+            &rows,
+        );
+    }
+    let mut out = table(
+        &[
+            "    CHAIN",
+            "ID",
+            "ALIASES",
+            "RPC",
+            "EPS",
+            "HEALTH",
+            "SIGNER",
+            "EXPLORER",
+        ],
         &rows,
-    )
+    );
+    let mut summary = vec![ui::count(config.chains.len(), "chain")];
+    if let Some(default) = &config.default {
+        summary.push(format!("default {default}"));
+    }
+    let checked = health.and_then(|(store, now_ms)| {
+        let latest = config
+            .chains
+            .values()
+            .filter_map(|c| store.latest(c.id, &c.rpc))
+            .map(|s| s.at_ms)
+            .max()?;
+        Some(fmt::age(now_ms.saturating_sub(latest) / 1_000))
+    });
+    if let Some(age) = checked {
+        summary.push(format!("health checked {age} ago"));
+    }
+    let _ = writeln!(out, "    {}", ui::dim(&summary.join(" · ")));
+    out
 }
 
-/// Left-aligned columns two spaces apart, a bold header row first.
+/// How many samples the `ls` sparkline shows.
+const SPARK: usize = 8;
+
+/// Recorded health older than this is drawn dim, with its age.
+const STALE_MS: u64 = 60 * 60 * 1_000;
+
+/// The recorded health of `chain`'s active endpoint in one `ls` cell: its
+/// last samples as a sparkline and the latest latency (or what failed),
+/// all dim once it is over an hour old; `-` when never checked.
+fn recorded_health(store: &HealthStore, chain: &Chain, now_ms: u64) -> String {
+    let samples = store.samples(chain.id, &chain.rpc);
+    let Some(latest) = samples.last() else {
+        return ui::faint("-");
+    };
+    let series: Vec<Option<u32>> = samples
+        .iter()
+        .map(|s| s.error.is_none().then_some(s.latency_ms))
+        .collect();
+    let word = match latest.error {
+        Some(class) => format!("✗ {}", class.phrase()),
+        None => fmt::latency(latest.latency_ms),
+    };
+    if now_ms.saturating_sub(latest.at_ms) > STALE_MS {
+        let glyphs: String = fmt::sparkline(&series, SPARK)
+            .into_iter()
+            .map(|g| g.unwrap_or('×'))
+            .collect();
+        let unseen = "·".repeat(SPARK - glyphs.chars().count());
+        return ui::dim(&format!("{unseen}{glyphs} {word}"));
+    }
+    let word = match latest.error {
+        Some(_) => style(word).red().to_string(),
+        None => ui::Speed::of(latest.latency_ms).paint(&word),
+    };
+    format!("{} {word}", ui::spark(&series, SPARK))
+}
+
+/// Left-aligned columns two spaces apart, a dim bold header row first.
 /// Widths are display widths, so styled and wide cells line up; trailing
 /// spaces are trimmed.
 pub fn table<R: AsRef<[String]>>(headers: &[&str], rows: &[R]) -> String {
@@ -335,7 +428,7 @@ pub fn table_lines<R: AsRef<[String]>>(headers: &[&str], rows: &[R]) -> Vec<Stri
         text
     };
     let mut out = vec![line(
-        &mut headers.iter().map(|h| style(h).bold().to_string()),
+        &mut headers.iter().map(|h| style(h).bold().dim().to_string()),
     )];
     for row in rows {
         out.push(line(&mut row.as_ref().iter().cloned()));
@@ -345,51 +438,89 @@ pub fn table_lines<R: AsRef<[String]>>(headers: &[&str], rows: &[R]) -> Vec<Stri
 
 /// One chain in full (`ls CHAIN`): its settings, wallet and labels, then
 /// its endpoints with their latest health (as of `now_ms`) and headers,
-/// and the legend of the role markers.
-pub fn show(view: &ChainView, now_ms: u64) -> String {
+/// and the legend of the role markers. `rich` (see [`ui::rich`]) heads it
+/// with the chain's coloured mark and draws each latency as a bar.
+pub fn show(view: &ChainView, now_ms: u64, rich: bool) -> String {
     let mut out = String::new();
     let aliases = if view.aliases.is_empty() {
         String::new()
+    } else if rich {
+        ui::dim(&format!("  {}", view.aliases.join(", ")))
     } else {
         ui::dim(&format!(" ({})", view.aliases.join(", ")))
     };
-    let _ = writeln!(
-        out,
-        "{} {}{}",
-        style("Chain").cyan().bold(),
-        ui::emph(&view.name),
-        aliases
+    if rich {
+        let _ = writeln!(
+            out,
+            "{} {}{aliases}",
+            ui::chain_mark(view.id),
+            style(ui::chain_colored(view.id, &view.name)).bold(),
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "{} {}{}",
+            style("Chain").cyan().bold(),
+            ui::emph(&view.name),
+            aliases
+        );
+    }
+    let mut field = |key: &str, value: &str| {
+        let key = format!("{key:<8}");
+        let key = if rich { ui::dim(&key) } else { key };
+        let _ = writeln!(out, "  {key}  {value}");
+    };
+    field("id", &view.id.to_string());
+    field("default", if view.default { "yes" } else { "no" });
+    field(
+        "signer",
+        &or_dash(view.signer.as_deref().unwrap_or_default()),
     );
-    let _ = writeln!(out, "  id        {}", view.id);
-    let _ = writeln!(
-        out,
-        "  default   {}",
-        if view.default { "yes" } else { "no" }
+    field(
+        "explorer",
+        &or_dash(view.explorer.as_deref().unwrap_or_default()),
     );
-    let _ = writeln!(
-        out,
-        "  signer    {}",
-        or_dash(view.signer.as_deref().unwrap_or_default())
-    );
-    let _ = writeln!(
-        out,
-        "  explorer  {}",
-        or_dash(view.explorer.as_deref().unwrap_or_default())
-    );
-    let _ = writeln!(out, "  failover  {}", or_dash(&view.failover.join(", ")));
+    field("failover", &or_dash(&view.failover.join(", ")));
     if let Some(wallet) = view.wallet {
-        let _ = writeln!(out, "  wallet    {wallet}");
+        field("wallet", &wallet.to_string());
     }
     if !view.labels.is_empty() {
         let labels: Vec<String> = view.labels.iter().map(|l| format!("@{l}")).collect();
-        let _ = writeln!(out, "  labels    {}", labels.join(" "));
+        field("labels", &labels.join(" "));
     }
     let _ = writeln!(out);
-    out.push_str(&endpoint_table(&view.endpoints, now_ms));
+    out.push_str(&endpoint_table(&view.endpoints, now_ms, rich));
     if !view.endpoints.is_empty() {
         let _ = writeln!(out, "\n{}", ui::dim(LEGEND));
     }
     out
+}
+
+/// How wide a latency bar is drawn (`ls CHAIN`, `doctor CHAIN`).
+pub const BAR: usize = 10;
+
+/// [`health_cell`] as a person's terminal shows it: the latency as a bar
+/// before the number, both in the colour of its speed; a failure in red.
+pub fn health_cell_rich(health: Option<Health>, latency: Option<Duration>) -> String {
+    let ms = |latency: Duration| u32::try_from(latency.as_millis()).unwrap_or(u32::MAX);
+    match (health, latency) {
+        (Some(Health::Failing(class)), _) => {
+            style(format!("✗ {}", class.phrase())).red().to_string()
+        }
+        (health, Some(latency)) => {
+            let ms = ms(latency);
+            let mut cell = format!(
+                "{} {}",
+                ui::latency_bar(ms, BAR),
+                ui::Speed::of(ms).paint(&fmt::latency(ms))
+            );
+            if let Some(Health::Lagging { behind }) = health {
+                let _ = write!(cell, " {}", style(format!("lag {behind}")).magenta());
+            }
+            cell
+        }
+        (_, None) => ui::faint("-"),
+    }
 }
 
 /// A latency as `ls`, `doctor` and the dashboard show it.
@@ -400,13 +531,17 @@ pub fn latency_text(latency: Duration) -> String {
 /// The endpoint table of [`show`]: role marker, name, latest health and
 /// its age, the URL with capability tags, and each endpoint's headers
 /// under it.
-fn endpoint_table(endpoints: &[EndpointView], now_ms: u64) -> String {
+fn endpoint_table(endpoints: &[EndpointView], now_ms: u64, rich: bool) -> String {
     let cells: Vec<[String; 5]> = endpoints
         .iter()
         .map(|e| {
             let h = &e.health;
             let latency = h.latency_ms.map(|ms| Duration::from_millis(u64::from(ms)));
-            let health = health_cell(h.health, latency);
+            let health = if rich {
+                health_cell_rich(h.health, latency)
+            } else {
+                health_cell(h.health, latency)
+            };
             let checked = h.probed_at_ms.map_or_else(
                 || "-".to_string(),
                 |at| format!("{} ago", fmt::age(now_ms.saturating_sub(at) / 1_000)),
@@ -484,12 +619,82 @@ mod tests {
         endpoints[0].health.probed_at_ms = Some(now - 120_000);
         endpoints[0].health.health = Some(Health::Healthy);
         assert_eq!(
-            endpoint_table(&endpoints, now),
+            endpoint_table(&endpoints, now, false),
             "     NAME                      HEALTH  CHECKED  URL
   ●  a                         42ms    2m ago   https://a.example
      gw-uniswap-internal-prod  -       -        https://gw-uniswap-internal-prod.example
 "
         );
+    }
+
+    #[test]
+    fn the_terminal_table_marks_chains_and_draws_recorded_health() {
+        console::set_colors_enabled(false);
+        let chain = |id: u64, rpc: &str| Chain {
+            id,
+            aliases: vec![],
+            signer: Some("default".into()),
+            explorer: None,
+            rpc: rpc.into(),
+            failover: vec![],
+            rpcs: [(
+                rpc.to_string(),
+                Endpoint::new(format!("https://{rpc}.example")),
+            )]
+            .into_iter()
+            .collect(),
+        };
+        let mut config = Config::default();
+        config.chains.insert("eth".into(), chain(1, "infura"));
+        config.chains.insert("base".into(), chain(8453, "public"));
+        config.chains.insert("arb".into(), chain(42161, "down"));
+        config.default = Some("base".into());
+        let now = 1_000_000_000;
+        let sample = |at_ms, latency_ms, error| HealthSample {
+            at_ms,
+            latency_ms,
+            head: Some(1),
+            error,
+        };
+        let mut store = HealthStore::empty();
+        store.record(1, "infura", sample(now - 9_000, 40, None));
+        store.record(1, "infura", sample(now - 5_000, 400, None));
+        // Over an hour old: drawn dim, the failure as a cross.
+        store.record(
+            42161,
+            "down",
+            sample(now - 2 * STALE_MS, 5, Some(ErrorClass::Timeout)),
+        );
+        assert_eq!(
+            compact(&config, false, Some((&store, now))),
+            "    CHAIN  ID     ALIASES  RPC     EPS  HEALTH                SIGNER   EXPLORER
+  ◆ eth    1      -        infura  1    ······▁█ 400ms        default  -
+❯ ◆ base   8453   -        public  1    -                     default  -
+  ◆ arb    42161  -        down    1    ·······× ✗ timed out  default  -
+    3 chains · default base · health checked 5s ago
+"
+        );
+        // A pipe gets the plain table.
+        assert!(compact(&config, false, None).starts_with(" NAME  ID "));
+    }
+
+    #[test]
+    fn rich_health_cells_draw_the_latency_as_a_bar() {
+        console::set_colors_enabled(false);
+        let ms = Some(Duration::from_millis(388));
+        assert_eq!(
+            health_cell_rich(Some(Health::Healthy), ms),
+            "━━━━━━──── 388ms"
+        );
+        assert_eq!(
+            health_cell_rich(Some(Health::Lagging { behind: 30 }), ms),
+            "━━━━━━──── 388ms lag 30"
+        );
+        assert_eq!(
+            health_cell_rich(Some(Health::Failing(ErrorClass::Timeout)), ms),
+            "✗ timed out"
+        );
+        assert_eq!(health_cell_rich(None, None), "-");
     }
 
     #[test]
