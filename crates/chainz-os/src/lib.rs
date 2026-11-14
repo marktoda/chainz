@@ -513,10 +513,15 @@ mod tests {
         let probe = File::open(&path).unwrap();
         probe.try_lock_shared().unwrap();
         assert!(try_lock_file(&path, Contention::GiveUp).unwrap().is_none());
+        // Wait for the thread to be running before the grace period
+        // starts: a loaded machine can take longer than it to start one.
+        let (running, is_running) = std::sync::mpsc::channel();
         let release = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
+            running.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(10));
             drop(probe);
         });
+        is_running.recv().unwrap();
         assert!(
             try_lock_file(&path, Contention::OutwaitProbes)
                 .unwrap()

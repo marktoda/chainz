@@ -81,19 +81,19 @@ jobs:
         run: cargo check --locked --workspace --all-targets
 
   perf:
-    name: Hot-path perf gate vs 0.4
+    name: Hot-path perf gate vs 2.0.0
     runs-on: ubuntu-latest
     steps:
       - name: Checkout sources
         uses: actions/checkout@v4
 
-      # The baseline is the last 0.4 commit (c964bce, PR #14, after the
-      # v0.4.0 tag). Once 2.0.0 is published, compare against it instead.
-      - name: Checkout 0.4 baseline (c964bce)
+      # The baseline is the last release (v2.0.0). Move it at each
+      # release, so a slowdown is measured against what people run.
+      - name: Checkout the 2.0.0 baseline
         uses: actions/checkout@v4
         with:
-          ref: c964bceb3cc028b342459418902a17cc853a8836
-          path: v1
+          ref: e64d57f51ff0452e032b46485fcbb2c00ca3aef3
+          path: base
 
       - name: Install stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -108,18 +108,16 @@ jobs:
         with:
           workspaces: |
             .
-            v1
+            base
 
-      - name: Build 0.4 and this commit
+      - name: Build the baseline and this commit
         run: |
           cargo build --release --locked -p chainz
-          # v1/ sits inside this workspace's directory; an empty
-          # [workspace] table makes 0.4 its own workspace root.
-          printf '\n[workspace]\n' >> v1/Cargo.toml
-          cargo build --release --locked --manifest-path v1/Cargo.toml
+          # base/ has its own [workspace], so it builds as its own root.
+          cargo build --release --locked -p chainz --manifest-path base/Cargo.toml
 
       - name: Run perf gate
-        run: scripts/perf-gate.sh v1/target/release/chainz target/release/chainz
+        run: scripts/perf-gate.sh base/target/release/chainz target/release/chainz
 
       # Exits 1 when the gateway adds 1 ms or more to the p50 round trip
       # (measured: under 0.1 ms).

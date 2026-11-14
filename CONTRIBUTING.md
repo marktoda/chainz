@@ -15,16 +15,16 @@ scripts/check.sh       # fmt, clippy, rustdoc, tests: CI's checks minus MSRV, pe
 that need `anvil` or `strace` skip when it is missing; with
 `CHAINZ_REQUIRE_TOOLS=1` they fail instead, as in CI.
 
-The hot-path gate compares release builds against the 0.4 baseline the
-`perf` job in `.github/workflows/test.yml` checks out (`scripts/perf-gate.sh`
-holds the ratio):
+The hot-path gate compares release builds against the last release, the
+commit the `perf` job in `.github/workflows/test.yml` checks out
+(`scripts/perf-gate.sh` holds the ratio, and says why it is loose):
 
 ```bash
 base=$(grep -oE 'ref: [0-9a-f]{40}' .github/workflows/test.yml | cut -c6-)
-git worktree add .worktrees/v1 "$base"
-cargo build --release --manifest-path .worktrees/v1/Cargo.toml
+git worktree add .worktrees/base "$base"
+cargo build --release -p chainz --manifest-path .worktrees/base/Cargo.toml
 cargo build --release -p chainz
-scripts/perf-gate.sh .worktrees/v1/target/release/chainz target/release/chainz
+scripts/perf-gate.sh .worktrees/base/target/release/chainz target/release/chainz
 cargo run --release -p chainz-serve --example latency
 ```
 

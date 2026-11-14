@@ -149,10 +149,12 @@ can't hang them. A record never holds params, URLs or bodies.
 
 ## Performance
 
-CI enforces the hot path relative to 0.4, not in absolute time, which
-would flake: `scripts/perf-gate.sh` (which holds the ratio; the workflow
-holds the baseline commit) compares the median of `exec 1 -- true` and
-`ls` (17 chains), and the strace test fails on any socket or thread. The gateway's `latency` example
+The hot path is protected exactly by the strace test, which fails on any
+socket or thread. Its speed is checked loosely: `scripts/perf-gate.sh`
+(which holds the ratio; the workflow holds the baseline, the last
+release) compares the median of `exec 1 -- true` and `ls` (17 chains),
+with enough room that only a real mistake trips it, since two builds of
+the same code differ by a few percent on a shared runner. The gateway's `latency` example
 fails when it adds 1 ms or more to the p50 round trip.
 
 ## Decisions
