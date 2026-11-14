@@ -103,6 +103,19 @@ chainz x base                       # no command: a subshell with the context
 eval "$(chainz env base)"           # or export it into this shell
 ```
 
+Name several chains (or pass `--all`) to run the command on each of them
+at the same time, each with its own context and tokens:
+
+```bash
+chainz x eth,base,arb -- cast block-number
+chainz x --all -- cast balance @wallet --ether
+```
+
+Each line of output comes behind its chain's name (`name<TAB>line` in a
+pipe), in the order the chains were given, and the exit code is the first
+failing chain's. The commands get no stdin, and their output is a pipe, so
+a tool that colours only on a terminal prints plain.
+
 Only `--expose-key` unlocks a key; everything else uses the signer's cached
 address.
 

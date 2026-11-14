@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `exec` on several chains at once: `chainz x eth,base,arb -- CMD`, or
+  `--all` for every chain. The command runs on all of them in parallel,
+  each with its own context and `@token`s; every line of output comes
+  behind its chain's name (`name<TAB>line` in a pipe), in the order the
+  chains were given. The exit code is the first failing chain's.
+
 How chainz looks on a terminal. Piped and redirected output, and `--json`,
 are unchanged.
 

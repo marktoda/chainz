@@ -1,6 +1,8 @@
 //! The hot path: `exec` (with no command, a subshell) and `env`. Only `chainz-core` APIs: no
 //! async runtime, no sockets, no threads before `execvp`.
 
+mod fanout;
+
 use crate::cli::{ContextArgs, EnvArgs, ExecArgs, ShellKind};
 use crate::load::open;
 use crate::select::{Missing, NAME_A_CHAIN, select_target};
@@ -52,6 +54,9 @@ fn exports(ctx: &Context) -> Result<Exports> {
 pub fn exec(args: &ExecArgs) -> Result<i32> {
     let chainz = open()?;
     let runtime = Runtime::resolve()?;
+    if let Some(chains) = fanout::chains(&chainz, args)? {
+        return fanout::run(&chainz, &runtime, args, &chains);
+    }
     let mut ctx = context_for("exec", &chainz, &runtime, &args.context, args.expose_key)?;
     if args.command.is_empty() {
         // A subshell reads its commands from stdin: off a terminal that is

@@ -454,3 +454,83 @@ fn env_prints_shell_exports() {
         .success()
         .stdout(predicate::str::contains("set -gx CHAIN_ID '1';"));
 }
+
+/// `exec` on several chains: each chain's own context, its output behind
+/// its name, in the order the chains were given.
+#[test]
+fn exec_fans_out_over_named_chains_in_order() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1), ("base", 8453), ("arb", 42161)]);
+    // The first chain is the slowest: its lines still come first.
+    sb.cmd()
+        .args(["x", "arb,eth,8453", "--", "sh", "-c"])
+        .arg("[ $CHAIN_ID = 42161 ] && sleep 0.3; echo $CHAIN_ID \"$1\"; echo done")
+        .args(["sh", "@chainid"])
+        .assert()
+        .success()
+        .stdout("arb\t42161 42161\narb\tdone\neth\t1 1\neth\tdone\nbase\t8453 8453\nbase\tdone\n")
+        .stderr("");
+    // The same chain named twice runs once.
+    sb.cmd()
+        .args(["x", "eth,1,eth", "--", "echo", "hi"])
+        .assert()
+        .success()
+        .stdout("eth\thi\n");
+}
+
+#[test]
+fn exec_all_runs_every_chain_and_reports_the_first_failure() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1), ("base", 8453), ("arb", 42161)]);
+    sb.cmd()
+        .args(["x", "--all", "--", "sh", "-c"])
+        .arg("echo out; [ $CHAIN_ID = 1 ] || { echo broke >&2; exit $((CHAIN_ID % 7 + 2)); }")
+        .assert()
+        .code(8453 % 7 + 2)
+        .stdout("eth\tout\nbase\tout\narb\tout\n")
+        .stderr(predicate::str::contains("base\tbroke\n"))
+        .stderr(predicate::str::contains("arb\tbroke\n"))
+        .stderr(predicate::str::contains("✗ base: exit 6"))
+        .stderr(predicate::str::contains("✗ arb: exit 2"));
+    // A chain that does not resolve fails alone; the others still run.
+    sb.cmd()
+        .args(["x", "eth,nope", "--", "echo", "hi"])
+        .assert()
+        .code(1)
+        .stdout("eth\thi\n")
+        .stderr(predicate::str::contains("nope\terror: "))
+        .stderr(predicate::str::contains("✗ nope: exit 1"));
+    // A command that does not exist is each chain's 127.
+    sb.cmd()
+        .args(["x", "eth,base", "--", "chainz-no-such-command"])
+        .assert()
+        .code(127)
+        .stderr(predicate::str::contains("eth\terror: failed to run"));
+}
+
+#[test]
+fn exec_fan_out_usage_errors() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1), ("base", 8453)]);
+    for (args, message) in [
+        (vec!["x", "eth,base"], "a subshell opens for one chain"),
+        (
+            vec!["x", "--all", "eth", "--", "true"],
+            "pass it without a chain",
+        ),
+        (
+            vec!["x", "eth,base", "--rpc", "http://127.0.0.1:1", "--", "true"],
+            "pass an endpoint name",
+        ),
+    ] {
+        sb.cmd()
+            .args(&args)
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains(message));
+    }
+    // --explain describes each chain and runs nothing.
+    let text = sb.ok(&["x", "eth,base", "--explain", "--", "false"]);
+    assert!(text.contains("chain     eth (1)"), "{text}");
+    assert!(text.contains("chain     base (8453)"), "{text}");
+}

@@ -264,6 +264,54 @@ pub fn address_url(config: &Config, chain: &str, address: &str) -> Option<String
     Some(format!("{}/address/{address}", base.trim_end_matches('/')))
 }
 
+/// What goes before each line a chain's command prints when `exec` runs
+/// on several chains: on a terminal `◆ name │ ` in the chain's colour,
+/// padded to `width` so the lines form a column; `name<TAB>` otherwise,
+/// for `cut` and `awk`. `stderr` says which stream the line goes to.
+pub fn fan_prefix(name: &str, id: Option<u64>, width: usize, stderr: bool) -> String {
+    use std::io::IsTerminal;
+    let attended = match stderr {
+        true => std::io::stderr().is_terminal(),
+        false => rich(),
+    };
+    if !attended {
+        return format!("{name}\t");
+    }
+    let on = |text: String| match stderr {
+        true => style(text).for_stderr(),
+        false => style(text),
+    };
+    let truecolor = match stderr {
+        true => console::true_colors_enabled_stderr(),
+        false => console::true_colors_enabled(),
+    };
+    let tag = on(format!("◆ {name}"));
+    let tag = match id.map(brand::chain_rgb) {
+        Some((r, g, b)) if truecolor => tag.true_color(r, g, b),
+        Some(rgb) => tag.color256(brand::nearest_256(rgb)),
+        None => tag.dim(),
+    };
+    let pad = " ".repeat(width.saturating_sub(console::measure_text_width(name)));
+    format!("{tag}{pad} {} ", on("│".to_string()).color256(240))
+}
+
+/// `✗ msg`, styled for stderr.
+pub fn fail_err(msg: &str) -> String {
+    format!("{} {msg}", style("✗").for_stderr().red())
+}
+
+/// The closing line of a fan-out that succeeded everywhere, for stderr.
+pub fn fan_summary(chains: usize, took: std::time::Duration) -> String {
+    let took = chainz_core::fmt::latency(u32::try_from(took.as_millis()).unwrap_or(u32::MAX));
+    format!(
+        "{} {}",
+        style("✓").for_stderr().green(),
+        style(format!("{} in {took}", count(chains, "chain")))
+            .for_stderr()
+            .dim()
+    )
+}
+
 /// Structure that should recede: rules, bar tracks, empty cells.
 pub fn faint(msg: &str) -> String {
     style(msg).color256(240).to_string()
