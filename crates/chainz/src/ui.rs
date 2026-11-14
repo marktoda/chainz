@@ -238,6 +238,32 @@ pub fn banner(context: &chainz_core::context::Explain<'_>) -> String {
     format!("{chain}{}", style(rest).for_stderr().dim())
 }
 
+/// `text` as a terminal hyperlink to `url` (OSC 8) on a person's
+/// terminal ([`rich`]); `text` alone otherwise. Terminals without
+/// hyperlinks show the text.
+pub fn link(text: &str, url: &str) -> String {
+    if rich() {
+        format!("\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\")
+    } else {
+        text.to_string()
+    }
+}
+
+/// Where `address` is shown on `chain`'s explorer: the explorer's browser
+/// `url` (with `${CHAIN_ID}` and `${CHAIN}` filled in), when it has one.
+pub fn address_url(config: &Config, chain: &str, address: &str) -> Option<String> {
+    let c = config.chains.get(chain)?;
+    let base = config
+        .explorers
+        .get(c.explorer.as_deref()?)?
+        .url
+        .as_deref()?;
+    let base = base
+        .replace("${CHAIN_ID}", &c.id.to_string())
+        .replace("${CHAIN}", chain);
+    Some(format!("{}/address/{address}", base.trim_end_matches('/')))
+}
+
 /// Structure that should recede: rules, bar tracks, empty cells.
 pub fn faint(msg: &str) -> String {
     style(msg).color256(240).to_string()
@@ -444,6 +470,36 @@ mod tests {
         let mark = wordmark();
         let widths: Vec<usize> = mark.lines().map(console::measure_text_width).collect();
         assert_eq!(widths, [21, 21, 21]);
+    }
+
+    #[test]
+    fn addresses_link_to_an_explorer_that_has_a_browser_url() {
+        let config = Config::parse(
+            "version = 2
+[explorers.scan]
+api = \"https://api.example/api\"
+url = \"https://${CHAIN}.example/${CHAIN_ID}/\"
+[explorers.bare]
+api = \"https://api.example/api\"
+[chains.base]
+id = 8453
+explorer = \"scan\"
+rpc = \"a\"
+rpcs.a = \"https://a.example\"
+[chains.eth]
+id = 1
+explorer = \"bare\"
+rpc = \"a\"
+rpcs.a = \"https://a.example\"
+",
+        )
+        .unwrap();
+        assert_eq!(
+            address_url(&config, "base", "0xabc").unwrap(),
+            "https://base.example/8453/address/0xabc"
+        );
+        assert_eq!(address_url(&config, "eth", "0xabc"), None);
+        assert_eq!(address_url(&config, "*", "0xabc"), None);
     }
 
     #[test]

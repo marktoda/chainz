@@ -207,7 +207,10 @@ fn ls(args: &LabelLsArgs) -> Result<i32> {
             [
                 format!("@{}", r.name),
                 ui::chain_name(config, &r.scope),
-                r.address.to_string(),
+                match ui::address_url(config, &r.scope, &r.address.to_string()) {
+                    Some(url) => ui::link(&r.address.to_string(), &url),
+                    None => r.address.to_string(),
+                },
                 ui::dim(&format!("{}{note}", r.source)),
             ]
         })

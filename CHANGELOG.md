@@ -16,6 +16,9 @@ are unchanged.
 - `top` pulses a chain's HEAD cell in its colour when a new block lands.
 - Prompts, pickers and menus share one style; `--help` is coloured, and
   opens with a wordmark.
+- An explorer's optional `url` (its site, `${CHAIN}` and `${CHAIN_ID}`
+  allowed) makes the wallet in `ls CHAIN` and the addresses in `label ls`
+  clickable links.
 - New config table `[ui]`: `banner = true` makes `exec` print one line
   naming the chain, endpoint and wallet on stderr before the command, when
   stderr is a terminal. Off by default.

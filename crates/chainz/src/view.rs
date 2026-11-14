@@ -157,6 +157,10 @@ pub struct ChainView {
     pub signer: Option<String>,
     /// The signer's cached address.
     pub wallet: Option<chainz_core::Address>,
+    /// Where the wallet is on the chain's explorer, when the explorer
+    /// has a browser URL: the wallet links there on a terminal.
+    #[serde(skip)]
+    pub wallet_url: Option<String>,
     pub explorer: Option<String>,
     pub default: bool,
     /// Your labels that resolve on this chain (signers aside), by name.
@@ -211,7 +215,13 @@ impl ChainView {
         reveal: bool,
         store: &HealthStore,
     ) -> Self {
+        let wallet = chain
+            .signer
+            .as_ref()
+            .and_then(|s| config.signers.get(s))
+            .and_then(|s| s.address);
         Self {
+            wallet_url: wallet.and_then(|w| ui::address_url(config, name, &w.to_string())),
             name: name.to_string(),
             id: chain.id,
             aliases: chain.aliases.clone(),
@@ -228,11 +238,7 @@ impl ChainView {
                 .unwrap_or_default(),
             failover: chain.failover.clone(),
             signer: chain.signer.clone(),
-            wallet: chain
-                .signer
-                .as_ref()
-                .and_then(|s| config.signers.get(s))
-                .and_then(|s| s.address),
+            wallet,
             explorer: chain.explorer.clone(),
             default: config.default.as_deref() == Some(name),
             labels: labels
@@ -482,7 +488,11 @@ pub fn show(view: &ChainView, now_ms: u64, rich: bool) -> String {
     );
     field("failover", &or_dash(&view.failover.join(", ")));
     if let Some(wallet) = view.wallet {
-        field("wallet", &wallet.to_string());
+        let wallet = wallet.to_string();
+        match &view.wallet_url {
+            Some(url) if rich => field("wallet", &ui::link(&wallet, url)),
+            _ => field("wallet", &wallet),
+        }
     }
     if !view.labels.is_empty() {
         let labels: Vec<String> = view.labels.iter().map(|l| format!("@{l}")).collect();

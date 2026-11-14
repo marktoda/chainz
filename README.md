@@ -249,6 +249,7 @@ key = "${ETHERSCAN_API_KEY}"
 [explorers.blockscout]                  # any other: VERIFIER_URL, VERIFIER_API_KEY
 api = "https://eth.blockscout.com/api"
 key = "${BLOCKSCOUT_KEY}"
+url = "https://eth.blockscout.com"      # optional: addresses link here on a terminal
 
 [chains.eth]
 id = 1

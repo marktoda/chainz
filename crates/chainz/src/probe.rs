@@ -231,7 +231,7 @@ pub fn answered(probes: &ChainProbes) -> (usize, usize) {
 /// last, in config order, with what went wrong.
 ///
 /// On a person's terminal ([`ui::rich`]) each latency is also a bar, and
-/// the three fastest healthy endpoints wear a medal.
+/// the three healthy endpoints that answered fastest wear a medal.
 pub fn print_ranked(chain: &Chain, probes: &ChainProbes, ranking: &Ranking, store: &HealthStore) {
     for line in ranked_lines(chain, probes, ranking, store, ui::rich()) {
         println!("{line}");
@@ -245,7 +245,16 @@ fn ranked_lines(
     store: &HealthStore,
     rich: bool,
 ) -> Vec<String> {
-    let mut medals = MEDALS.iter();
+    // Medals go to the fastest healthy answers of this run. The order of
+    // the list is the ranking's, which a recorded median can change.
+    let mut fastest: Vec<usize> = (0..probes.probes.len())
+        .filter(|&i| ranking.health[i] == Health::Healthy)
+        .collect();
+    fastest.sort_by_key(|&i| (probes.probes[i].result.latency, i));
+    let medal_of = |i: usize| {
+        let place = fastest.iter().position(|&f| f == i)?;
+        MEDALS.get(place).copied()
+    };
     let rows: Vec<Vec<String>> = ranking
         .order
         .iter()
@@ -272,10 +281,8 @@ fn ranked_lines(
                     ui::dim(&tags),
                 ];
             }
-            let medal = match ranking.health[i] {
-                Health::Healthy => medals.next().copied().unwrap_or_default(),
-                _ => "",
-            };
+            // Two cells wide, like a medal, so the names stay in line.
+            let medal = medal_of(i).unwrap_or("  ");
             vec![
                 format!("{marker} {medal}"),
                 p.endpoint.clone(),
@@ -292,7 +299,7 @@ fn ranked_lines(
         .collect()
 }
 
-/// For the three fastest healthy endpoints of a ranked list.
+/// For the three healthy endpoints that answered fastest in this run.
 const MEDALS: [&str; 3] = ["🥇", "🥈", "🥉"];
 
 /// A change to a chain's endpoints, proposed from a ranking.
@@ -477,6 +484,24 @@ mod tests {
                 "        down  ✗ timed out",
             ]
         );
+
+        // A recorded median ranks `slow` first; gold stays with the
+        // endpoint that answered fastest this time.
+        let mut store = HealthStore::empty();
+        for at_ms in 1..=3 {
+            let sample = |latency_ms| chainz_rpc::HealthSample {
+                at_ms,
+                latency_ms,
+                head: Some(100),
+                error: None,
+            };
+            store.record(1, "slow", sample(5));
+            store.record(1, "fast", sample(500));
+        }
+        let ranking = probes.ranking(&store);
+        let lines = ranked_lines(&c, &probes, &ranking, &store, true);
+        assert!(lines[0].contains("🥈  slow"), "{lines:?}");
+        assert!(lines[1].contains("🥇  fast"), "{lines:?}");
     }
 
     #[test]
