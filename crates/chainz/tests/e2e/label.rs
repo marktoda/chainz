@@ -560,13 +560,14 @@ fn label_passes_non_utf8_input_through() {
 #[test]
 fn label_streams_line_by_line() {
     let sb = eth_and_base();
-    let mut child = sb
-        .process()
-        .args(["label", "--chain", "base"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = ChildGuard(
+        sb.process()
+            .args(["label", "--chain", "base"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     // Each line comes back while stdin is still open.

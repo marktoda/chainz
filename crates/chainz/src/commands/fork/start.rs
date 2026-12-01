@@ -601,9 +601,7 @@ rpcs.a = "https://a"
         // process could take: `taken` is reserved but not bound.
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let Some(next) = port.checked_add(1) else {
-            return;
-        };
+        let next = port.checked_add(1).expect("an ephemeral port below 65535");
         let first = reserve_free_port(&rt, port).unwrap();
         assert!(first.port() >= next, "skips the bound port");
         let second = reserve_free_port(&rt, port).unwrap();

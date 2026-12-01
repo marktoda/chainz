@@ -327,7 +327,7 @@ fn a_piped_key_still_gets_its_password_prompt_on_a_terminal() {
             Ok(())
         });
     }
-    let mut child = cmd.spawn().unwrap();
+    let mut child = ChildGuard(cmd.spawn().unwrap());
     // The command holds a copy of the terminal; drop it so the terminal
     // closes once the child exits and `slave` (kept to read the terminal's
     // modes) is dropped.
@@ -358,10 +358,7 @@ fn a_piped_key_still_gets_its_password_prompt_on_a_terminal() {
     while answered < 2 {
         match rx.recv_timeout(Duration::from_secs(30)) {
             Ok(text) => seen.push_str(&text),
-            Err(_) => {
-                let _ = child.kill();
-                panic!("no password prompt on the terminal; saw {seen:?}");
-            }
+            Err(_) => panic!("no password prompt on the terminal; saw {seen:?}"),
         }
         // Both prompts ("Encryption password for enc: ", "Confirm …: ")
         // end in ": ".
@@ -384,13 +381,15 @@ fn a_piped_key_still_gets_its_password_prompt_on_a_terminal() {
         }
     }
     drop(slave);
-    let out = child.wait_with_output().unwrap();
-    assert!(
-        out.status.success(),
-        "{seen}{}",
-        String::from_utf8_lossy(&out.stdout)
-    );
-    assert!(String::from_utf8_lossy(&out.stdout).contains(TEST_ADDRESS));
+    let mut stdout = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut stdout)
+        .unwrap();
+    assert!(child.wait().unwrap().success(), "{seen}{stdout}");
+    assert!(stdout.contains(TEST_ADDRESS));
     assert!(sb.config().contains("encrypted"));
     assert!(!sb.secrets().contains(TEST_KEY));
 }

@@ -284,11 +284,9 @@ mod tests {
     #[test]
     fn readiness_is_the_child_closing_its_stdout() {
         // Ready while still running: what it printed comes back.
-        let mut up = background("printf 'up\n'; exec 1>&2; sleep 5");
-        let started = Instant::now();
-        let said = up.wait_ready(Some(Duration::from_secs(5))).unwrap();
+        let mut up = background("printf 'up\n'; exec 1>&2; sleep 30");
+        let said = up.wait_ready(Some(Duration::from_secs(10))).unwrap();
         assert_eq!(said, "up\n");
-        assert!(started.elapsed() < Duration::from_secs(4));
         assert!(up.child.try_wait().unwrap().is_none(), "still running");
         up.stop(Duration::ZERO).unwrap();
 
@@ -298,12 +296,17 @@ mod tests {
         assert_eq!(failed.child.wait().unwrap().code(), Some(3));
 
         // Never ready: a timeout, and the child is left to the caller.
-        let mut stuck = background("sleep 5");
+        let mut stuck = background("sleep 30");
         let err = stuck
             .wait_ready(Some(Duration::from_millis(100)))
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         stuck.stop(Duration::ZERO).unwrap();
+    }
+
+    /// Wait until the child's trap is set: it touches `file` right after.
+    fn armed_at(file: &std::path::Path) {
+        chainz_testkit::wait_until("the trap set", Duration::from_secs(10), || file.exists());
     }
 
     /// A child not ready in time gets SIGTERM first, so it can clean up,
@@ -312,12 +315,13 @@ mod tests {
     fn a_late_child_is_terminated_before_it_is_killed() {
         let dir = tempfile::tempdir().unwrap();
         let cleaned = dir.path().join("cleaned");
+        let armed = dir.path().join("armed");
         let mut polite = background(&format!(
-            "trap 'touch {}; exit 0' TERM; while :; do sleep 0.05; done",
-            cleaned.display()
+            "trap 'touch {}; exit 0' TERM; touch {}; while :; do sleep 0.05; done",
+            cleaned.display(),
+            armed.display()
         ));
-        // Let sh install its trap first.
-        std::thread::sleep(Duration::from_millis(200));
+        armed_at(&armed);
         let started = polite
             .wait_started(Duration::from_millis(100), Duration::from_secs(10), |_| {
                 Ok(true)
@@ -326,8 +330,12 @@ mod tests {
         assert!(matches!(started, Started::TimedOut));
         assert!(cleaned.exists(), "the child ran its SIGTERM cleanup");
 
-        let mut stubborn = background("trap '' TERM; while :; do sleep 0.05; done");
-        std::thread::sleep(Duration::from_millis(200));
+        let armed = dir.path().join("stubborn");
+        let mut stubborn = background(&format!(
+            "trap '' TERM; touch {}; while :; do sleep 0.05; done",
+            armed.display()
+        ));
+        armed_at(&armed);
         let begun = Instant::now();
         let started = stubborn
             .wait_started(
