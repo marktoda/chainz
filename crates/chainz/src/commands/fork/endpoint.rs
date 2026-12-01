@@ -207,3 +207,48 @@ pub fn upstream(
     };
     Ok((net::to_target(&route)?, name))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chainz_core::testing::TempStore;
+
+    fn store(url: &str) -> TempStore {
+        TempStore::new(
+            &format!("version = 2\n[chains.eth]\nid = 1\nrpc = \"a\"\nrpcs.a = \"{url}\"\n"),
+            None,
+        )
+    }
+
+    fn pinned(store: &TempStore) -> Pinned {
+        let chain = &store.chainz.config().chains["eth"];
+        Pinned::configured("eth", chain, "a").unwrap()
+    }
+
+    /// A gateway whose record can't be read is passed over: the fork goes
+    /// straight to the endpoint.
+    #[test]
+    fn an_unreadable_gateway_record_falls_back_to_the_endpoint() {
+        let store = store("https://a.example");
+        let _lock = store.runtime.acquire_serve_lock().unwrap().unwrap();
+        std::fs::write(store.runtime.serve_json_path(), "not json").unwrap();
+        assert!(store.runtime.gateway().is_err());
+        let (target, route) =
+            upstream(&store.chainz, &store.runtime, "eth", 1, &pinned(&store)).unwrap();
+        assert_eq!(route, "proxy");
+        assert!(
+            target.url().as_str().starts_with("https://a.example"),
+            "{target:?}"
+        );
+    }
+
+    /// Anything else that stops the route is the fork's error, not a
+    /// reason to say the gateway is unused.
+    #[test]
+    fn an_endpoint_that_does_not_resolve_is_an_error() {
+        let store = store("https://a.example/${MISSING_KEY}");
+        let error = upstream(&store.chainz, &store.runtime, "eth", 1, &pinned(&store)).unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.contains("MISSING_KEY"), "{error}");
+    }
+}
