@@ -234,13 +234,29 @@ impl Explorer {
     pub const ETHERSCAN: &'static str = "etherscan";
 
     /// The built-in `[explorers.etherscan]`: Etherscan's v2 multichain API
-    /// (the same URL v1 migration writes) with the key in
-    /// `${ETHERSCAN_API_KEY}`.
+    /// with the key in its [`key_var`](Self::key_var).
     pub fn etherscan() -> Self {
-        Self {
-            api: "https://api.etherscan.io/v2/api?chainid=${CHAIN_ID}".to_string(),
-            key: Some(format!("${{{}}}", crate::contract::ETHERSCAN_API_KEY)),
+        let mut explorer = Self {
+            api: format!(
+                "https://api.etherscan.io/v2/api?chainid=${{{}}}",
+                crate::secrets::CHAIN_ID_VAR
+            ),
+            key: None,
             url: None,
+        };
+        explorer.key = Some(format!("${{{}}}", explorer.key_var(Self::ETHERSCAN)));
+        explorer
+    }
+
+    /// The variable explorer `name`'s key is stored in:
+    /// [`ETHERSCAN_API_KEY`](crate::contract::ETHERSCAN_API_KEY) for an
+    /// Etherscan explorer (forge reads the same name), else
+    /// `<NAME>_API_KEY`.
+    pub(crate) fn key_var(&self, name: &str) -> String {
+        if self.is_etherscan() {
+            crate::contract::ETHERSCAN_API_KEY.to_string()
+        } else {
+            crate::extract::var_base(&[name, "API_KEY"])
         }
     }
 
@@ -693,6 +709,21 @@ impl Config {
             anyhow::bail!("signer '{signer}' not found; add it with `chainz signer add {signer}`");
         }
         Ok(())
+    }
+
+    /// The explorers a chain can name: the configured ones, then the
+    /// built-in [`Explorer::ETHERSCAN`] unless configured. Each comes with
+    /// its configured record, `None` for the built-in.
+    pub fn explorer_choices(&self) -> Vec<(&str, Option<&Explorer>)> {
+        let mut choices: Vec<(&str, Option<&Explorer>)> = self
+            .explorers
+            .iter()
+            .map(|(name, explorer)| (name.as_str(), Some(explorer)))
+            .collect();
+        if !self.explorers.contains_key(Explorer::ETHERSCAN) {
+            choices.push((Explorer::ETHERSCAN, None));
+        }
+        choices
     }
 
     /// Chain names that use signer `name`.

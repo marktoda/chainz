@@ -22,7 +22,6 @@
 //! `_3`… on collision. A value some variable already holds reuses that
 //! variable.
 
-use crate::contract::ETHERSCAN_API_KEY;
 use crate::model::{Config, Endpoint, Explorer};
 use crate::template;
 use indexmap::IndexMap;
@@ -112,16 +111,6 @@ impl fmt::Debug for VarTable {
 /// [cleaned](template::clean_name).
 pub(crate) fn var_base(parts: &[&str]) -> String {
     template::clean_name(&parts.join("_").to_ascii_uppercase())
-}
-
-/// The variable name for explorer `name`'s key: [`ETHERSCAN_API_KEY`] for
-/// an Etherscan explorer, else `<NAME>_API_KEY`.
-pub(crate) fn explorer_key_var(name: &str, explorer: &Explorer) -> String {
-    if explorer.is_etherscan() {
-        ETHERSCAN_API_KEY.to_string()
-    } else {
-        var_base(&[name, "API_KEY"])
-    }
 }
 
 /// Whether `value` holds no variable reference (a malformed `${` counts as
@@ -274,7 +263,7 @@ pub(crate) fn extract_explorer_key(
     if key.trim().is_empty() || !is_literal(key) {
         return None;
     }
-    let var = vars.intern(&explorer_key_var(name, explorer), explorer.key.as_deref()?);
+    let var = vars.intern(&explorer.key_var(name), explorer.key.as_deref()?);
     if let Some(key) = explorer.key.as_mut() {
         key.zeroize();
         *key = format!("${{{var}}}");
@@ -485,12 +474,9 @@ plain = "https://mainnet.base.org"
         let etherscan = Explorer::etherscan();
         let mut other = Explorer::etherscan();
         other.api = "https://blockscout.example/api".into();
-        assert_eq!(
-            explorer_key_var("etherscan", &etherscan),
-            "ETHERSCAN_API_KEY"
-        );
-        assert_eq!(explorer_key_var("scan", &etherscan), "ETHERSCAN_API_KEY");
-        assert_eq!(explorer_key_var("blockscout", &other), "BLOCKSCOUT_API_KEY");
+        assert_eq!(etherscan.key_var("etherscan"), "ETHERSCAN_API_KEY");
+        assert_eq!(etherscan.key_var("scan"), "ETHERSCAN_API_KEY");
+        assert_eq!(other.key_var("blockscout"), "BLOCKSCOUT_API_KEY");
         assert!(is_literal("abc") && is_literal("a${b") && !is_literal("${A}"));
         assert!(header_needs_extraction("Bearer 0123456789abcdef"));
         assert!(header_needs_extraction("a,b"));

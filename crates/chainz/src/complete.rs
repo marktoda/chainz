@@ -114,13 +114,13 @@ pub fn explorers(current: &OsStr) -> Vec<CompletionCandidate> {
         return Vec::new();
     };
     let mut out = Candidates::new(prefix);
-    for (name, explorer) in &config.explorers {
-        out.push(name, chainz_core::redact::url(&explorer.api));
+    for (name, explorer) in config.explorer_choices() {
+        let help = explorer.map_or_else(
+            || "built in".to_string(),
+            |e| chainz_core::redact::url(&e.api),
+        );
+        out.push(name, help);
     }
-    out.push(
-        chainz_core::model::Explorer::ETHERSCAN,
-        "built in".to_string(),
-    );
     out.done()
 }
 

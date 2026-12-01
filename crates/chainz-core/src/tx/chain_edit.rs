@@ -585,7 +585,7 @@ impl Tx {
             anyhow!("chain '{name}' has no explorer to set a key for; pass --explorer")
         })?;
         let mut explorer = config.explorers[&explorer_name].clone();
-        let var = crate::extract::explorer_key_var(&explorer_name, &explorer);
+        let var = explorer.key_var(&explorer_name);
         let held = self.secrets()?.vars.get(&var).map(|v| v == key);
         self.set_var(&var, key)?;
         let reference = format!("${{{var}}}");

@@ -9,7 +9,7 @@ use crate::prompt::{self, Ask, Esc, StdinTrim, Tty, read_stdin_secret};
 use crate::select::pick_chain;
 use crate::{ui, view};
 use anyhow::Result;
-use chainz_core::model::{Config, Explorer, RpcChoice};
+use chainz_core::model::{Config, RpcChoice};
 use chainz_core::resolve::{self, Policy};
 use chainz_core::secrets::Vars;
 use chainz_core::tx::{ChainEdit, EditReport};
@@ -247,10 +247,11 @@ pub(super) fn menu(
                 edit.signer = (signer != chain.signer).then_some(signer);
             }
             2 => {
-                let mut names: Vec<String> = config.explorers.keys().cloned().collect();
-                if !names.iter().any(|n| n == Explorer::ETHERSCAN) {
-                    names.push(Explorer::ETHERSCAN.to_string());
-                }
+                let names: Vec<String> = config
+                    .explorer_choices()
+                    .into_iter()
+                    .map(|(name, _)| name.to_string())
+                    .collect();
                 let mut options = names.clone();
                 options.push("No explorer".to_string());
                 let current = edit.explorer.as_ref().unwrap_or(&chain.explorer);
