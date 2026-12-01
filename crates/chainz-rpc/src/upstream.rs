@@ -29,11 +29,11 @@ const RETRY_PAUSE: Duration = Duration::from_millis(100);
 /// Whether to send a request again to the endpoint it just went to.
 ///
 /// - A rate limit is waited out: a 429 always (a rejected request was not
-///   processed), a [`LIMIT_EXCEEDED`] answer only for a read with nowhere
-///   else to go. The wait is the `Retry-After`, else a backoff from 250 ms
+///   processed), a [`LIMIT_EXCEEDED`] answer only for a read with a single
+///   candidate endpoint (a pinned request, or a chain without failover). The wait is the `Retry-After`, else a backoff from 250 ms
 ///   doubling, and all the request's waits together stay within
 ///   [`SAME_ENDPOINT_WAIT`].
-/// - A read with nowhere else to go is sent again once after a transient
+/// - Such a single-candidate read is sent again once after a transient
 ///   failure, but not after a timeout: that already took long enough.
 ///
 /// Anything else stops here, and so does anything another endpoint can

@@ -26,7 +26,7 @@ the API of each crate is its rustdoc.
 | `chainz` | the CLI: clap, handlers, prompts, output, the fork supervisor |
 | `chainz-testkit` | the shared test harness (`Mock`, …); a dev-dependency only, never published (see CONTRIBUTING) |
 
-Every crate depends on `chainz-os`, and `chainz-tui`'s tests use
+Every library crate and the binary depend on `chainz-os`, and `chainz-tui`'s tests use
 `chainz-serve`'s `testing` feature (so serve publishes before tui).
 `chainz-core` is synchronous: no tokio, reqwest or hyper. `chainz-rpc`
 knows nothing about the config; callers resolve an endpoint (with `${VAR}`s
@@ -129,8 +129,8 @@ can't hang them. A record never holds params, URLs or bodies.
 - **Rate limits.** Each endpoint has an adaptive token bucket. A 429 halves
   its rate; a `Retry-After` of 2 s or less is waited out on the same
   endpoint (keeping read-your-writes), and only a longer one moves a read
-  to failover. A read with nowhere else to go waits out a `-32005` answer
-  the same way and is sent once more after a transient failure (not a
+  to failover. A read with a single candidate endpoint (pinned, or a chain
+  without failover) waits out a `-32005` answer the same way and is sent once more after a transient failure (not a
   timeout); a pinned request is answered within 60 s.
 - **Shutdown** drains in-flight requests for up to 5 s.
 

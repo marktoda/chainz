@@ -6,6 +6,48 @@
   can start on your own RPC (an API-key URL, say), checked like `--url`;
   the public RPCs are added as spares. When chainlist lists no public RPC
   or none answers, `add` asks for a URL on a terminal instead of failing.
+- `top` off a terminal is a usage error (exit 2, like every other command
+  that needs one), not exit 1.
+- Colour follows one rule everywhere: `top` and the subshell prompt now
+  honour `CLICOLOR=0`, `CLICOLOR_FORCE` and `TERM=dumb` as the other
+  commands do, and an empty `NO_COLOR=` no longer turns colour off
+  (no-color.org: empty means unset). Warnings and errors on stderr are
+  coloured by whether stderr is a terminal, so `2>log` gets no escape codes.
+- Testnets take their mainnet's colour and native token symbol (Holesky,
+  Hoodi, Unichain Sepolia, BSC, Polygon Amoy, Avalanche Fuji and Linea
+  Sepolia testnets lacked them).
+- A chain ID is digits only: `+5` is no longer chain 5.
+- A missing endpoint's error lists the chain's endpoints wherever it comes
+  up.
+
+### Fixed
+
+- `exec`'s subshell, ended by a signal, exits 128+N like a shell, not 1.
+- `label add --chain FORK` writes the labels `label ls --chain FORK`,
+  completion and `@name` in `exec` read, also for a fork started with
+  `--chain-id`.
+- Moving a header or key into `secrets.toml` never names the variable
+  after a built-in (`CHAIN_ID`), which the write then refused.
+- `health.json` written by a newer chainz is left alone instead of being
+  moved aside as corrupt, and an endpoint name reused for another URL
+  starts a fresh history instead of inheriting the old node's tags
+  (`archive`) in the gateway, `ls` and `top`.
+- A fork through the gateway sends each request upstream once: only the
+  gateway retries. A fork's own proxy retries a read once after a
+  transient failure and never after a timeout, as the gateway does.
+- The gateway's rate limiter no longer lets a burst through after a 429
+  that followed a quiet spell.
+- `serve log --method M` finds batches that call `M`; every batch size
+  counts in one `batch` metrics series.
+- `serve` no longer prints `warning: warning:`, and reports a migration on
+  start as information.
+- `top`'s own writes (`s`) no longer print notices over the dashboard.
+- `fork --detach` reports an unreadable fork record instead of waiting
+  forever.
+- `doctor --discover` skips chainlist URLs that differ from a configured
+  one only by spelling (a trailing slash).
+- A blank API key in `update`'s menu skips the key, as `init` does.
+- An `exec` fan-out job's usage error prints `error:` once.
 
 ## 2.1.0 - 2026-12-01
 
