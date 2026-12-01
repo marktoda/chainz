@@ -176,10 +176,14 @@ pub fn exact<'c>(config: &'c Config, query: &str) -> Result<Option<(&'c str, &'c
     Ok(named(config, query))
 }
 
-/// The chain ID `text` spells, if it spells one: what every reference
-/// reads as an ID before trying names.
+/// The chain ID `text` spells, if it spells one (ASCII digits only, so
+/// `+5` is no ID): what every reference reads as an ID before trying names.
 pub fn parse_chain_id(text: &str) -> Option<u64> {
-    text.parse().ok()
+    if crate::names::is_chain_id_like(text) {
+        text.parse().ok()
+    } else {
+        None
+    }
 }
 
 /// The configured chain `text` names (no IDs, no prefixes): a name or
@@ -272,6 +276,9 @@ rpcs.a = "https://a"
         assert!(r("ba").unwrap_err().to_string().contains("ambiguous"));
         assert!(r("999").is_err());
         assert!(r("nope").unwrap_err().to_string().contains("not found"));
+        assert!(r("+1").is_err(), "a sign makes no chain ID");
+        assert_eq!(parse_chain_id("+5"), None);
+        assert_eq!(parse_chain_id("99999999999999999999999"), None);
     }
 
     #[test]

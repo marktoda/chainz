@@ -127,8 +127,7 @@ pub(crate) fn check_alias(alias: &str) -> anyhow::Result<()> {
 /// Whether `text` reads as a chain ID: all digits. Numbers always mean
 /// chain IDs, so no chain name or alias may be one.
 pub(crate) fn is_chain_id_like(text: &str) -> bool {
-    crate::resolve::parse_chain_id(text).is_some()
-        || (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Whether `name` is a valid chain name: `[a-z0-9][a-z0-9_-]*`, and not
