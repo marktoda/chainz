@@ -233,11 +233,23 @@ fn files(chainz: &Chainz, fix: bool, report: &mut Report) {
     // A loose file the user owns is tightened, as every read of it does: a
     // mode still loose after that is one chainz cannot change.
     for path in [p.secrets(), p.config()] {
-        let tightened = chainz_os::tighten_private(path).ok().flatten();
-        if let Some(m) = tightened.filter(|m| !chainz_os::is_private_mode(*m)) {
+        let tightened = match chainz_os::tighten_private(path) {
+            Ok(Some(tightened)) => tightened,
+            Ok(None) => continue,
+            Err(e) => {
+                report.problem(&format!("could not check {}: {e}", path.display()));
+                continue;
+            }
+        };
+        if !chainz_os::is_private_mode(tightened.mode) {
+            let why = match &tightened.warning {
+                Some(warning) => format!(": {}", warning.error),
+                None => " (another user owns it)".to_string(),
+            };
             report.problem(&format!(
-                "{} is mode {m:o}, expected {:o}, and could not be tightened",
+                "{} is mode {:o}, expected {:o}, and could not be tightened{why}",
                 path.display(),
+                tightened.mode,
                 chainz_os::PRIVATE_FILE_MODE
             ));
         }

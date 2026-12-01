@@ -171,38 +171,51 @@ fn read_private_as(path: &Path, uid: u32) -> io::Result<Option<PrivateText>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    let meta = file.metadata()?;
-    let mut warning = None;
-    if !is_private_mode(meta.permissions().mode())
-        && meta.uid() == uid
-        && let Err(error) = file.set_permissions(fs::Permissions::from_mode(PRIVATE_FILE_MODE))
-    {
-        warning = Some(PermissionWarning {
-            path: path.to_path_buf(),
-            error,
-        });
-    }
+    let (_, warning) = tighten(&file, path, uid)?;
     let mut text = String::new();
     file.read_to_string(&mut text)?;
     Ok(Some(PrivateText { text, warning }))
 }
 
-/// Tighten the file at `path` to mode 0600, as [`read_private`] does, and
-/// return its mode afterwards: `Ok(None)` when it does not exist. A file
-/// another user owns, or one `chmod` fails on, keeps its mode.
-pub fn tighten_private(path: &Path) -> io::Result<Option<u32>> {
-    let meta = match fs::metadata(path) {
-        Ok(meta) => meta,
+/// The file at `path` after tightening it as [`read_private`] does.
+#[derive(Debug)]
+pub struct Tightened {
+    /// Its permission bits afterwards: still loose for a file another user
+    /// owns, or one `chmod` failed on.
+    pub mode: u32,
+    /// Why `chmod` failed, when it did.
+    pub warning: Option<PermissionWarning>,
+}
+
+/// Tighten the file at `path` to mode 0600, as [`read_private`] does,
+/// without reading it. `Ok(None)` when it does not exist.
+pub fn tighten_private(path: &Path) -> io::Result<Option<Tightened>> {
+    let file = match File::open(path) {
+        Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
+    let (mode, warning) = tighten(&file, path, current_uid())?;
+    Ok(Some(Tightened { mode, warning }))
+}
+
+/// The one rule: a loose file `uid` owns is set to 0600; a failed `chmod`
+/// is a warning. Returns the mode afterwards.
+fn tighten(file: &File, path: &Path, uid: u32) -> io::Result<(u32, Option<PermissionWarning>)> {
+    let meta = file.metadata()?;
     let mode = meta.permissions().mode() & 0o7777;
-    if is_private_mode(mode) || meta.uid() != current_uid() {
-        return Ok(Some(mode));
+    if is_private_mode(mode) || meta.uid() != uid {
+        return Ok((mode, None));
     }
-    match fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE_FILE_MODE)) {
-        Ok(()) => Ok(Some(PRIVATE_FILE_MODE)),
-        Err(_) => Ok(Some(mode)),
+    match file.set_permissions(fs::Permissions::from_mode(PRIVATE_FILE_MODE)) {
+        Ok(()) => Ok((PRIVATE_FILE_MODE, None)),
+        Err(error) => Ok((
+            mode,
+            Some(PermissionWarning {
+                path: path.to_path_buf(),
+                error,
+            }),
+        )),
     }
 }
 
@@ -601,10 +614,11 @@ mod tests {
     fn tighten_private_restricts_a_loose_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("secrets.toml");
-        assert_eq!(tighten_private(&path).unwrap(), None);
+        assert!(tighten_private(&path).unwrap().is_none());
         fs::write(&path, "").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(tighten_private(&path).unwrap(), Some(0o600));
+        let tightened = tighten_private(&path).unwrap().unwrap();
+        assert_eq!((tightened.mode, tightened.warning.is_none()), (0o600, true));
         assert_eq!(mode(&path), 0o600);
     }
 
