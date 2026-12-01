@@ -40,4 +40,4 @@ pub use health::{Depth, EndpointProbe, Health, Ranking, classify, probe_endpoint
 pub use history::{EndpointId, HealthSample, HealthStore};
 pub use probe::{ProbeResult, probe, probe_all};
 pub use target::Target;
-pub use upstream::{HttpUpstream, RetryPolicy};
+pub use upstream::{HttpUpstream, RetryPolicy, SameEndpoint};

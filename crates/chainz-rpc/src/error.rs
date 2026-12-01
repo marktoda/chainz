@@ -95,7 +95,7 @@ impl RpcError {
     /// HTTP 502, 503 or 504. Rate limits are [`is_rate_limited`](Self::is_rate_limited).
     ///
     /// This is the one definition of "transient": same-endpoint retries
-    /// ([`RetryPolicy`](crate::upstream::RetryPolicy)) and the gateway's
+    /// ([`SameEndpoint`](crate::upstream::SameEndpoint)) and the gateway's
     /// failover both use it.
     pub fn is_transient(&self) -> bool {
         match self {

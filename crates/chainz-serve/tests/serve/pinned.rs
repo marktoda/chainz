@@ -128,7 +128,7 @@ async fn a_limit_exceeded_answer_is_retried_on_the_same_endpoint() {
     let reply = post(&proxy, BODY).await;
     assert_eq!(reply.status, 200);
     assert_eq!(reply.json()["error"]["message"], json!("mock error"));
-    assert_eq!(b.calls().len(), 3);
+    assert_eq!(b.calls().len(), 4, "waited out for 250, 500 and 1000 ms");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

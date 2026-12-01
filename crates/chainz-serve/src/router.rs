@@ -15,7 +15,9 @@
 //! A read moves to the next endpoint only on: a connection error (including
 //! a response cut off mid-body), a timeout, HTTP 502/503/504, JSON-RPC
 //! `-32005`, or a 429 whose wait would take the request past
-//! [`MAX_WAIT`] on that endpoint.
+//! [`MAX_WAIT`] on that endpoint. Whether a request is sent to the same
+//! endpoint again is [`SameEndpoint`]'s rule, the pinned fork proxy's too.
+//! A pinned request is answered within [`PINNED_DEADLINE`].
 //!
 //! Every send to an endpoint, retries included, first takes a slot from
 //! that endpoint's adaptive bucket, so requests that hit the same limit
@@ -24,6 +26,7 @@
 //! that it is answered 429 at once, with the bucket's wait as
 //! `Retry-After`.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -32,7 +35,7 @@ use chainz_rpc::capabilities::Needs;
 use chainz_rpc::control::{MetricsSnapshot, RecordStatus, RequestRecord};
 use chainz_rpc::error::SERVER_ERROR;
 use chainz_rpc::upstream::{Answer, MAX_INSPECTED_BODY, SAME_ENDPOINT_WAIT};
-use chainz_rpc::{ErrorClass, HttpUpstream, RpcError};
+use chainz_rpc::{ErrorClass, HttpUpstream, RpcError, SameEndpoint};
 use hyper::StatusCode;
 use serde_json::Value;
 
@@ -51,17 +54,10 @@ pub const MAX_WAIT: Duration = SAME_ENDPOINT_WAIT;
 /// The longest a request with nowhere else to go waits for a slot in the
 /// endpoint's bucket.
 pub const MAX_QUEUE: Duration = Duration::from_secs(10);
-/// First wait after a 429 without `Retry-After`; doubles each time.
-const BACKOFF_429: Duration = Duration::from_millis(250);
-/// Wait before the one same-endpoint retry of a read with nowhere to go.
-const RETRY_PAUSE: Duration = Duration::from_millis(100);
-
-/// The longest the router may take to answer a pinned request with
-/// nowhere else to go, given the per-attempt `timeout`: the bucket queue,
-/// waited-out rate limits, and two attempts (one retry).
-pub(crate) fn longest_pinned_answer(timeout: Duration) -> Duration {
-    MAX_QUEUE + MAX_WAIT + RETRY_PAUSE + timeout * 2
-}
+/// The longest the router takes to answer a pinned request: past it the
+/// request fails as a timeout, so a client waiting on the gateway (a
+/// fork's proxy) knows how long that can be.
+pub const PINNED_DEADLINE: Duration = Duration::from_secs(60);
 
 /// How one request may be routed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,9 +180,17 @@ impl Router {
 
         let idempotent = parsed.calls().iter().all(|c| c.kind == Kind::Read);
         let series = summary::metrics_key(&parsed);
-        let outcome = self
-            .attempt(chain, &candidates, idempotent, &series, body)
-            .await;
+        let attempts = AtomicU32::new(0);
+        let trip = self.attempt(chain, &candidates, idempotent, &series, body, &attempts);
+        let outcome = match pin {
+            None => trip.await,
+            Some(pin) => tokio::time::timeout(PINNED_DEADLINE, trip)
+                .await
+                .unwrap_or_else(|_| Outcome {
+                    result: Err(RpcError::Timeout),
+                    endpoint: pin.to_string(),
+                }),
+        };
         let (reply, status) = match outcome.result {
             Ok(Answer { body, code }) => {
                 if code.is_none() {
@@ -224,7 +228,7 @@ impl Router {
             batch,
             params_summary,
             upstream: outcome.endpoint,
-            attempts: outcome.attempts,
+            attempts: attempts.into_inner(),
             latency_ms: chainz_os::millis(started.elapsed()),
             status,
             response_bytes: reply.len() as u64,
@@ -270,6 +274,7 @@ impl Router {
     }
 
     /// Try each candidate in order; the last one's answer is final.
+    /// `attempts` counts upstream sends across endpoints.
     async fn attempt(
         &self,
         chain: &ChainState,
@@ -277,70 +282,61 @@ impl Router {
         idempotent: bool,
         method: &str,
         body: Bytes,
+        attempts: &AtomicU32,
     ) -> Outcome {
-        let mut trip = Trip {
+        let trip = Trip {
             chain,
             method,
             body,
-            attempts: 0,
+            attempts,
         };
-        // A read with nowhere else to go may be retried there once.
-        let retry_here = idempotent && candidates.then.is_empty();
+        let alone = candidates.then.is_empty();
         let mut endpoint = &candidates.first;
         let mut next = candidates.then.iter();
         loop {
             let has_next = !next.as_slice().is_empty();
-            let (result, shift) = self
-                .try_endpoint(&mut trip, endpoint, has_next, retry_here)
-                .await;
+            let rule = SameEndpoint::new(idempotent, alone);
+            let (result, shift) = self.try_endpoint(&trip, endpoint, has_next, rule).await;
             match next.next() {
                 Some(following) if shift => endpoint = following,
                 _ => {
                     return Outcome {
                         result,
                         endpoint: endpoint.name().to_string(),
-                        attempts: trip.attempts,
                     };
                 }
             }
         }
     }
 
-    /// Send to one endpoint, waiting out rate limits up to [`MAX_WAIT`]
-    /// (up to [`MAX_QUEUE`] in the bucket when there is no next endpoint).
-    /// Returns the answer and whether the request should move on to the
-    /// next endpoint (only ever true when `has_next`).
+    /// Send to one endpoint, sending again as long as `rule` says to, after
+    /// a slot in the endpoint's bucket each time (waiting up to
+    /// [`MAX_QUEUE`] for one when there is no next endpoint, else
+    /// [`MAX_WAIT`]). Returns the answer and whether the request should
+    /// move on to the next endpoint (only ever true when `has_next`).
     async fn try_endpoint(
         &self,
-        trip: &mut Trip<'_>,
+        trip: &Trip<'_>,
         endpoint: &EndpointState,
         has_next: bool,
-        retry_here: bool,
+        mut rule: SameEndpoint,
     ) -> (Result<Answer, RpcError>, bool) {
         let Trip {
             chain,
             method,
             ref body,
-            ref mut attempts,
+            attempts,
         } = *trip;
-        let record = |sample: Sample| {
-            self.metrics
-                .record(now_secs(), chain.name(), endpoint.name(), method, &sample);
-        };
-        // How long this request may wait for a bucket slot in all.
         let allowance = if has_next { MAX_WAIT } else { MAX_QUEUE };
-        let mut waited = Duration::ZERO;
-        let mut backoff = BACKOFF_429;
-        let mut retried = false;
         loop {
             // Every send takes a slot, retries included: requests that
             // waited out the same 429 don't all retry at once.
-            let budget = allowance.saturating_sub(waited);
+            let budget = allowance.saturating_sub(rule.waited());
             match endpoint.acquire(Instant::now(), budget) {
                 Ok(wait) => {
                     if !wait.is_zero() {
                         tokio::time::sleep(wait).await;
-                        waited += wait;
+                        rule.spend(wait);
                     }
                 }
                 Err(wait) => {
@@ -360,65 +356,50 @@ impl Router {
                     return (Err(error), has_next);
                 }
             }
-            *attempts += 1;
+            attempts.fetch_add(1, Ordering::Relaxed);
             let sent = Instant::now();
             let result = self.upstream.send(endpoint.target(), body.clone()).await;
             let latency_ms = chainz_os::millis(sent.elapsed());
-            match result {
+            let mut sample = Sample {
+                latency_ms,
+                ..Sample::default()
+            };
+            // Whether another endpoint could take it instead.
+            let movable = match &result {
                 Ok(answer) => {
-                    let limit_exceeded = answer.is_rate_limited();
-                    let shift = limit_exceeded && has_next;
-                    record(Sample {
-                        latency_ms,
-                        error: limit_exceeded.then_some(ErrorClass::Rpc),
-                        bytes: answer.body.len() as u64,
-                        failover: shift,
-                        ..Sample::default()
-                    });
-                    if !limit_exceeded {
+                    sample.bytes = answer.body.len() as u64;
+                    if answer.is_rate_limited() {
+                        sample.error = Some(ErrorClass::Rpc);
+                    } else {
                         endpoint.on_success();
                     }
-                    return (Ok(answer), shift);
+                    answer.is_rate_limited()
                 }
-                Err(RpcError::RateLimited { retry_after }) => {
+                Err(RpcError::RateLimited { .. }) => {
                     endpoint.on_rate_limited(Instant::now());
-                    let wait = retry_after.unwrap_or(backoff);
-                    let stay = waited + wait <= MAX_WAIT;
-                    record(Sample {
-                        latency_ms,
-                        error: Some(ErrorClass::RateLimited),
-                        rate_limited: true,
-                        failover: !stay && has_next,
-                        ..Sample::default()
-                    });
-                    if !stay {
-                        return (Err(RpcError::RateLimited { retry_after }), has_next);
-                    }
-                    // Wait on the same endpoint: read-your-writes stays
-                    // intact for nonce reads and receipt polling.
-                    tokio::time::sleep(wait).await;
-                    waited += wait;
-                    backoff *= 2;
+                    sample.error = Some(ErrorClass::RateLimited);
+                    sample.rate_limited = true;
+                    true
                 }
                 Err(error) => {
-                    // A transient failure may move a read on (`-32005` and
-                    // long 429 waits are handled above).
-                    let transient = error.is_transient();
-                    record(Sample {
-                        latency_ms,
-                        error: Some(error.class()),
-                        failover: transient && has_next,
-                        ..Sample::default()
-                    });
-                    // One more try here (not after a timeout: that already
-                    // took long enough).
-                    if transient && retry_here && !retried && error != RpcError::Timeout {
-                        retried = true;
-                        tokio::time::sleep(RETRY_PAUSE).await;
-                        continue;
-                    }
-                    return (Err(error), transient && has_next);
+                    sample.error = Some(error.class());
+                    error.is_transient()
                 }
+            };
+            // A rate limit is waited out here (keeping read-your-writes for
+            // nonce reads and receipt polling) before a read moves on.
+            let again = match &result {
+                Ok(_) if has_next => None,
+                Err(e) if has_next && !e.is_rate_limited() => None,
+                _ => rule.again(&result),
+            };
+            let shift = again.is_none() && movable && has_next;
+            sample.failover = shift;
+            self.metrics
+                .record(now_secs(), chain.name(), endpoint.name(), method, &sample);
+            match again {
+                Some(wait) => tokio::time::sleep(wait).await,
+                None => return (result, shift),
             }
         }
     }
@@ -486,11 +467,9 @@ struct Trip<'a> {
     chain: &'a ChainState,
     method: &'a str,
     body: Bytes,
-    /// Upstream attempts so far, across endpoints.
-    attempts: u32,
+    attempts: &'a AtomicU32,
 }
 
-/// What [`Router::attempt`] ended with.
 /// Where a request may go.
 struct Candidates {
     first: Arc<EndpointState>,
@@ -498,13 +477,12 @@ struct Candidates {
     then: Vec<Arc<EndpointState>>,
 }
 
+/// What [`Router::attempt`] ended with.
 struct Outcome {
     /// The upstream's answer, or the last error.
     result: Result<Answer, RpcError>,
     /// The endpoint that answered or failed last.
     endpoint: String,
-    /// Upstream attempts across endpoints.
-    attempts: u32,
 }
 
 /// A transaction hash as a node returns it (`0x` and 64 hex digits),

@@ -129,14 +129,18 @@ can't hang them. A record never holds params, URLs or bodies.
 - **Rate limits.** Each endpoint has an adaptive token bucket. A 429 halves
   its rate; a `Retry-After` of 2 s or less is waited out on the same
   endpoint (keeping read-your-writes), and only a longer one moves a read
-  to failover.
+  to failover. A read with nowhere else to go waits out a `-32005` answer
+  the same way and is sent once more after a transient failure (not a
+  timeout); a pinned request is answered within 60 s.
 - **Shutdown** drains in-flight requests for up to 5 s.
 
 ## Forks
 
 - Anvil forks through a proxy inside the supervisor, pinned to one endpoint
   for the fork's life (lazily fetched state must come from one node), and
-  through the gateway when it runs. The proxy never fails over.
+  through the gateway when it runs. The proxy never fails over; it retries
+  by the gateway's rule, and not at all through the gateway, which retries
+  for it.
 - Anvil's `--fork-url` carries a per-fork token, never the gateway's or an
   endpoint's secret, so its argv is safe in `ps`.
 - A fork shares its parent's chain ID, so a transaction signed for it is

@@ -3,11 +3,10 @@
 //!
 //! This is what a fork needs: anvil fetches state lazily, so every request
 //! must reach the same node, and anvil's argv (visible in `ps`) must carry
-//! no endpoint secret. Retries stay on that endpoint
-//! ([`RetryPolicy::same_endpoint_transient`], a `-32005` answer included);
-//! there is no failover, no rate-limit smoothing and no inspector. When the
-//! upstream is a running gateway's pinned route, the gateway retries and
-//! the proxy only waits for it ([`Via::Gateway`]).
+//! no endpoint secret. Retries stay on that endpoint, by the gateway's own
+//! rule ([`SameEndpoint`]); there is no failover, no rate-limit smoothing
+//! and no inspector. When the upstream is a running gateway's pinned route,
+//! the gateway retries and the proxy only waits for it ([`Via::Gateway`]).
 //!
 //! The same loopback rules as the gateway apply: the
 //! token, a `Host` naming this server, `POST` with `application/json`, no
@@ -19,13 +18,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chainz_core::runtime::{GatewayAddr, LOOPBACK};
-use chainz_rpc::{HttpUpstream, RetryPolicy, RpcClient, Target};
+use chainz_rpc::{HttpUpstream, RpcClient, SameEndpoint, Target};
 use hyper::body::Incoming;
 use hyper::{Request, Response};
 use tokio::net::TcpListener;
 
 use crate::auth;
 use crate::http::{self, BoxBody, PINNED, Reply, Tasks};
+use crate::router::PINNED_DEADLINE;
 
 /// A running pinned proxy; dropping it stops it at once (its only client,
 /// the fork's anvil, is stopped with it).
@@ -54,26 +54,20 @@ pub enum Via {
 }
 
 impl Via {
-    fn upstream(self) -> (RpcClient, RetryPolicy) {
+    fn client(self) -> RpcClient {
         match self {
-            Via::Endpoint => (RpcClient::new(), RetryPolicy::same_endpoint_transient()),
-            Via::Gateway => (
-                RpcClient::with_timeout(
-                    crate::router::longest_pinned_answer(crate::gateway::UPSTREAM_TIMEOUT)
-                        + GATEWAY_SLACK,
-                ),
-                RetryPolicy::once(),
-            ),
+            Via::Endpoint => RpcClient::new(),
+            Via::Gateway => RpcClient::with_timeout(PINNED_DEADLINE + GATEWAY_SLACK),
         }
     }
 }
 
-/// What the proxy allows a gateway past its longest answer.
+/// What the proxy allows a gateway past its deadline.
 const GATEWAY_SLACK: Duration = Duration::from_secs(5);
 
 struct State {
     upstream: HttpUpstream,
-    retry: RetryPolicy,
+    via: Via,
     target: Target,
     addr: GatewayAddr,
 }
@@ -88,10 +82,9 @@ impl PinnedProxy {
             port: listener.local_addr()?.port(),
             token: auth::new_token(),
         };
-        let (client, retry) = via.upstream();
         let state = Arc::new(State {
-            upstream: HttpUpstream::new(client),
-            retry,
+            upstream: HttpUpstream::new(via.client()),
+            via,
             target,
             addr: addr.clone(),
         });
@@ -130,11 +123,11 @@ async fn handle(state: &State, request: Request<Incoming>) -> Response<BoxBody> 
         Ok(((), body)) => body,
         Err(response) => return *response,
     };
-    match state
-        .retry
-        .forward(&state.upstream, &state.target, &body)
-        .await
-    {
+    let answer = match state.via {
+        Via::Endpoint => SameEndpoint::forward(&state.upstream, &state.target, &body).await,
+        Via::Gateway => state.upstream.send(&state.target, body).await,
+    };
+    match answer {
         Ok(answer) => Reply::ok(answer.body).into_response(),
         // An HTTP error, so a client (anvil) treats it as a transport
         // failure and never as chain state.

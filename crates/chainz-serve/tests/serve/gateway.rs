@@ -761,6 +761,32 @@ async fn a_pinned_url_uses_exactly_that_endpoint() {
     assert_eq!(reply.status, 400);
 }
 
+/// A read with nowhere else to go waits out a `-32005` answer on its
+/// endpoint, as the pinned fork proxy does; one with a failover moves on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_limit_exceeded_answer_is_waited_out_only_with_nowhere_else_to_go() {
+    let limited_once = || {
+        let calls = Arc::new(AtomicUsize::new(0));
+        Mock::start_probed(move |_| match calls.fetch_add(1, Ordering::SeqCst) {
+            0 => Answer::Error(-32005),
+            _ => Answer::Result(json!("a")),
+        })
+    };
+    let a = limited_once();
+    let rig = Rig::start(&eth_config("a", &[], &[("a", a.url())])).await;
+    let call = json!({"jsonrpc":"2.0","id":1,"method":"eth_call","params":[]});
+    let reply = rig.post(&rig.path("eth", Some("a")), &call).await;
+    assert_eq!(reply.json()["result"], "a", "{reply:?}");
+    assert_eq!(a.calls().len(), 2);
+
+    let a = limited_once();
+    let b = named("b");
+    let rig = pair(&a, &b).await;
+    let reply = rig.call("eth", "eth_call", json!([])).await;
+    assert_eq!(reply.json()["result"], "b", "{reply:?}");
+    assert_eq!(a.calls().len(), 1);
+}
+
 /// Batches of every size count in one `batch` series, and the inspector
 /// knows what each one called (`serve log --method` filters on it).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
