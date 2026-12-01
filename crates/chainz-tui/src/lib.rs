@@ -78,9 +78,8 @@ pub enum Mode {
 
 /// Entry point for `chainz top`, with the persisted health history
 /// (`store`) the dashboard shows and extends. Returns the process exit
-/// code. The live dashboard needs stdin and stdout on a terminal; `chainz`
-/// may hand it no notice sink, since the dashboard shows the notices of
-/// its own writes in its footer (they would print over the screen).
+/// code. The live dashboard needs stdin and stdout on a terminal, and
+/// shows the notices of its own writes in its footer.
 pub fn run(chainz: Chainz, runtime: Runtime, store: HealthStore, options: Options) -> Result<i32> {
     match options.mode {
         Mode::Once { json, warn } => once::run(&chainz, runtime, store, options.reveal, json, warn),

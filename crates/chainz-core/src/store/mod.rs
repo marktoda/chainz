@@ -203,6 +203,12 @@ impl Chainz {
         self.sink = Some(sink);
     }
 
+    /// Queue notices from now on instead of handing them to the sink: for
+    /// a caller that shows them itself (a dashboard holding the terminal).
+    pub fn queue_notices(&mut self) {
+        self.sink = None;
+    }
+
     fn notify(&self, notice: Notice) {
         match self.sink {
             Some(sink) => sink(&notice),

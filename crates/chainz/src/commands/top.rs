@@ -1,7 +1,7 @@
 //! `chainz top`: the live dashboard (`chainz-tui`).
 
 use crate::cli::TopArgs;
-use crate::load::{open, open_queued};
+use crate::load::open;
 use crate::ui;
 use anyhow::Result;
 use chainz_core::runtime::Runtime;
@@ -37,7 +37,7 @@ pub fn run(args: &TopArgs) -> Result<i32> {
             "`chainz top` needs a terminal; in a script use `chainz top --once --json`",
         ));
     }
-    let chainz = if args.once { open()? } else { open_queued()? };
+    let chainz = open()?;
     let runtime = Runtime::resolve()?;
     let mode = if args.once {
         Mode::Once {

@@ -350,12 +350,14 @@ impl Dashboard {
 /// Run the interactive dashboard until the user quits, or a SIGTERM or
 /// SIGHUP asks it to. Returns the exit code.
 pub(crate) fn run(
-    chainz: Chainz,
+    mut chainz: Chainz,
     runtime: Runtime,
     store: HealthStore,
     reveal: bool,
     shell: ShellFn,
 ) -> Result<i32> {
+    // A notice printed now would land over the screen.
+    chainz.queue_notices();
     let theme = Theme::from_env();
     let mut dash = Dashboard::new(chainz, runtime, store, reveal, shell)?;
     let quit = quit_on_signals(dash.rt.handle())?;
