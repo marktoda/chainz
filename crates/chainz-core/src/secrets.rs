@@ -127,6 +127,17 @@ pub(crate) struct Builtins<'a> {
     pub chain: Option<&'a str>,
 }
 
+impl<'a> Builtins<'a> {
+    /// The value of built-in `name`, when it is one and is known here.
+    pub(crate) fn value(&self, name: &str) -> Option<Cow<'a, str>> {
+        match name {
+            CHAIN_ID_VAR => self.chain_id.map(|id| Cow::Owned(id.to_string())),
+            CHAIN_VAR => self.chain.map(Cow::Borrowed),
+            _ => None,
+        }
+    }
+}
+
 /// `${CHAIN_ID}`: the chain's ID.
 pub(crate) const CHAIN_ID_VAR: &str = crate::contract::CHAIN_ID;
 /// `${CHAIN}`: the chain's short name.
@@ -193,15 +204,8 @@ impl<'a> VarResolver<'a> {
 
     /// Look up one name.
     pub(crate) fn lookup(&self, name: &str) -> anyhow::Result<Option<Cow<'a, str>>> {
-        if name == CHAIN_ID_VAR
-            && let Some(id) = self.builtins.chain_id
-        {
-            return Ok(Some(Cow::Owned(id.to_string())));
-        }
-        if name == CHAIN_VAR
-            && let Some(chain) = self.builtins.chain
-        {
-            return Ok(Some(Cow::Borrowed(chain)));
+        if let Some(value) = self.builtins.value(name) {
+            return Ok(Some(value));
         }
         let shadowed = CONTRACT_VARS.contains(&name) && self.env.chainz_chain().is_some();
         if !shadowed && let Some(value) = self.env.var(name) {

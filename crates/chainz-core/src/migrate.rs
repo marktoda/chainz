@@ -221,8 +221,9 @@ fn normalize_explorer_api(url: &str, chain_id: u64) -> String {
     match url.find(&needle) {
         Some(i) if !url[i + needle.len()..].starts_with(|c: char| c.is_ascii_digit()) => {
             format!(
-                "{}chainid=${{CHAIN_ID}}{}",
+                "{}chainid=${{{}}}{}",
                 &url[..i],
+                crate::secrets::CHAIN_ID_VAR,
                 &url[i + needle.len()..]
             )
         }
@@ -399,7 +400,7 @@ fn migrate_key(
             }
             address = Some(derived);
             let mut s = SignerSecret::default();
-            s.private_key = Some(value.trim().to_string());
+            s.private_key = Some(crate::signer::normalize_key(value).to_string());
             secret = Some(s);
             attention.push(format!(
                 "signer '{name}' is plaintext; move it with `chainz signer migrate {name}`"
@@ -419,7 +420,7 @@ fn migrate_key(
             s.ciphertext = Some(value.clone());
             s.nonce = Some(nonce.clone());
             s.salt = Some(salt.clone());
-            s.version = Some(version.unwrap_or(crate::envelope::VERSION));
+            s.version = Some(version.unwrap_or(crate::envelope::UNVERSIONED));
             s.kdf_memory_kib = *kdf_memory_kib;
             s.kdf_iterations = *kdf_iterations;
             s.kdf_parallelism = *kdf_parallelism;
@@ -504,7 +505,7 @@ fn migrate_chains(
     // Names (step 2): built-in short names first, so a slug never takes one.
     let mut used: HashSet<String> = HashSet::new();
     for plan in &mut plans {
-        if let Some(short) = names::short_name(plan.id)
+        if let Some(short) = crate::chains::known(plan.id).and_then(|c| c.short)
             && used.insert(short.to_string())
         {
             plan.name = short.to_string();

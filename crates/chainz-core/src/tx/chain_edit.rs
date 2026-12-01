@@ -471,11 +471,17 @@ impl Tx {
         // `--rpc` endpoint, or the active one.
         let secrets = self.secrets()?;
         let choice = edit.rpc_choice(name, chain, &secrets.vars)?;
+        // Checked and named by `added_with`; literal secrets move into
+        // variables on the way in.
         for (ep_name, endpoint, role) in
             edit.added_with(name, chain, choice.as_ref(), &secrets.vars)?
         {
-            let (ep_name, moved) = self.add_endpoint_url(name, Some(&ep_name), &endpoint, role)?;
-            report.moved.extend(moved);
+            let mut endpoints = [(ep_name, endpoint)];
+            report
+                .moved
+                .extend(self.extract_secrets(name, &mut endpoints)?);
+            let [(ep_name, endpoint)] = endpoints;
+            self.add_endpoint(name, &ep_name, &endpoint, role)?;
             report.added_endpoints.push(ep_name);
         }
         match choice {

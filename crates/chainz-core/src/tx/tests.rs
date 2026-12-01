@@ -725,37 +725,29 @@ fn etherscan_attaches_where_missing_and_covered_with_one_key() {
     }
 }
 
+/// `update --add-rpc URL` on `eth`: the new endpoint's name and how many
+/// secrets moved.
+fn add_rpc(doc: &mut Tx, url: &str, name: Option<&str>) -> Result<(String, usize)> {
+    let edit = ChainEdit {
+        add_rpcs: vec![(name.map(str::to_string), url.to_string())],
+        ..Default::default()
+    };
+    let report = doc.edit_chain("eth", &edit)?;
+    Ok((report.added_endpoints[0].clone(), report.moved.len()))
+}
+
 #[test]
 fn endpoints_from_urls_are_checked_named_and_matched_one_way() {
     let mut doc = tx(DOC);
     // Named after the host, unique among the chain's endpoints.
-    let (name, moved) = doc
-        .add_endpoint_url(
-            "eth",
-            None,
-            &Endpoint::new("https://mainnet.infura.io/v3/0123456789abcdef0123456789abcdef"),
-            EndpointRole::Failover,
-        )
-        .unwrap();
-    assert_eq!((name.as_str(), moved.len()), ("infura", 1));
-    let (name, _) = doc
-        .add_endpoint_url(
-            "eth",
-            None,
-            &Endpoint::new("https://other.infura.io"),
-            EndpointRole::Spare,
-        )
-        .unwrap();
+    let url = "https://mainnet.infura.io/v3/0123456789abcdef0123456789abcdef";
+    assert_eq!(add_rpc(&mut doc, url, None).unwrap(), ("infura".into(), 1));
+    let (name, _) = add_rpc(&mut doc, "https://other.infura.io", None).unwrap();
     assert_eq!(name, "infura-2");
     let chain = doc.config().unwrap().chains["eth"].clone();
-    assert_eq!(chain.failover, ["b", "infura"]);
 
-    let err = |url: &str, name: Option<&str>| {
-        tx(DOC)
-            .add_endpoint_url("eth", name, &Endpoint::new(url), EndpointRole::Spare)
-            .unwrap_err()
-            .to_string()
-    };
+    let err =
+        |url: &str, name: Option<&str>| add_rpc(&mut tx(DOC), url, name).unwrap_err().to_string();
     // A URL the chain has, up to a trailing slash, is refused by name.
     assert!(err("https://b.example/", None).contains("as endpoint 'b'"));
     assert!(err("ftp://x.example", None).contains("http(s)://"));
@@ -800,10 +792,7 @@ fn endpoints_from_urls_are_checked_named_and_matched_one_way() {
 fn a_url_whose_key_moved_is_still_the_same_endpoint() {
     let url = "https://base-mainnet.g.alchemy.com/v2/abcdef0123456789abcdef0123455678";
     let mut doc = tx(DOC);
-    let (name, moved) = doc
-        .add_endpoint_url("eth", None, &Endpoint::new(url), EndpointRole::Spare)
-        .unwrap();
-    assert_eq!((name.as_str(), moved.len()), ("alchemy", 1));
+    assert_eq!(add_rpc(&mut doc, url, None).unwrap(), ("alchemy".into(), 1));
     let stored = doc.config().unwrap().chains["eth"].rpcs["alchemy"]
         .url
         .clone();
@@ -811,9 +800,7 @@ fn a_url_whose_key_moved_is_still_the_same_endpoint() {
 
     // The pasted URL again, with or without a trailing slash: refused.
     for again in [url.to_string(), format!("{url}/")] {
-        let err = doc
-            .add_endpoint_url("eth", None, &Endpoint::new(again), EndpointRole::Spare)
-            .unwrap_err();
+        let err = add_rpc(&mut doc, &again, None).unwrap_err();
         assert!(err.to_string().contains("as endpoint 'alchemy'"), "{err}");
     }
     // `update --rpc URL` activates it instead of adding one.

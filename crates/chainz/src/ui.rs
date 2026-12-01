@@ -2,16 +2,17 @@
 //! through these helpers so glyphs and palette stay coherent; tables and
 //! the chain views live in `view`. Text is styled for the stream it is
 //! printed on ([`Stream`]): a warning on stderr is `ui::ERR.warn(…)`.
-//! `console` styles only when that stream is a TTY, and honors NO_COLOR.
+//! `console` styles only when that stream is a TTY, and honors NO_COLOR
+//! ([`set_colours`]).
 //!
 //! Errors that pick their own exit code are typed here: [`Cancelled`]
 //! (130) and [`ExitCode`] (for example 127 for a command that does not
 //! exist); a `clap::Error` (a handler's usage error) prints as clap's do
 //! and exits 2. `main` maps them.
 
-use chainz_core::brand::Rgb;
 use chainz_core::fmt::Spark;
 use chainz_core::model::Config;
+use chainz_core::style::Rgb;
 use chainz_core::style::{self, Colour};
 use console::{StyledObject, style};
 
@@ -148,11 +149,48 @@ fn is_broken_pipe_panic(message: &str) -> bool {
     message.starts_with("failed printing to std") && message.contains("Broken pipe")
 }
 
+/// Turn colour on or off for stdout and stderr, once at startup.
+pub fn set_colours() {
+    let env = ColourEnv {
+        caps: style::Caps::from_env(),
+        dumb: console::is_dumb(),
+        clicolor: std::env::var("CLICOLOR").ok(),
+        clicolor_force: std::env::var("CLICOLOR_FORCE").ok(),
+    };
+    let (colour, truecolor) = env.on(console::Term::stdout().is_term());
+    console::set_colors_enabled(colour);
+    console::set_true_colors_enabled(truecolor);
+    let (colour, truecolor) = env.on(console::Term::stderr().is_term());
+    console::set_colors_enabled_stderr(colour);
+    console::set_true_colors_enabled_stderr(truecolor);
+}
+
+/// What decides whether a stream is coloured: `console`'s own rule, but
+/// with `NO_COLOR` read as [`style::Caps`] reads it, so an empty one leaves
+/// colour on (no-color.org; `console` turns it off for any value).
+struct ColourEnv {
+    caps: style::Caps,
+    /// `TERM=dumb`.
+    dumb: bool,
+    clicolor: Option<String>,
+    clicolor_force: Option<String>,
+}
+
+impl ColourEnv {
+    /// Colour, and 24-bit colour, for a stream that is a `terminal` or not.
+    fn on(&self, terminal: bool) -> (bool, bool) {
+        let colour_terminal = terminal && self.caps.color && !self.dumb;
+        let forced = self.clicolor_force.as_deref().is_some_and(|v| v != "0");
+        let colour = (colour_terminal && self.clicolor.as_deref() != Some("0")) || forced;
+        (colour, colour_terminal && self.caps.truecolor)
+    }
+}
+
 /// Whether stdout is a person's terminal. There the designed look is
 /// drawn (chain colours, sparklines, latency bars); piped or redirected
 /// output keeps the plain tables, so scripts read what they always did.
 pub fn rich() -> bool {
-    console::user_attended()
+    Stream::Out.attended()
 }
 
 /// The stream a styled text is printed on. Styling follows that stream:
@@ -170,6 +208,14 @@ pub enum Stream {
 pub const ERR: Stream = Stream::Err;
 
 impl Stream {
+    /// Whether this stream is a terminal (someone is reading it).
+    pub fn attended(self) -> bool {
+        match self {
+            Stream::Out => console::user_attended(),
+            Stream::Err => console::user_attended_stderr(),
+        }
+    }
+
     /// `text`, to style for this stream.
     pub fn style<D>(self, text: D) -> StyledObject<D> {
         match self {
@@ -403,7 +449,7 @@ pub fn spark(samples: &[Option<u32>], width: usize) -> String {
     chainz_core::fmt::sparkline(samples, width)
         .into_iter()
         .map(|cell| match cell {
-            Spark::Unseen => faint("·"),
+            Spark::Unseen => faint(&style::UNSEEN.to_string()),
             Spark::Bar(bar, ms) => Speed::of(ms).paint(Stream::Out, &bar.to_string()),
             Spark::Failed => style(style::FAILED).red().to_string(),
         })
@@ -555,6 +601,29 @@ mod tests {
         assert_eq!(warn("x"), "⚠ x");
         console::set_colors_enabled_stderr(false);
         assert_eq!(ERR.warn("x"), "⚠ x");
+    }
+
+    #[test]
+    fn an_empty_no_color_leaves_colour_on() {
+        // Caps' own test covers reading NO_COLOR; here an empty one has
+        // given `color: true`, a non-empty one `false`.
+        let env = |color| ColourEnv {
+            caps: style::Caps {
+                color,
+                truecolor: true,
+            },
+            dumb: false,
+            clicolor: None,
+            clicolor_force: None,
+        };
+        assert_eq!(env(true).on(true), (true, true));
+        assert_eq!(env(false).on(true), (false, false));
+        assert_eq!(env(true).on(false), (false, false));
+        let forced = ColourEnv {
+            clicolor_force: Some("1".into()),
+            ..env(false)
+        };
+        assert_eq!(forced.on(false), (true, false));
     }
 
     #[test]

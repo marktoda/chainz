@@ -7,14 +7,14 @@ pub use update::update;
 use crate::cli::{AddArgs, ListArgs, RmArgs, UseArgs};
 use crate::load::{health_store, open};
 use crate::probe::{check, probe_urls, ranked_urls};
-use crate::prompt::{self, Ask, Esc, Removal, Tty, UrlPick, pick_or_url};
+use crate::prompt::{self, Ask, Esc, Removal, UrlPick, pick_or_url};
 use crate::{net, ui, view};
 use anyhow::{Context, Result, anyhow, bail};
 use chainz_core::Chainz;
 use chainz_core::model::{Chain, Endpoint};
-use chainz_core::names;
 use chainz_core::resolve::{self, Policy};
 use chainz_core::tx::{Attach, ChainEdit, EndpointRole};
+use chainz_core::{chains, names};
 use chainz_rpc::ProbeResult;
 use chainz_rpc::chainlist::{self, ChainlistEntry, ChainlistError, Registry};
 
@@ -101,7 +101,7 @@ fn show(chainz: &Chainz, query: &str, args: &ListArgs) -> Result<i32> {
 /// The chainlist entry `query` names: a built-in short name (`arb`) first,
 /// then [`Registry::lookup`].
 fn find_in_chainlist<'a>(registry: &'a Registry, query: &str) -> Result<&'a ChainlistEntry> {
-    if let Some(entry) = names::builtin_chain_id(query).and_then(|id| registry.find(id).ok()) {
+    if let Some(entry) = chains::by_name(query).and_then(|c| registry.find(c.id).ok()) {
         return Ok(entry);
     }
     registry.lookup(query).map_err(|e| {
@@ -128,7 +128,7 @@ impl ChainSource {
     fn of(args: &AddArgs, ask: &dyn Ask) -> Result<Self> {
         match &args.chain {
             Some(query) if !args.urls.is_empty() => resolve::parse_chain_id(query)
-                .or_else(|| names::builtin_chain_id(query))
+                .or_else(|| chains::by_name(query).map(|c| c.id))
                 .map(|id| ChainSource::Offline { id })
                 .ok_or_else(|| {
                     crate::cli::usage_error(
@@ -210,8 +210,8 @@ fn find_chain(args: &AddArgs, source: ChainSource, ask: &mut dyn Ask) -> Result<
 
 /// `add`: find the chain, pick its endpoints, and insert it with the
 /// default signer and explorer attached (unless `--no-signer`).
-pub fn add(args: &AddArgs) -> Result<i32> {
-    add_to(&mut open()?, args, &mut Tty)
+pub fn add(args: &AddArgs, ask: &mut dyn Ask) -> Result<i32> {
+    add_to(&mut open()?, args, ask)
 }
 
 /// [`add`] to an open store, asking through `ask` (`init`'s chain step).
@@ -227,15 +227,9 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
         .config()
         .check_new_chain(&short, id, args.signer.as_deref())?;
 
-    // The URLs, active first; a URL listed twice is added once. The
-    // active one is checked unless it answered the ranking probe.
+    // The URLs, active first. The active one is checked unless it
+    // answered the ranking probe.
     let mut urls: Vec<String> = Vec::new();
-    let vars = &chainz.secrets()?.vars;
-    let push = |urls: &mut Vec<String>, url: &str| {
-        if !urls.iter().any(|u| Endpoint::same_url(u, url, vars)) {
-            urls.push(url.to_string());
-        }
-    };
     let check_active = match &found {
         Found::Listed(entry) if args.urls.is_empty() => {
             // Websockets are added too, but not probed.
@@ -254,28 +248,31 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
             };
             let entered = match choose_active(&probed, &entry.name, ask)? {
                 Active::Listed(url) => {
-                    push(&mut urls, url);
+                    urls.push(url.to_string());
                     false
                 }
                 Active::Entered(url) => {
                     Endpoint::check_url(&url)?;
-                    push(&mut urls, &url);
+                    urls.push(url);
                     true
                 }
             };
-            for url in &chainlist::public_rpcs(entry) {
-                push(&mut urls, url);
-            }
+            urls.extend(chainlist::public_rpcs(entry));
             entered
         }
         _ => {
             for url in &args.urls {
                 Endpoint::check_url(url)?;
-                push(&mut urls, url);
+                urls.push(url.clone());
             }
             true
         }
     };
+    let urls = Endpoint::new_urls(
+        urls.iter().map(String::as_str),
+        None,
+        &chainz.secrets()?.vars,
+    );
     let endpoints = ChainEdit {
         rpc: Some(urls[0].clone()),
         add_rpcs: urls[1..].iter().map(|url| (None, url.clone())).collect(),
@@ -400,7 +397,7 @@ fn choose_active<'a>(
     }
 }
 
-pub fn rm(args: &RmArgs) -> Result<i32> {
+pub fn rm(args: &RmArgs, ask: &mut dyn Ask) -> Result<i32> {
     let mut chainz = open()?;
     let name = resolve::configured(chainz.config(), &args.chain, Policy::Exact)?
         .0
@@ -414,7 +411,7 @@ pub fn rm(args: &RmArgs) -> Result<i32> {
         with.push("it is the default chain".to_string());
     }
     crate::prompt::confirm_removal(
-        &mut Tty,
+        ask,
         args.yes,
         &Removal::of(
             &["rm"],

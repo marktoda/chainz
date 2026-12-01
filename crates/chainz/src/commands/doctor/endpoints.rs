@@ -4,7 +4,7 @@
 use super::probes::{self as probe, Repair, Show, health_problem};
 use super::{Finding, Groups, Report};
 use crate::net;
-use crate::prompt::{self, Tty};
+use crate::prompt;
 use crate::ui;
 use crate::view;
 use anyhow::Result;
@@ -141,6 +141,7 @@ pub(super) fn endpoints(
     fix: bool,
     yes: bool,
     report: &mut Report,
+    ask: &mut dyn prompt::Ask,
 ) -> Result<()> {
     let mut store = crate::load::health_store();
     let probed = net::block_on(probe::probe_chains(
@@ -213,7 +214,7 @@ pub(super) fn endpoints(
     let write_failover = !repair.failover.is_empty()
         && repair.failover != c.failover
         && prompt::propose(
-            &mut Tty,
+            ask,
             yes,
             "Write the proposed failover list?",
             "failover list not written (pass --yes, or confirm on a TTY)",

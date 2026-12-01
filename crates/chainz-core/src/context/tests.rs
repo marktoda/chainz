@@ -284,6 +284,17 @@ fn a_fork_with_its_own_chain_id_uses_its_parents_labels() {
 }
 
 #[test]
+fn a_fork_whose_parent_is_gone_says_so_everywhere() {
+    let f = fixture();
+    let orphan = ChainRef::Fork(ForkRecord::sample("dev", "gone", 8604));
+    let expected = "fork 'dev' has no configured parent chain ('gone')";
+    let err = build(&f.chainz, &f.runtime, &orphan, &ExecOptions::default()).unwrap_err();
+    assert_eq!(err.to_string(), expected);
+    let err = orphan.label_chain(f.chainz.config()).unwrap_err();
+    assert_eq!(err.to_string(), expected);
+}
+
+#[test]
 fn tokens_expand_with_qualifiers_labels_and_signers() {
     let f = fixture();
     let out = expand(
@@ -490,6 +501,12 @@ fn exports_list_unset_contract_vars_and_warnings_once() {
         assert_ne!(set, exports.unset.contains(&name), "{name}");
     }
     assert!(exports.unset.contains(&RAW_PRIVATE_KEY));
+    let shell: Vec<_> = exports.shell_unset().collect();
+    assert!(
+        !shell.contains(&RAW_PRIVATE_KEY),
+        "a user's own key stays in their shell"
+    );
+    assert_eq!(shell.len(), exports.unset.len() - 1);
     assert_eq!(exports.warnings.len(), 1, "{:?}", exports.warnings);
     assert!(exports.warnings[0].starts_with("not exporting the explorer key: "));
     let mut command = std::process::Command::new("true");

@@ -78,21 +78,11 @@ pub fn context_tokens() -> impl Iterator<Item = &'static str> {
         .map(|(n, _)| *n)
 }
 
-/// The built-in short name for a chain ID ([`crate::chains`]).
-pub fn short_name(chain_id: u64) -> Option<&'static str> {
-    crate::chains::known(chain_id).and_then(|c| c.short)
-}
-
-/// The chain ID of a built-in short or long (chainlist) name
-/// (case-insensitive): what `add NAME --url …` resolves offline.
-pub fn builtin_chain_id(name: &str) -> Option<u64> {
-    crate::chains::by_name(name).map(|c| c.id)
-}
-
 /// The name a new chain gets without `--name`: its built-in short name,
 /// else a slug of its chainlist name (`listed`).
 pub fn default_chain_name(chain_id: u64, listed: Option<&str>) -> Option<String> {
-    short_name(chain_id)
+    crate::chains::known(chain_id)
+        .and_then(|c| c.short)
         .map(str::to_string)
         .or_else(|| listed.map(slugify))
 }
@@ -137,8 +127,7 @@ pub(crate) fn check_alias(alias: &str) -> anyhow::Result<()> {
 /// Whether `text` reads as a chain ID: all digits. Numbers always mean
 /// chain IDs, so no chain name or alias may be one.
 pub(crate) fn is_chain_id_like(text: &str) -> bool {
-    crate::resolve::parse_chain_id(text).is_some()
-        || (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Whether `name` is a valid chain name: `[a-z0-9][a-z0-9_-]*`, and not
@@ -457,7 +446,6 @@ mod tests {
             unique_name("infura", |n| n == "infura" || n == "infura-2"),
             "infura-3"
         );
-        assert_eq!(short_name(42161), Some("arb"));
     }
 
     #[test]

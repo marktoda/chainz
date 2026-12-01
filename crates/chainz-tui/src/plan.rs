@@ -8,7 +8,8 @@
 
 use chainz_core::Address;
 use chainz_core::Chainz;
-use chainz_core::labels::{builtin_tokens, native_symbol, token_order};
+use chainz_core::chains::native_symbol;
+use chainz_core::labels::{builtin_tokens, token_order};
 use chainz_core::model::Endpoint;
 use chainz_core::redact;
 use chainz_core::route::Route;

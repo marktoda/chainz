@@ -12,9 +12,10 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use rand::Rng;
 use zeroize::Zeroizing;
 
-/// The envelope version this build reads and writes. A record without one
-/// is version 1 (v1 wrote none).
-pub(crate) const VERSION: u8 = 1;
+/// The envelope version this build reads and writes.
+const VERSION: u8 = 1;
+/// The version of a record without one: v1 wrote none.
+pub(crate) const UNVERSIONED: u8 = 1;
 const NONCE_LEN: usize = 12;
 const SALT_LEN: usize = 16;
 // Argon2 0.5 defaults, persisted per record so library default changes
@@ -34,7 +35,7 @@ pub(crate) struct Envelope {
 impl Envelope {
     /// Decode and check `secret` (no password needed).
     pub(crate) fn read(secret: &SignerSecret) -> Result<Self> {
-        if secret.version.unwrap_or(VERSION) != VERSION {
+        if secret.version.unwrap_or(UNVERSIONED) != VERSION {
             bail!("unsupported encrypted-key version");
         }
         let decode = |field: &str, v: &Option<String>| {

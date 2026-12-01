@@ -39,6 +39,7 @@ fn spark_cell(samples: &[Option<u32>], t: Theme) -> Cell {
     core_fmt::sparkline(samples, style::SPARK_WIDTH)
         .into_iter()
         .fold(Cell::new("", Style::new()), |cell, spark| match spark {
+            // Left blank on purpose; `ls` draws `style::UNSEEN` here.
             Spark::Unseen => cell.then(" ", Style::new()),
             Spark::Bar(bar, _) => cell.then(bar.to_string(), t.accent()),
             Spark::Failed => cell.then(style::FAILED, t.bad()),

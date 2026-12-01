@@ -17,6 +17,7 @@ mod top;
 mod var;
 
 use crate::cli::{Command, Opt};
+use crate::prompt::{Ask, Tty};
 use anyhow::Result;
 
 /// Route a parsed command line to its handler.
@@ -24,23 +25,24 @@ pub fn dispatch(opt: Opt) -> Result<i32> {
     let Some(cmd) = opt.cmd else {
         return init::no_command();
     };
+    let ask: &mut dyn Ask = &mut Tty;
     match cmd {
-        Command::Exec(args) => exec::exec(&args),
-        Command::Env(args) => exec::env(&args),
+        Command::Exec(args) => exec::exec(&args, ask),
+        Command::Env(args) => exec::env(&args, ask),
         Command::Use(args) => chain::use_default(&args),
         Command::Ls(args) => chain::ls(&args),
         Command::Top(args) => top::run(&args),
         Command::Serve { cmd, args } => serve::run(cmd, args),
         Command::Fork { cmd, args } => fork::run(cmd, args),
-        Command::Init => init::run(),
-        Command::Add(args) => chain::add(&args),
-        Command::Update(args) => chain::update(&args, &mut crate::prompt::Tty),
-        Command::Rm(args) => chain::rm(&args),
-        Command::Edit(args) => edit::run(&args, &mut crate::prompt::Tty),
-        Command::Signer { cmd } => signer::run(cmd),
-        Command::Label { cmd, args } => label::run(cmd, args),
-        Command::Var { cmd } => var::run(cmd),
-        Command::Doctor(args) => doctor::run(&args),
+        Command::Init => init::run(ask),
+        Command::Add(args) => chain::add(&args, ask),
+        Command::Update(args) => chain::update(&args, ask),
+        Command::Rm(args) => chain::rm(&args, ask),
+        Command::Edit(args) => edit::run(&args, ask),
+        Command::Signer { cmd } => signer::run(cmd, ask),
+        Command::Label { cmd, args } => label::run(cmd, args, ask),
+        Command::Var { cmd } => var::run(cmd, ask),
+        Command::Doctor(args) => doctor::run(&args, ask),
         Command::Completions(args) => {
             crate::complete::write_loader(args.shell, &mut std::io::stdout().lock())?;
             Ok(0)

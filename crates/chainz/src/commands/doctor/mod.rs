@@ -86,7 +86,7 @@ impl Report {
     }
 }
 
-pub fn run(args: &DoctorArgs) -> Result<i32> {
+pub fn run(args: &DoctorArgs, ask: &mut dyn crate::prompt::Ask) -> Result<i32> {
     let fix = args.fix;
     if args.tokens {
         return tokens::run();
@@ -103,7 +103,7 @@ pub fn run(args: &DoctorArgs) -> Result<i32> {
     if args.discover
         && let Some(chain) = &chain
     {
-        discover::run(&mut chainz, chain, args.refresh, args.yes)?;
+        discover::run(&mut chainz, chain, args.refresh, args.yes, ask)?;
         println!();
     }
     let mut report = Report {
@@ -153,7 +153,7 @@ pub fn run(args: &DoctorArgs) -> Result<i32> {
             println!("{}", ui::section("rpc"));
             endpoints::rpc_health(&mut chainz, fix, &mut report)?;
         }
-        Some(chain) => endpoints::endpoints(&mut chainz, chain, fix, args.yes, &mut report)?,
+        Some(chain) => endpoints::endpoints(&mut chainz, chain, fix, args.yes, &mut report, ask)?,
     }
 
     println!();

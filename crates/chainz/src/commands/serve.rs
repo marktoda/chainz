@@ -23,7 +23,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long `--detach` waits for the background gateway to come up.
 const START_TIMEOUT: Duration = Duration::from_secs(10);
@@ -54,15 +54,16 @@ fn gateway(runtime: &Runtime) -> Result<GatewayState> {
 /// The running gateway's record, or `None` when no gateway holds the lock.
 fn running(runtime: &Runtime) -> Result<Option<ServeInfo>> {
     // The lock is taken a moment before `serve.json` is written.
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        match gateway(runtime)? {
-            GatewayState::Down => return Ok(None),
-            GatewayState::Up(info) => return Ok(Some(info)),
-            GatewayState::Starting if Instant::now() > deadline => {
-                bail!("a gateway holds serve.lock but has not published serve.json")
-            }
-            GatewayState::Starting => std::thread::sleep(Duration::from_millis(20)),
+    let mut state = gateway(runtime);
+    sys::wait_until(Duration::from_secs(2), || {
+        state = gateway(runtime);
+        !matches!(state, Ok(GatewayState::Starting))
+    });
+    match state? {
+        GatewayState::Down => Ok(None),
+        GatewayState::Up(info) => Ok(Some(info)),
+        GatewayState::Starting => {
+            bail!("a gateway holds serve.lock but has not published serve.json")
         }
     }
 }
@@ -213,24 +214,27 @@ fn stop() -> Result<i32> {
         return Ok(0);
     };
     terminate(info.pid)?;
-    let deadline = Instant::now() + STOP_TIMEOUT;
-    while gateway(&runtime)? != GatewayState::Down {
-        if Instant::now() > deadline {
-            bail!(
-                "the gateway (pid {}) did not stop within {} s",
-                info.pid,
-                STOP_TIMEOUT.as_secs()
-            );
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    let mut state = gateway(&runtime);
+    let stopped = sys::wait_until(STOP_TIMEOUT, || {
+        state = gateway(&runtime);
+        !matches!(state, Ok(ref s) if *s != GatewayState::Down)
+    });
+    state?;
+    if !stopped {
+        bail!(
+            "the gateway (pid {}) did not stop within {} s",
+            info.pid,
+            STOP_TIMEOUT.as_secs()
+        );
     }
     println!("{}", ui::success("chainz serve: stopped"));
     Ok(0)
 }
 
-/// SIGTERM: the gateway drains in-flight requests, then exits. The PID
-/// comes from `serve.json` while `serve.lock` is held, so it is the
-/// gateway's.
+/// SIGTERM: the gateway drains in-flight requests, then exits. It is never
+/// killed (unlike [`sys::terminate`]'s processes): a gateway that doesn't
+/// stop is reported. The PID comes from `serve.json` while `serve.lock` is
+/// held, so it is the gateway's.
 fn terminate(pid: u32) -> Result<()> {
     sys::signal_process(pid, libc::SIGTERM).context("failed to signal the gateway")
 }

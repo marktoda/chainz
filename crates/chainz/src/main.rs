@@ -25,6 +25,7 @@ fn main() {
     if complete::requested() {
         complete::run();
     }
+    ui::set_colours();
     let opt = cli::parse();
     if !opt.cmd.as_ref().is_some_and(cli::Command::runs_long) {
         ui::exit_quietly_on_broken_pipe();

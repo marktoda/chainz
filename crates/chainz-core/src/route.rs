@@ -70,11 +70,19 @@ impl fmt::Debug for Route {
     }
 }
 
-/// The rule: whether requests to an endpoint go through a running gateway.
-/// Not when the caller asks for a direct connection, nor for a websocket
-/// endpoint, which the gateway does not serve.
-fn uses_gateway(websocket: bool, direct: bool) -> bool {
-    !direct && !websocket
+/// Whether the gateway serves an endpoint: never a websocket one.
+fn gateway_serves(websocket: bool) -> bool {
+    !websocket
+}
+
+/// What a gateway URL names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GatewayTarget {
+    /// The chain: the gateway serves it from its active endpoint, with
+    /// failover.
+    Chain,
+    /// One endpoint of the chain, pinned: no failover.
+    Endpoint,
 }
 
 impl Route {
@@ -94,44 +102,32 @@ impl Route {
         }
     }
 
-    /// Through the running gateway `info` describes when the rule allows it
-    /// (see the module docs): to chain `chain` (`chain_id`) for its
-    /// endpoint `endpoint` (a `websocket` one or not), pinned to it with
-    /// `pin`. `None`: the requests go straight to the endpoint.
+    /// Through the running gateway `info` describes, when it serves the
+    /// endpoint (see the module docs): to chain `chain` (`chain_id`) for
+    /// its endpoint `endpoint` (a `websocket` one or not), the URL naming
+    /// `target`. `None`: the requests go straight to the endpoint.
     pub fn through_gateway(
         info: &ServeInfo,
         chain: &str,
         chain_id: u64,
         endpoint: &str,
         websocket: bool,
-        direct: bool,
-        pin: bool,
+        target: GatewayTarget,
     ) -> Option<Route> {
-        uses_gateway(websocket, direct)
-            .then(|| Route::via_gateway(info, chain, chain_id, endpoint, pin))
-    }
-
-    /// Through the gateway `info` describes, to chain `chain` (`chain_id`),
-    /// for its endpoint `endpoint`; the URL pins the gateway to it when
-    /// `pin` is set.
-    fn via_gateway(
-        info: &ServeInfo,
-        chain: &str,
-        chain_id: u64,
-        endpoint: &str,
-        pin: bool,
-    ) -> Route {
-        let url = info.addr().url(chain, pin.then_some(endpoint));
-        Route {
-            chain_id,
-            chain: chain.to_string(),
-            endpoint: endpoint.to_string(),
-            display: redact::url(&url),
-            url,
-            headers: Vec::new(),
-            via_gateway: true,
-            websocket: false,
-        }
+        gateway_serves(websocket).then(|| {
+            let pinned = (target == GatewayTarget::Endpoint).then_some(endpoint);
+            let url = info.addr().url(chain, pinned);
+            Route {
+                chain_id,
+                chain: chain.to_string(),
+                endpoint: endpoint.to_string(),
+                display: redact::url(&url),
+                url,
+                headers: Vec::new(),
+                via_gateway: true,
+                websocket: false,
+            }
+        })
     }
 }
 
@@ -174,19 +170,27 @@ impl Chainz {
             },
         };
         let endpoint = chain.endpoint(chain_name, endpoint_name)?;
-        if uses_gateway(endpoint.is_websocket(), opts.direct) {
+        let websocket = endpoint.is_websocket();
+        // The registry is read only when the gateway could serve this.
+        if !opts.direct && gateway_serves(websocket) {
             let state = runtime.gateway().context(
                 "a gateway is running, but its record can't be read (--direct bypasses it)",
             )?;
-            if let GatewayState::Up(info) = state {
-                let pin = opts.endpoint.is_some();
-                return Ok(Route::via_gateway(
+            let target = match opts.endpoint {
+                Some(_) => GatewayTarget::Endpoint,
+                None => GatewayTarget::Chain,
+            };
+            if let GatewayState::Up(info) = state
+                && let Some(route) = Route::through_gateway(
                     &info,
                     chain_name,
                     chain.id,
                     endpoint_name,
-                    pin,
-                ));
+                    websocket,
+                    target,
+                )
+            {
+                return Ok(route);
             }
         }
         self.direct_route(chain_name, chain.id, endpoint_name, endpoint)

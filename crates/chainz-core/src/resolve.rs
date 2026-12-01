@@ -37,14 +37,12 @@ impl ChainRef {
         }
     }
 
-    /// The configured chain whose labels apply, by name and chain ID: the
-    /// chain itself, or a fork's parent, since a fork runs its parent's
-    /// state (even under its own `--chain-id`). An error when `config` no
-    /// longer has it.
-    pub fn label_chain<'c>(&self, config: &'c Config) -> Result<(&'c str, u64)> {
+    /// The configured chain behind the reference (itself, or a fork's
+    /// parent), by name. An error when `config` no longer has it.
+    pub fn configured<'c>(&self, config: &'c Config) -> Result<(&'c str, &'c Chain)> {
         let name = self.configured_name();
         match config.chains.get_key_value(name) {
-            Some((name, chain)) => Ok((name, chain.id)),
+            Some((name, chain)) => Ok((name, chain)),
             None => match self {
                 ChainRef::Configured(_) => Err(crate::model::not_found("chain", name)),
                 ChainRef::Fork(fork) => bail!(
@@ -52,6 +50,23 @@ impl ChainRef {
                     fork.name
                 ),
             },
+        }
+    }
+
+    /// The configured chain whose labels apply, by name and chain ID: the
+    /// chain itself, or a fork's parent, since a fork runs its parent's
+    /// state (even under its own `--chain-id`).
+    pub fn label_chain<'c>(&self, config: &'c Config) -> Result<(&'c str, u64)> {
+        self.configured(config)
+            .map(|(name, chain)| (name, chain.id))
+    }
+
+    /// The chain ID the reference runs as: a fork's own (`--chain-id`),
+    /// else the configured chain's.
+    pub fn chain_id(&self, chain: &Chain) -> u64 {
+        match self {
+            ChainRef::Configured(_) => chain.id,
+            ChainRef::Fork(fork) => fork.chain_id,
         }
     }
 
@@ -176,10 +191,14 @@ pub fn exact<'c>(config: &'c Config, query: &str) -> Result<Option<(&'c str, &'c
     Ok(named(config, query))
 }
 
-/// The chain ID `text` spells, if it spells one: what every reference
-/// reads as an ID before trying names.
+/// The chain ID `text` spells, if it spells one (ASCII digits only, so
+/// `+5` is no ID): what every reference reads as an ID before trying names.
 pub fn parse_chain_id(text: &str) -> Option<u64> {
-    text.parse().ok()
+    if crate::names::is_chain_id_like(text) {
+        text.parse().ok()
+    } else {
+        None
+    }
 }
 
 /// The configured chain `text` names (no IDs, no prefixes): a name or
@@ -272,6 +291,9 @@ rpcs.a = "https://a"
         assert!(r("ba").unwrap_err().to_string().contains("ambiguous"));
         assert!(r("999").is_err());
         assert!(r("nope").unwrap_err().to_string().contains("not found"));
+        assert!(r("+1").is_err(), "a sign makes no chain ID");
+        assert_eq!(parse_chain_id("+5"), None);
+        assert_eq!(parse_chain_id("99999999999999999999999"), None);
     }
 
     #[test]

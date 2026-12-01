@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow, bail};
 use chainz_core::Chainz;
 use chainz_core::model::{Chain, Endpoint, RpcChoice};
 use chainz_core::redact;
-use chainz_core::route::Route;
+use chainz_core::route::{GatewayTarget, Route};
 use chainz_core::runtime::{GatewayState, Runtime};
 use chainz_rpc::health::{self, Depth};
 use chainz_rpc::{EndpointId, RpcClient, Target};
@@ -177,8 +177,7 @@ pub fn upstream(
             chain_id,
             &pinned.name,
             pinned.endpoint.is_websocket(),
-            false,
-            true,
+            GatewayTarget::Endpoint,
         ),
         Ok(_) => None,
         Err(e) => {

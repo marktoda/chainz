@@ -10,7 +10,7 @@
 //! command succeeded, else that of the first chain (in order) that
 //! failed.
 
-use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
@@ -19,9 +19,10 @@ use anyhow::Result;
 use chainz_core::Chainz;
 use chainz_core::runtime::Runtime;
 
-use super::{command, context_for, expand, explain, exports, quoted, spawn_error};
-use crate::cli::{ContextArgs, ExecArgs, usage_error};
-use crate::ui;
+use super::{build, command, expand, explain, exports, quoted, spawn_error};
+use crate::cli::{ExecArgs, usage_error};
+use crate::ui::{self, Stream};
+use chainz_core::resolve;
 
 /// The chains to fan out over, when `args` asks for more than one:
 /// `--all` is every configured chain, in config order; a chain argument
@@ -71,18 +72,12 @@ struct Job {
     command: Result<(Command, String)>,
 }
 
-/// Which of a child's streams a line came from.
-#[derive(Clone, Copy)]
-enum Stream {
-    Out,
-    Err,
-}
-
 enum Event {
-    /// A line (with its newline, unless the stream ended without one).
+    /// A line (with its newline, unless the stream ended without one), from
+    /// the child's stdout or stderr.
     Line(usize, Stream, Vec<u8>),
-    /// The chain's command ended with this exit code after this long.
-    Done(usize, i32, Duration),
+    /// The chain's command ended with this exit code.
+    Done(usize, i32),
 }
 
 /// Run `args.command` on each of `queries`.
@@ -130,11 +125,8 @@ fn context(
     args: &ExecArgs,
     query: &str,
 ) -> Result<chainz_core::context::Context> {
-    let one = ContextArgs {
-        chain: Some(query.to_string()),
-        ..args.context.clone()
-    };
-    context_for("exec", chainz, runtime, &one, args.expose_key)
+    let target = resolve::resolve(chainz.config(), Some(runtime), query)?;
+    build(chainz, runtime, &target, &args.context, args.expose_key)
 }
 
 fn prepare(chainz: &Chainz, runtime: &Runtime, args: &ExecArgs, query: &str) -> Job {
@@ -198,7 +190,7 @@ fn relay(jobs: Vec<Job>) -> Result<i32> {
     let n = jobs.len();
     // What each chain has said while it waits its turn, and how it ended.
     let mut held: Vec<Vec<(Stream, Vec<u8>)>> = vec![Vec::new(); n];
-    let mut ended: Vec<Option<(i32, Duration)>> = vec![None; n];
+    let mut ended: Vec<Option<i32>> = vec![None; n];
 
     let (tx, rx) = mpsc::channel();
     for (i, job) in jobs.into_iter().enumerate() {
@@ -217,7 +209,7 @@ fn relay(jobs: Vec<Job>) -> Result<i32> {
                     Stream::Err,
                     format!("{}\n", ui::error_text(&error)).into_bytes(),
                 ));
-                ended[i] = Some((ui::exit_code(&error), Duration::ZERO));
+                ended[i] = Some(ui::exit_code(&error));
             }
         }
     }
@@ -245,26 +237,25 @@ fn relay(jobs: Vec<Job>) -> Result<i32> {
     // `current` is the chain being relayed live: everything before it has
     // ended and been printed.
     let mut current = 0;
-    let settle = |current: &mut usize,
-                  held: &mut Vec<Vec<(Stream, Vec<u8>)>>,
-                  ended: &[Option<(i32, Duration)>]| {
-        while *current < n {
-            for (stream, line) in held[*current].drain(..) {
-                emit(*current, stream, &line);
+    let settle =
+        |current: &mut usize, held: &mut Vec<Vec<(Stream, Vec<u8>)>>, ended: &[Option<i32>]| {
+            while *current < n {
+                for (stream, line) in held[*current].drain(..) {
+                    emit(*current, stream, &line);
+                }
+                if ended[*current].is_none() {
+                    break;
+                }
+                *current += 1;
             }
-            if ended[*current].is_none() {
-                break;
-            }
-            *current += 1;
-        }
-    };
+        };
     settle(&mut current, &mut held, &ended);
     for event in rx {
         match event {
             Event::Line(i, stream, line) if i == current => emit(i, stream, &line),
             Event::Line(i, stream, line) => held[i].push((stream, line)),
-            Event::Done(i, code, took) => {
-                ended[i] = Some((code, took));
+            Event::Done(i, code) => {
+                ended[i] = Some(code);
                 settle(&mut current, &mut held, &ended);
             }
         }
@@ -273,15 +264,12 @@ fn relay(jobs: Vec<Job>) -> Result<i32> {
     let failed: Vec<(usize, i32)> = ended
         .iter()
         .enumerate()
-        .filter_map(|(i, end)| {
-            end.filter(|(code, _)| *code != 0)
-                .map(|(code, _)| (i, code))
-        })
+        .filter_map(|(i, end)| end.filter(|code| *code != 0).map(|code| (i, code)))
         .collect();
     for (i, code) in &failed {
         ui::err_line(&ui::ERR.fail(&format!("{}: exit {code}", names[*i])));
     }
-    if failed.is_empty() && std::io::stderr().is_terminal() {
+    if failed.is_empty() && ui::ERR.attended() {
         ui::err_line(&summary(n, started.elapsed()));
     }
     Ok(failed.first().map_or(0, |(_, code)| *code))
@@ -290,7 +278,6 @@ fn relay(jobs: Vec<Job>) -> Result<i32> {
 /// Relay `child`'s output and its end as [`Event`]s, from threads of its
 /// own.
 fn watch(i: usize, mut child: std::process::Child, tx: Sender<Event>) {
-    let started = Instant::now();
     let out = child
         .stdout
         .take()
@@ -307,7 +294,7 @@ fn watch(i: usize, mut child: std::process::Child, tx: Sender<Event>) {
             Ok(status) => crate::sys::exit_code(status),
             Err(_) => 1,
         };
-        let _ = tx.send(Event::Done(i, code, started.elapsed()));
+        let _ = tx.send(Event::Done(i, code));
     });
 }
 
@@ -315,11 +302,7 @@ fn watch(i: usize, mut child: std::process::Child, tx: Sender<Event>) {
 /// `◆ name │ ` in the chain's colour, padded to `width` so the lines form a
 /// column; `name<TAB>` otherwise, for `cut` and `awk`.
 fn prefix(name: &str, id: Option<u64>, width: usize, stream: ui::Stream) -> String {
-    let attended = match stream {
-        ui::Stream::Out => ui::rich(),
-        ui::Stream::Err => std::io::stderr().is_terminal(),
-    };
-    if !attended {
+    if !stream.attended() {
         return format!("{name}\t");
     }
     let tag = format!("{} {name}", chainz_core::style::MARK);

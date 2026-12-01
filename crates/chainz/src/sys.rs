@@ -199,8 +199,9 @@ pub fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
 /// How long [`terminate`] waits for a process to go after SIGKILL.
 const KILL_WAIT: Duration = Duration::from_secs(2);
 
-/// Stop a process the way every chainz process is stopped: `send` it
-/// SIGTERM, so it can clean up, wait up to `grace` for it to be `gone`,
+/// Stop a process the way chainz stops the processes it runs (anvil, a
+/// detached child; not the gateway, which `serve stop` only asks): `send`
+/// it SIGTERM, so it can clean up, wait up to `grace` for it to be `gone`,
 /// then SIGKILL and wait a little more. When SIGTERM can't be delivered
 /// nothing more is sent. Whether it is gone.
 pub fn terminate(

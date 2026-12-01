@@ -192,6 +192,24 @@ impl Endpoint {
         a.trim_end_matches('/') == b.trim_end_matches('/')
     }
 
+    /// `urls` without repeats and without the URLs `chain` already has
+    /// ([`Endpoint::same_url`] with `vars`), first occurrence kept: the
+    /// URLs a list of candidates (chainlist's, a user's) adds.
+    pub fn new_urls<'a>(
+        urls: impl IntoIterator<Item = &'a str>,
+        chain: Option<&Chain>,
+        vars: &crate::secrets::Vars,
+    ) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for url in urls {
+            let known = chain.is_some_and(|c| c.endpoint_at(url, vars).is_some());
+            if !known && !out.iter().any(|u| Endpoint::same_url(u, url, vars)) {
+                out.push(url.to_string());
+            }
+        }
+        out
+    }
+
     /// The part of [`Endpoint::check_url`] every stored URL must pass
     /// (validation applies it to the config): see [`check_stored_url`].
     pub(crate) fn check_url_text(url: &str) -> anyhow::Result<()> {
@@ -627,21 +645,31 @@ impl Config {
     pub fn chain_display(&self, id: u64) -> String {
         match self.chain_by_id(id) {
             Some((name, _)) => name.to_string(),
-            None => {
-                crate::names::short_name(id).map_or_else(|| format!("chain {id}"), str::to_string)
-            }
+            None => crate::chains::known(id)
+                .and_then(|c| c.short)
+                .map_or_else(|| format!("chain {id}"), str::to_string),
         }
     }
 
     /// Where `address` is shown on chain `chain`'s explorer: the explorer's
-    /// browser `url` (`${CHAIN_ID}` and `${CHAIN}` filled in) plus
-    /// `/address/<address>`, when the chain has an explorer with one.
+    /// browser `url` (its built-in `${CHAIN_ID}` and `${CHAIN}` filled in;
+    /// a browser URL holds no secrets) plus `/address/<address>`, when the
+    /// chain has an explorer with one.
     pub fn address_url(&self, chain: &str, address: &str) -> Option<String> {
         let c = self.chains.get(chain)?;
         let base = self.explorers.get(c.explorer.as_deref()?)?.url.as_deref()?;
-        let base = base
-            .replace("${CHAIN_ID}", &c.id.to_string())
-            .replace("${CHAIN}", chain);
+        let builtins = crate::secrets::Builtins {
+            chain_id: Some(c.id),
+            chain: Some(chain),
+        };
+        let base = crate::template::expand(base, |name| {
+            Ok::<_, crate::template::TemplateError>(Some(
+                builtins
+                    .value(name)
+                    .unwrap_or_else(|| format!("${{{name}}}").into()),
+            ))
+        })
+        .map_or_else(|_| base.to_string(), std::borrow::Cow::into_owned);
         Some(format!("{}/address/{address}", base.trim_end_matches('/')))
     }
 
@@ -721,6 +749,30 @@ impl Config {
 /// `chain 'x' not found`.
 pub(crate) fn not_found(kind: &str, name: &str) -> anyhow::Error {
     anyhow::anyhow!("{kind} '{name}' not found")
+}
+
+impl Config {
+    /// The error for a label `name` the config doesn't hold: what it is
+    /// instead (a signer, a built-in token), or the nearest label's name.
+    pub(crate) fn no_label(&self, name: &str) -> anyhow::Error {
+        if self.signers.contains_key(name) {
+            return anyhow::anyhow!(
+                "@{name} is a signer, not a label; remove it with `chainz signer rm {name}`"
+            );
+        }
+        if crate::labels::builtin_tokens()
+            .iter()
+            .any(|t| t.name == name)
+        {
+            return anyhow::anyhow!(
+                "@{name} is a built-in token; only your own labels can be removed"
+            );
+        }
+        let hint = crate::names::suggest(name, self.addresses.keys().map(String::as_str))
+            .map(|s| format!(" (did you mean {s}?)"))
+            .unwrap_or_default();
+        anyhow::anyhow!("label '{name}' not found{hint}")
+    }
 }
 
 impl Chain {
@@ -957,6 +1009,31 @@ impl fmt::Debug for Chain {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_urls_skip_repeats_and_what_the_chain_has() {
+        let chain = Chain {
+            id: 1,
+            aliases: Vec::new(),
+            signer: None,
+            explorer: None,
+            rpc: "a".into(),
+            failover: Vec::new(),
+            rpcs: [("a".to_string(), Endpoint::new("https://a.example"))].into(),
+        };
+        let vars = crate::secrets::Vars::new();
+        let listed = [
+            "https://b.example",
+            "https://a.example/",
+            "https://b.example/",
+            "https://c.example",
+        ];
+        assert_eq!(
+            Endpoint::new_urls(listed, Some(&chain), &vars),
+            ["https://b.example", "https://c.example"]
+        );
+        assert_eq!(Endpoint::new_urls(listed, None, &vars).len(), 3);
+    }
 
     #[test]
     fn addresses_link_to_an_explorer_that_has_a_browser_url() {

@@ -333,32 +333,6 @@ impl Tx {
         })
     }
 
-    /// Add an endpoint from a user's URL to chain `chain`: the one way
-    /// `add`, `update --rpc URL`, `update --add-rpc` and `doctor --discover` do
-    /// it. The URL and name are checked by `Chain::new_endpoint` (which
-    /// also names it when `name` is `None`, and refuses a URL the chain
-    /// has, by [`Endpoint::same_url`] over `secrets.toml`'s variables), and
-    /// literal secrets in the URL and headers move into variables. Returns
-    /// the endpoint's name and what moved.
-    pub(crate) fn add_endpoint_url(
-        &mut self,
-        chain: &str,
-        name: Option<&str>,
-        endpoint: &Endpoint,
-        role: EndpointRole,
-    ) -> Result<(String, Vec<Moved>)> {
-        let secrets = self.secrets()?;
-        let name =
-            self.config()?
-                .chain(chain)?
-                .new_endpoint(chain, &endpoint.url, name, &secrets.vars)?;
-        let mut endpoints = [(name.clone(), endpoint.clone())];
-        let moved = self.extract_secrets(chain, &mut endpoints)?;
-        let [(_, endpoint)] = &endpoints;
-        self.add_endpoint(chain, &name, endpoint, role)?;
-        Ok((name, moved))
-    }
-
     /// Replace an existing endpoint's URL and headers.
     pub(crate) fn set_endpoint(
         &mut self,
@@ -581,7 +555,7 @@ impl Tx {
         let stored = config
             .addresses
             .get(&name)
-            .ok_or_else(|| not_found("label", &name))?;
+            .ok_or_else(|| config.no_label(&name))?;
         let removed: Vec<(String, String)> = match scope {
             None => stored.iter().map(|(s, a)| (s.clone(), a.clone())).collect(),
             Some(scope) => match stored.get(scope) {
