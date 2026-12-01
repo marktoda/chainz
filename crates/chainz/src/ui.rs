@@ -149,41 +149,15 @@ fn is_broken_pipe_panic(message: &str) -> bool {
     message.starts_with("failed printing to std") && message.contains("Broken pipe")
 }
 
-/// Turn colour on or off for stdout and stderr, once at startup.
+/// Turn colour on or off for stdout and stderr, once at startup, by
+/// [`style::Caps`]: the one rule the dashboard follows too.
 pub fn set_colours() {
-    let env = ColourEnv {
-        caps: style::Caps::from_env(),
-        dumb: console::is_dumb(),
-        clicolor: std::env::var("CLICOLOR").ok(),
-        clicolor_force: std::env::var("CLICOLOR_FORCE").ok(),
-    };
-    let (colour, truecolor) = env.on(console::Term::stdout().is_term());
-    console::set_colors_enabled(colour);
-    console::set_true_colors_enabled(truecolor);
-    let (colour, truecolor) = env.on(console::Term::stderr().is_term());
-    console::set_colors_enabled_stderr(colour);
-    console::set_true_colors_enabled_stderr(truecolor);
-}
-
-/// What decides whether a stream is coloured: `console`'s own rule, but
-/// with `NO_COLOR` read as [`style::Caps`] reads it, so an empty one leaves
-/// colour on (no-color.org; `console` turns it off for any value).
-struct ColourEnv {
-    caps: style::Caps,
-    /// `TERM=dumb`.
-    dumb: bool,
-    clicolor: Option<String>,
-    clicolor_force: Option<String>,
-}
-
-impl ColourEnv {
-    /// Colour, and 24-bit colour, for a stream that is a `terminal` or not.
-    fn on(&self, terminal: bool) -> (bool, bool) {
-        let colour_terminal = terminal && self.caps.color && !self.dumb;
-        let forced = self.clicolor_force.as_deref().is_some_and(|v| v != "0");
-        let colour = (colour_terminal && self.clicolor.as_deref() != Some("0")) || forced;
-        (colour, colour_terminal && self.caps.truecolor)
-    }
+    let out = style::Caps::for_stream(console::Term::stdout().is_term());
+    console::set_colors_enabled(out.color);
+    console::set_true_colors_enabled(out.truecolor);
+    let err = style::Caps::for_stream(console::Term::stderr().is_term());
+    console::set_colors_enabled_stderr(err.color);
+    console::set_true_colors_enabled_stderr(err.truecolor);
 }
 
 /// Whether stdout is a person's terminal. There the designed look is
@@ -601,29 +575,6 @@ mod tests {
         assert_eq!(warn("x"), "⚠ x");
         console::set_colors_enabled_stderr(false);
         assert_eq!(ERR.warn("x"), "⚠ x");
-    }
-
-    #[test]
-    fn an_empty_no_color_leaves_colour_on() {
-        // Caps' own test covers reading NO_COLOR; here an empty one has
-        // given `color: true`, a non-empty one `false`.
-        let env = |color| ColourEnv {
-            caps: style::Caps {
-                color,
-                truecolor: true,
-            },
-            dumb: false,
-            clicolor: None,
-            clicolor_force: None,
-        };
-        assert_eq!(env(true).on(true), (true, true));
-        assert_eq!(env(false).on(true), (false, false));
-        assert_eq!(env(true).on(false), (false, false));
-        let forced = ColourEnv {
-            clicolor_force: Some("1".into()),
-            ..env(false)
-        };
-        assert_eq!(forced.on(false), (true, false));
     }
 
     #[test]

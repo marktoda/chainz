@@ -245,7 +245,7 @@ fn shell(chainz: &Chainz, mut ctx: Context, explain_only: bool) -> Result<i32> {
 /// it; `CHAINZ_CHAIN` is exported for those.
 fn prompt_tag(shell: &str, chain: &str, chain_id: u64) -> String {
     use chainz_core::style::{self, Caps, Colour};
-    let caps = Caps::from_env();
+    let caps = Caps::for_stream(true);
     let colour = (caps.color && caps.truecolor).then(|| style::chain_colour(chain_id, true));
     let mark = style::MARK;
     match (shell.rsplit('/').next().unwrap_or_default(), colour) {

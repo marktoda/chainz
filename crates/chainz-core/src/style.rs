@@ -10,28 +10,57 @@
 /// An RGB colour.
 pub type Rgb = (u8, u8, u8);
 
-/// What the terminal can show.
+/// What a stream can show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Caps {
-    /// Colour at all: not when `NO_COLOR` is set to something.
+    /// Colour at all.
     pub color: bool,
-    /// 24-bit colour: `COLORTERM` is `truecolor` or `24bit`.
+    /// 24-bit colour.
     pub truecolor: bool,
 }
 
 impl Caps {
-    /// The capabilities the environment declares.
-    pub fn from_env() -> Self {
-        Caps::from_vars(
-            std::env::var("NO_COLOR").ok().as_deref(),
-            std::env::var("COLORTERM").ok().as_deref(),
-        )
+    /// What a stream that is a `terminal` (or not) can show, by the
+    /// environment. Colour on a terminal unless `NO_COLOR` has a value
+    /// (no-color.org: an empty one is unset), `TERM` is unset or `dumb`, or
+    /// `CLICOLOR` is `0`; colour anywhere when `CLICOLOR_FORCE` is set and
+    /// not `0`. 24-bit on a colour terminal whose `COLORTERM` is
+    /// `truecolor` or `24bit`.
+    pub fn for_stream(terminal: bool) -> Self {
+        ColourVars::read().caps(terminal)
+    }
+}
+
+#[derive(Default)]
+struct ColourVars {
+    no_color: Option<String>,
+    term: Option<String>,
+    colorterm: Option<String>,
+    clicolor: Option<String>,
+    clicolor_force: Option<String>,
+}
+
+impl ColourVars {
+    fn read() -> Self {
+        let var = |name| std::env::var(name).ok();
+        ColourVars {
+            no_color: var("NO_COLOR"),
+            term: var("TERM"),
+            colorterm: var("COLORTERM"),
+            clicolor: var("CLICOLOR"),
+            clicolor_force: var("CLICOLOR_FORCE"),
+        }
     }
 
-    fn from_vars(no_color: Option<&str>, colorterm: Option<&str>) -> Self {
+    fn caps(&self, terminal: bool) -> Caps {
+        let colour_terminal = terminal
+            && self.no_color.as_deref().is_none_or(str::is_empty)
+            && !matches!(self.term.as_deref(), None | Some("dumb"));
+        let forced = self.clicolor_force.as_deref().is_some_and(|v| v != "0");
         Caps {
-            color: no_color.is_none_or(str::is_empty),
-            truecolor: matches!(colorterm, Some("truecolor" | "24bit")),
+            color: (colour_terminal && self.clicolor.as_deref() != Some("0")) || forced,
+            truecolor: colour_terminal
+                && matches!(self.colorterm.as_deref(), Some("truecolor" | "24bit")),
         }
     }
 }
@@ -121,12 +150,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_color_needs_a_value_and_truecolor_a_known_word() {
-        assert!(Caps::from_vars(None, None).color);
-        assert!(Caps::from_vars(Some(""), None).color);
-        assert!(!Caps::from_vars(Some("1"), None).color);
-        assert!(Caps::from_vars(None, Some("24bit")).truecolor);
-        assert!(!Caps::from_vars(None, Some("yes")).truecolor);
+    fn colour_follows_the_terminal_and_the_colour_variables() {
+        let set = |v: &str| Some(v.to_string());
+        fn vars(f: impl FnOnce(&mut ColourVars)) -> ColourVars {
+            let set = |v: &str| Some(v.to_string());
+            let mut vars = ColourVars {
+                term: set("xterm-256color"),
+                colorterm: set("truecolor"),
+                ..ColourVars::default()
+            };
+            f(&mut vars);
+            vars
+        }
+        let caps = |color, truecolor| Caps { color, truecolor };
+        assert_eq!(vars(|_| {}).caps(true), caps(true, true));
+        assert_eq!(vars(|_| {}).caps(false), caps(false, false));
+        // An empty NO_COLOR is unset (no-color.org).
+        assert_eq!(vars(|v| v.no_color = set("")).caps(true), caps(true, true));
+        assert_eq!(
+            vars(|v| v.no_color = set("1")).caps(true),
+            caps(false, false)
+        );
+        assert_eq!(vars(|v| v.term = None).caps(true), caps(false, false));
+        assert_eq!(
+            vars(|v| v.term = set("dumb")).caps(true),
+            caps(false, false)
+        );
+        assert_eq!(
+            vars(|v| v.colorterm = set("yes")).caps(true),
+            caps(true, false)
+        );
+        assert_eq!(
+            vars(|v| v.clicolor = set("0")).caps(true),
+            caps(false, true)
+        );
+        let forced = vars(|v| {
+            v.no_color = set("1");
+            v.clicolor_force = set("1");
+        });
+        assert_eq!(forced.caps(false), caps(true, false));
     }
 
     #[test]

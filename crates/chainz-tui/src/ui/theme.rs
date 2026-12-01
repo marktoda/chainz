@@ -23,9 +23,9 @@ impl Theme {
         }
     }
 
-    /// What the environment declares ([`Caps`]).
+    /// What the dashboard's terminal can show ([`Caps`]).
     pub fn from_env() -> Self {
-        let Caps { color, truecolor } = Caps::from_env();
+        let Caps { color, truecolor } = Caps::for_stream(true);
         Theme { color, truecolor }
     }
 

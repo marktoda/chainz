@@ -744,7 +744,10 @@ fn colours_carry_meaning_and_no_color_removes_them() {
     assert_eq!(at(7, "×").fg, Color::Red);
     // A status is the same colour in the tally as in its cell.
     assert_eq!(at(1, "2 ok").fg, at(3, "ok").fg);
-    let status = (0..110).rev().find(|&x| buf[(x, 8)].symbol() == "…").unwrap();
+    let status = (0..110)
+        .rev()
+        .find(|&x| buf[(x, 8)].symbol() == "…")
+        .unwrap();
     assert_eq!(at(1, "1 pending").fg, buf[(status, 8)].fg);
     // The selected row is highlighted across its whole width.
     assert_eq!(at(3, "▸").fg, Color::Cyan);
