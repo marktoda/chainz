@@ -2,7 +2,7 @@
 //! secrets, so every error can be checked for redaction.
 
 use chainz_rpc::Target;
-pub use chainz_testkit::{Mock, Reply, Request};
+pub use chainz_testkit::{Answer, Mock, Reply, Request};
 
 /// A secret embedded in every mock URL path, to check redaction.
 pub const URL_SECRET: &str = "urlsekrit9f8e7d";

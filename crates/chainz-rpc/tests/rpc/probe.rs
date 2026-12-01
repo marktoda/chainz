@@ -1,25 +1,26 @@
 use crate::common::*;
 use chainz_rpc::{RpcClient, RpcError, probe};
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// A mock answering the probe batch with the given chain ID and head.
 fn node(chain_id: u64, head: u64) -> Mock {
-    Mock::http(move |_, req| {
-        let out: Vec<Value> = req
-            .json()
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| {
-                let v = match c["method"].as_str().unwrap() {
-                    "eth_chainId" => format!("0x{chain_id:x}"),
-                    _ => format!("0x{head:x}"),
-                };
-                json!({"jsonrpc":"2.0","id":c["id"],"result":v})
-            })
-            .collect();
-        Reply::json(Value::Array(out))
+    Mock::start(move |call| {
+        Answer::Result(match call.method.as_str() {
+            "eth_chainId" => json!(format!("{chain_id:#x}")),
+            _ => json!(format!("{head:#x}")),
+        })
     })
+}
+
+/// testkit's `Mock::start_probed` tells probes from other requests by their
+/// shape; this is the check that the shape is still chainz's.
+#[tokio::test]
+async fn testkit_recognises_a_probe() {
+    let server = Mock::start_probed(|_| Answer::Error(-32601));
+    server.set_head(7);
+    let r = probe(&RpcClient::new(), &server.target(1)).await;
+    assert_eq!(r.head, Some(7), "{r:?}");
+    assert_eq!((server.probes(), server.hits()), (1, 0));
 }
 
 #[tokio::test]
