@@ -8,12 +8,10 @@ use crate::cli::{
 use crate::load::open;
 use crate::select::{Missing, NAME_A_CHAIN, chosen, select_target};
 use crate::{ui, view};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use chainz_core::addrbook::{self, Labeler};
 use chainz_core::broadcast::{self, Action, Planned};
-use chainz_core::labels::{
-    self, ALL_CHAINS, Label, LabelIndex, LabelScope, LabelSource, scope_phrase,
-};
+use chainz_core::labels::{ALL_CHAINS, Label, LabelIndex, LabelScope, LabelSource, scope_phrase};
 use chainz_core::model::Config;
 use chainz_core::resolve::{self, ChainRef, Policy};
 use chainz_core::runtime::Runtime;
@@ -56,8 +54,8 @@ fn add(args: &LabelAddArgs) -> Result<i32> {
     let address = parse_address(&args.address)?;
     // Fail on a bad name before asking which chain.
     names::check_label_name(&name, chainz.config().signers.keys().map(String::as_str))?;
-    let scope = if args.all_chains {
-        ALL_CHAINS.to_string()
+    let (scope, label_scope) = if args.all_chains {
+        (ALL_CHAINS.to_string(), LabelScope::AllChains)
     } else {
         let off_tty = format!("pass --chain (or --all-chains), {NAME_A_CHAIN}");
         let missing = Missing {
@@ -71,14 +69,14 @@ fn add(args: &LabelAddArgs) -> Result<i32> {
             &mut crate::prompt::Tty,
             &missing,
         )?;
-        let (scope, _) = target.label_chain(chainz.config())?;
+        let (scope, chain_id) = target.label_chain(chainz.config())?;
         if let ChainRef::Fork(fork) = &target {
             eprintln!(
                 "chainz: labelling '{scope}', the parent of fork '{}'",
                 fork.name
             );
         }
-        scope.to_string()
+        (scope.to_string(), LabelScope::Chain(chain_id))
     };
     let on = scope_phrase(&scope);
     // Core refuses a label that holds another address here, under the
@@ -89,12 +87,8 @@ fn add(args: &LabelAddArgs) -> Result<i32> {
         SetAddress::Added | SetAddress::Replaced(_) => println!("Added @{name} {on}: {address}"),
     }
     let config = chainz.config();
-    let scope = match config.chains.get(&scope) {
-        Some(chain) => LabelScope::Chain(chain.id),
-        None => LabelScope::AllChains,
-    };
     let shadowed: Vec<String> = LabelIndex::new(config)
-        .shadows(&name, scope, &address)
+        .shadows(&name, label_scope, &address)
         .into_iter()
         .filter(|t| config.chain_by_id(t.chain_id).is_some())
         .map(|t| config.chain_display(t.chain_id))
@@ -211,18 +205,6 @@ fn rm(args: &LabelRmArgs) -> Result<i32> {
     let mut chainz = open()?;
     let config = chainz.config();
     let name = names::label_name(&args.name);
-    if !config.addresses.contains_key(&name) {
-        if config.signers.contains_key(&name) {
-            bail!("@{name} is a signer, not a label; remove it with `chainz signer rm {name}`");
-        }
-        if labels::builtin_tokens().iter().any(|t| t.name == name) {
-            bail!("@{name} is a built-in token; only your own labels can be removed");
-        }
-        let hint = names::suggest(&name, config.addresses.keys().map(String::as_str))
-            .map(|s| format!(" (did you mean {s}?)"))
-            .unwrap_or_default();
-        bail!("label '{name}' not found{hint}");
-    }
     // Removal is destructive: an exact name, alias or ID, never a prefix
     // (and never a fork: its labels are its parent's).
     let chain = match args.all_chains {

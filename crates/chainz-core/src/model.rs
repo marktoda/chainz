@@ -751,6 +751,30 @@ pub(crate) fn not_found(kind: &str, name: &str) -> anyhow::Error {
     anyhow::anyhow!("{kind} '{name}' not found")
 }
 
+impl Config {
+    /// The error for a label `name` the config doesn't hold: what it is
+    /// instead (a signer, a built-in token), or the nearest label's name.
+    pub(crate) fn no_label(&self, name: &str) -> anyhow::Error {
+        if self.signers.contains_key(name) {
+            return anyhow::anyhow!(
+                "@{name} is a signer, not a label; remove it with `chainz signer rm {name}`"
+            );
+        }
+        if crate::labels::builtin_tokens()
+            .iter()
+            .any(|t| t.name == name)
+        {
+            return anyhow::anyhow!(
+                "@{name} is a built-in token; only your own labels can be removed"
+            );
+        }
+        let hint = crate::names::suggest(name, self.addresses.keys().map(String::as_str))
+            .map(|s| format!(" (did you mean {s}?)"))
+            .unwrap_or_default();
+        anyhow::anyhow!("label '{name}' not found{hint}")
+    }
+}
+
 impl Chain {
     /// Endpoint `name` of this chain (named `chain`), or the error that
     /// lists the endpoints it has.
