@@ -302,7 +302,7 @@ pub fn fail_err(msg: &str) -> String {
 
 /// The closing line of a fan-out that succeeded everywhere, for stderr.
 pub fn fan_summary(chains: usize, took: std::time::Duration) -> String {
-    let took = chainz_core::fmt::latency(u32::try_from(took.as_millis()).unwrap_or(u32::MAX));
+    let took = chainz_core::fmt::latency(chainz_os::millis(took));
     format!(
         "{} {}",
         style("✓").for_stderr().green(),

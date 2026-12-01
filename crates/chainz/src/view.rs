@@ -356,7 +356,7 @@ pub fn compact(config: &Config, reveal: bool, health: Option<(&HealthStore, u64)
             .filter_map(|c| store.latest(c.id, &c.rpc))
             .map(|s| s.at_ms)
             .max()?;
-        Some(fmt::age(now_ms.saturating_sub(latest) / 1_000))
+        Some(fmt::age_since(now_ms, latest))
     });
     if let Some(age) = checked {
         summary.push(format!("health checked {age} ago"));
@@ -512,13 +512,12 @@ pub const BAR: usize = 10;
 /// [`health_cell`] as a person's terminal shows it: the latency as a bar
 /// before the number, both in the colour of its speed; a failure in red.
 pub fn health_cell_rich(health: Option<Health>, latency: Option<Duration>) -> String {
-    let ms = |latency: Duration| u32::try_from(latency.as_millis()).unwrap_or(u32::MAX);
     match (health, latency) {
         (Some(Health::Failing(class)), _) => {
             style(format!("✗ {}", class.phrase())).red().to_string()
         }
         (health, Some(latency)) => {
-            let ms = ms(latency);
+            let ms = chainz_os::millis(latency);
             let mut cell = format!(
                 "{} {}",
                 ui::latency_bar(ms, BAR),
@@ -535,7 +534,7 @@ pub fn health_cell_rich(health: Option<Health>, latency: Option<Duration>) -> St
 
 /// A latency as `ls`, `doctor` and the dashboard show it.
 pub fn latency_text(latency: Duration) -> String {
-    fmt::latency(u32::try_from(latency.as_millis()).unwrap_or(u32::MAX))
+    fmt::latency(chainz_os::millis(latency))
 }
 
 /// The endpoint table of [`show`]: role marker, name, latest health and
@@ -554,7 +553,7 @@ fn endpoint_table(endpoints: &[EndpointView], now_ms: u64, rich: bool) -> String
             };
             let checked = h.probed_at_ms.map_or_else(
                 || "-".to_string(),
-                |at| format!("{} ago", fmt::age(now_ms.saturating_sub(at) / 1_000)),
+                |at| format!("{} ago", fmt::age_since(now_ms, at)),
             );
             let url = match h.tags.is_empty() {
                 true => e.url.clone(),

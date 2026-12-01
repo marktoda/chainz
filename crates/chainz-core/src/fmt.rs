@@ -45,6 +45,12 @@ pub fn age(secs: u64) -> String {
     }
 }
 
+/// The [`age`] of something that happened at `at_ms`, as of `now_ms`
+/// (both unix milliseconds); a time in the future reads `0s`.
+pub fn age_since(now_ms: u64, at_ms: u64) -> String {
+    age(now_ms.saturating_sub(at_ms) / 1_000)
+}
+
 /// `0x7E5F4552…` → `0x7E5F…5Bdf` (checksummed).
 pub fn short_address(address: &crate::Address) -> String {
     let address = address.to_checksum();

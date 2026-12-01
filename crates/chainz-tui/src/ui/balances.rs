@@ -113,10 +113,7 @@ pub(crate) fn body(ctx: Ctx) -> Body {
         cells.push(match (&chain.balance_fault, chain.balances_at_ms) {
             (Some(fault), _) => Cell::new(fault.class.to_string(), t.bad()),
             (None, Some(at)) => Cell::new(
-                format!(
-                    "{} ago",
-                    core_fmt::age(ctx.now_ms.saturating_sub(at) / 1_000)
-                ),
+                format!("{} ago", core_fmt::age_since(ctx.now_ms, at)),
                 t.dim(),
             ),
             (None, None) => Cell::new("…", t.faint()),

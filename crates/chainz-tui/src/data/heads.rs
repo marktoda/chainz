@@ -338,7 +338,7 @@ impl Poller {
 async fn poll_head(client: &RpcClient, target: &Target) -> Result<Head, RpcError> {
     let start = Instant::now();
     let block = client.get_block(target, BlockId::Latest).await?;
-    let latency_ms = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
+    let latency_ms = chainz_os::millis(start.elapsed());
     match block {
         Some(block) => Ok(Head {
             number: block.number,

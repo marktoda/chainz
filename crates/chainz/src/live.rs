@@ -21,10 +21,6 @@ fn attended() -> bool {
     std::io::stderr().is_terminal()
 }
 
-fn millis(elapsed: Duration) -> u32 {
-    u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX)
-}
-
 /// The endpoints of one chain, racing.
 pub struct Race {
     lanes: MultiProgress,
@@ -46,7 +42,7 @@ impl Race {
         let running = ProgressStyle::with_template("     {prefix}  {stopwatch}")
             .expect("a valid template")
             .with_key("stopwatch", |state: &ProgressState, out: &mut dyn Write| {
-                let ms = millis(state.elapsed());
+                let ms = chainz_os::millis(state.elapsed());
                 let _ = write!(
                     out,
                     "{} {}",
@@ -91,7 +87,7 @@ impl Lane {
                 .red()
                 .to_string(),
             None => {
-                let ms = millis(result.latency);
+                let ms = chainz_os::millis(result.latency);
                 format!(
                     "{} {}",
                     ui::latency_bar(ms, view::BAR),

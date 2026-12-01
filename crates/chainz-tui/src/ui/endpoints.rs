@@ -21,10 +21,7 @@ pub(super) fn body(ctx: Ctx) -> Body {
 
     let probed = match chain.probed_at_ms {
         Some(at) => Span::styled(
-            format!(
-                "probed {} ago",
-                core_fmt::age(ctx.now_ms.saturating_sub(at) / 1_000)
-            ),
+            format!("probed {} ago", core_fmt::age_since(ctx.now_ms, at)),
             t.dim(),
         ),
         None if chain.endpoints.iter().any(|e| e.latest().is_some()) => {
