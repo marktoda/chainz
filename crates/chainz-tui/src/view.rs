@@ -25,7 +25,7 @@ pub struct ChainRow<'a> {
     pub block_age_secs: Option<u64>,
     /// Average block time, seconds.
     pub block_time_secs: Option<f64>,
-    /// The head's base fee in wei; `None` when unknown or [`SATURATED`].
+    /// The head's base fee in wei; `None` when unknown or [`SATURATED`](chainz_rpc::hex::SATURATED).
     pub base_fee_wei: Option<u128>,
     /// Milliseconds since a new block landed, while its pulse shows.
     pub pulse_age_ms: Option<u64>,
@@ -99,19 +99,15 @@ pub fn endpoint_rows<'a>(state: &'a State, chain: &'a ChainState) -> Vec<Endpoin
         .collect()
 }
 
-/// What a saturating decode reads for 2^128 - 1 or more, which only a
-/// broken or hostile endpoint reports: not a figure to show or trust.
-pub const SATURATED: u128 = u128::MAX;
-
-/// `raw`, unless it is [`SATURATED`].
+/// `raw`, unless it is [`SATURATED`](chainz_rpc::hex::SATURATED).
 pub fn exact(raw: u128) -> Option<u128> {
-    (raw != SATURATED).then_some(raw)
+    (raw != chainz_rpc::hex::SATURATED).then_some(raw)
 }
 
 /// An amount in raw units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Amount<'a> {
-    /// Raw units; [`SATURATED`] when the read saturated (see [`exact`]).
+    /// Raw units; [`SATURATED`](chainz_rpc::hex::SATURATED) when the read saturated (see [`exact`]).
     pub raw: u128,
     pub decimals: u8,
     pub symbol: &'a str,

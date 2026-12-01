@@ -52,11 +52,18 @@ where
 {
     let latencies = samples
         .into_iter()
-        .rev()
-        .filter(|s| s.error.is_none())
-        .take(P50_WINDOW)
-        .map(|s| s.latency_ms);
-    median(latencies).map(|ms| Duration::from_millis(u64::from(ms)))
+        .map(|s| s.error.is_none().then_some(s.latency_ms));
+    p50_ms(latencies).map(|ms| Duration::from_millis(u64::from(ms)))
+}
+
+/// [`p50`] over bare latencies in milliseconds, oldest first, `None` for a
+/// failure.
+pub fn p50_ms<I>(latencies: I) -> Option<u32>
+where
+    I: IntoIterator<Item = Option<u32>>,
+    I::IntoIter: DoubleEndedIterator,
+{
+    median(latencies.into_iter().rev().flatten().take(P50_WINDOW))
 }
 
 /// The median of `values`, the lower one for even counts (`percentile(_,

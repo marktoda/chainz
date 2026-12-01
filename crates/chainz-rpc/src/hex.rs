@@ -60,12 +60,16 @@ pub fn parse_quantity(s: &str) -> Result<u128, RpcError> {
         .map_err(|_| RpcError::InvalidResponse("quantity out of range".into()))
 }
 
-/// Parse a JSON-RPC quantity, saturating at `u128::MAX` (a `uint256`
-/// balance or supply that does not fit is shown as the maximum).
+/// What a saturating read returns for a `uint256` past `u128`: 2^128 - 1,
+/// which only a broken or hostile endpoint reports, so not a figure to
+/// show or trust.
+pub const SATURATED: u128 = u128::MAX;
+
+/// Parse a JSON-RPC quantity, saturating at [`SATURATED`].
 pub fn parse_quantity_saturating(s: &str) -> Result<u128, RpcError> {
     let digits = quantity_digits(s)?.trim_start_matches('0');
     if digits.len() > 32 {
-        return Ok(u128::MAX);
+        return Ok(SATURATED);
     }
     if digits.is_empty() {
         return Ok(0);

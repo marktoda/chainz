@@ -295,7 +295,7 @@ mod tests {
                 "formatted": "1.5", "saturated": false,
             })
         );
-        let huge = serde_json::to_value(amount(usdc(view::SATURATED))).unwrap();
+        let huge = serde_json::to_value(amount(usdc(chainz_rpc::hex::SATURATED))).unwrap();
         assert_eq!(huge["raw"], serde_json::Value::Null);
         assert_eq!(huge["formatted"], serde_json::Value::Null);
         assert_eq!(huge["saturated"], true);

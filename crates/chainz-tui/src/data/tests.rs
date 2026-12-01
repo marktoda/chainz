@@ -108,7 +108,7 @@ async fn a_hostile_endpoint_does_not_stop_the_poller() {
     assert_eq!(chain.block_time, None);
     assert_eq!(
         chain.head.as_ref().unwrap().base_fee,
-        Some(crate::view::SATURATED)
+        Some(chainz_rpc::hex::SATURATED)
     );
     // A block from the far future is no age at all, and the chain is up.
     assert_eq!(chain.block_age(chainz_os::now_ms()), Some(0));

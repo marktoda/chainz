@@ -74,11 +74,11 @@ pub(crate) fn word(data: &[u8], at: usize) -> Option<usize> {
     usize::try_from(u64::from_be_bytes(word[24..].try_into().ok()?)).ok()
 }
 
-/// A big-endian `uint256` as `u128`, saturating.
+/// A big-endian `uint256` as `u128`, saturating at [`crate::hex::SATURATED`].
 pub fn uint(word: &[u8]) -> u128 {
     let (high, low) = word.split_at(word.len().saturating_sub(16));
     if high.iter().any(|b| *b != 0) {
-        return u128::MAX;
+        return crate::hex::SATURATED;
     }
     low.iter().fold(0u128, |n, b| n << 8 | u128::from(*b))
 }

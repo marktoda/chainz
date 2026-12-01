@@ -139,7 +139,7 @@ fn registry_state() -> State {
         ("eth", ether / 4),
         ("base", ether * 3),
         ("gnosis", ether * 12),
-        ("polygon", crate::view::SATURATED),
+        ("polygon", chainz_rpc::hex::SATURATED),
         ("celo", 0),
     ] {
         state.apply(sheet(chain, native, tokens(chain)));
