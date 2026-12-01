@@ -33,6 +33,7 @@ use chainz_rpc::control::{MetricsSnapshot, RecordStatus, RequestRecord};
 use chainz_rpc::error::SERVER_ERROR;
 use chainz_rpc::upstream::{Answer, MAX_INSPECTED_BODY, SAME_ENDPOINT_WAIT};
 use chainz_rpc::{ErrorClass, HttpUpstream, RpcError};
+use hyper::StatusCode;
 use serde_json::Value;
 
 use crate::classify::{self, Kind, Params, Parsed};
@@ -149,7 +150,9 @@ impl Router {
         chain.touch(at_ms / 1000);
         let parsed = match classify::parse(&body) {
             Ok(parsed) => parsed,
-            Err((code, message)) => return Reply::error(400, &Value::Null, code, message),
+            Err((code, message)) => {
+                return Reply::error(StatusCode::BAD_REQUEST, &Value::Null, code, message);
+            }
         };
         let method = summary::method_label(&parsed);
         let batch = summary::batch_methods(&parsed);
@@ -175,7 +178,7 @@ impl Router {
                     },
                     response_bytes: 0,
                 });
-                return Reply::error(400, &id, SERVER_ERROR, &message);
+                return Reply::error(StatusCode::BAD_REQUEST, &id, SERVER_ERROR, &message);
             }
         };
 
@@ -205,12 +208,7 @@ impl Router {
                         code,
                     },
                 };
-                let reply = Reply {
-                    status: 200,
-                    body,
-                    retry_after: None,
-                };
-                (reply, status)
+                (Reply::ok(body), status)
             }
             Err(error) => {
                 let status = RecordStatus::Error {
@@ -232,7 +230,7 @@ impl Router {
             attempts: outcome.attempts,
             latency_ms: millis(started.elapsed()),
             status,
-            response_bytes: reply.body.len() as u64,
+            response_bytes: reply.len() as u64,
         });
         reply
     }

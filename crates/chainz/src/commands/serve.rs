@@ -76,18 +76,14 @@ fn start(args: ServeArgs) -> Result<i32> {
         live: std::io::stderr().is_terminal(),
         log: args.log.clone(),
     };
-    let options = chainz_serve::Options {
-        port: args.port,
-        log: args.log,
-        ticks: foreground.live,
-    };
-    chainz_serve::run(
+    let mut config = chainz_serve::GatewayConfig::new(
         StorePaths::resolve()?,
         Runtime::resolve()?,
         crate::load::state_dir(),
-        options,
-        |event| foreground.show(event),
-    )?;
+    );
+    config.port = args.port;
+    config.log = args.log;
+    chainz_serve::run(config, foreground.live, |event| foreground.show(event))?;
     Ok(0)
 }
 

@@ -16,7 +16,7 @@ use chainz_rpc::control::{MetricsSnapshot, MetricsTotals, Status, Window};
 use chainz_rpc::error::SERVER_ERROR;
 use chainz_rpc::{HttpUpstream, RpcClient};
 use hyper::body::Incoming;
-use hyper::{Request, Response};
+use hyper::{Request, Response, StatusCode};
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, watch};
@@ -25,7 +25,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use crate::auth;
 use crate::control::{self, ControlState};
 use crate::events::EventRing;
-use crate::http::{self, BoxBody, DRAIN, Reply};
+use crate::http::{self, BoxBody, DRAIN, Reply, Tasks};
 use crate::inspector::Inspector;
 use crate::router::Router;
 use crate::state::{Snapshot, Stamps};
@@ -82,8 +82,6 @@ pub struct GatewayConfig {
     pub probe_interval: Duration,
     /// How often the config files are checked for changes.
     pub watch_interval: Duration,
-    /// How long in-flight requests may take to finish on shutdown.
-    pub drain: Duration,
 }
 
 impl std::fmt::Debug for GatewayConfig {
@@ -96,7 +94,7 @@ impl std::fmt::Debug for GatewayConfig {
 
 impl GatewayConfig {
     /// The production defaults: 30 s upstream timeout, probes every 5 s,
-    /// config checked every 500 ms, 5 s drain.
+    /// config checked every 500 ms.
     pub fn new(paths: StorePaths, runtime: Runtime, state_dir: Option<PathBuf>) -> Self {
         GatewayConfig {
             paths,
@@ -107,7 +105,6 @@ impl GatewayConfig {
             timeout: UPSTREAM_TIMEOUT,
             probe_interval: Duration::from_secs(5),
             watch_interval: Duration::from_millis(500),
-            drain: DRAIN,
         }
     }
 }
@@ -220,11 +217,9 @@ pub struct Gateway {
     shared: Arc<Shared>,
     /// `serve.sock`, removed on shutdown (before the lock goes) or drop.
     socket_file: Option<SocketFile>,
-    stop: watch::Sender<bool>,
-    /// The servers and the background loops; each stops on `stop`.
-    tasks: Vec<JoinHandle<()>>,
+    /// The servers and the background loops.
+    tasks: Tasks,
     log_writer: Option<JoinHandle<()>>,
-    drain: Duration,
     /// `serve.json`, withdrawn first on shutdown (before the lock goes).
     published: Option<Published>,
     _lock: ServeLock,
@@ -306,49 +301,27 @@ impl Gateway {
             }
         };
 
-        let (stop, stopped) = watch::channel(false);
-        let tasks = vec![
-            tokio::spawn(http::serve(
-                tcp,
-                {
-                    let shared = shared.clone();
-                    move |request| {
-                        let shared = shared.clone();
-                        async move { proxy(&shared, request).await }
-                    }
-                },
-                stopped.clone(),
-                config.drain,
-            )),
-            tokio::spawn(http::serve(
-                unix,
-                {
-                    let shared = shared.clone();
-                    let stopped = stopped.clone();
-                    move |request| {
-                        let shared = shared.clone();
-                        let stopped = stopped.clone();
-                        async move { control::handle(&*shared, request, stopped).await }
-                    }
-                },
-                stopped.clone(),
-                config.drain,
-            )),
-            tokio::spawn(probe_loop(
-                shared.clone(),
-                client,
-                config.probe_interval,
-                stopped.clone(),
-            )),
-            tokio::spawn(watch_loop(shared.clone(), config.watch_interval, stopped)),
-        ];
+        let mut tasks = Tasks::new();
+        let proxy_state = shared.clone();
+        let handler = move |request| {
+            let shared = proxy_state.clone();
+            async move { proxy(&shared, request).await }
+        };
+        tasks.serve(tcp, handler, DRAIN);
+        control::serve(&mut tasks, unix, shared.clone(), DRAIN);
+        let stopped = tasks.stopped();
+        tasks.spawn(probe_loop(
+            shared.clone(),
+            client,
+            config.probe_interval,
+            stopped.clone(),
+        ));
+        tasks.spawn(watch_loop(shared.clone(), config.watch_interval, stopped));
         Ok(Gateway {
             shared,
             socket_file: Some(socket_file),
-            stop,
             tasks,
             log_writer,
-            drain: config.drain,
             published: Some(published),
             _lock: lock,
         })
@@ -399,19 +372,9 @@ impl Gateway {
     /// returns.
     pub async fn shutdown(mut self) {
         drop(self.published.take());
-        let _ = self.stop.send(true);
-        // Each task stops on the signal (the servers after draining);
-        // whatever is still running at the deadline is aborted.
-        let deadline = tokio::time::Instant::now() + self.drain + DRAIN_SLACK;
-        for mut task in std::mem::take(&mut self.tasks) {
-            tokio::select! {
-                _ = &mut task => {}
-                _ = tokio::time::sleep_until(deadline) => {
-                    task.abort();
-                    let _ = task.await;
-                }
-            }
-        }
+        // The servers stop after draining.
+        let deadline = tokio::time::Instant::now() + DRAIN + DRAIN_SLACK;
+        self.tasks.stop(deadline).await;
         self.shared.router.close_log();
         if let Some(mut writer) = self.log_writer.take()
             && tokio::time::timeout(LOG_WRITER_WAIT, &mut writer)
@@ -429,9 +392,8 @@ impl Gateway {
 /// drain, and its tasks are aborted rather than awaited.
 impl Drop for Gateway {
     fn drop(&mut self) {
-        let _ = self.stop.send(true);
-        for task in self.tasks.iter().chain(&self.log_writer) {
-            task.abort();
+        if let Some(writer) = &self.log_writer {
+            writer.abort();
         }
     }
 }
@@ -450,7 +412,12 @@ async fn proxy(shared: &Shared, request: Request<Incoming>) -> Response<BoxBody>
             return Err(http::forbidden());
         }
         let Some(chain) = shared.router.chain(chain_ref) else {
-            let reply = Reply::error(404, &Value::Null, SERVER_ERROR, "unknown chain");
+            let reply = Reply::error(
+                StatusCode::NOT_FOUND,
+                &Value::Null,
+                SERVER_ERROR,
+                "unknown chain",
+            );
             return Err(Box::new(reply.into_response()));
         };
         Ok((chain, pin.map(str::to_string)))

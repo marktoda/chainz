@@ -21,20 +21,17 @@ use std::time::Duration;
 use chainz_core::runtime::{GatewayAddr, LOOPBACK};
 use chainz_rpc::{HttpUpstream, RetryPolicy, RpcClient, Target};
 use hyper::body::Incoming;
-use hyper::{Request, Response, StatusCode};
+use hyper::{Request, Response};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
-use tokio::task::JoinHandle;
 
 use crate::auth;
-use crate::http::{self, BoxBody, PINNED, Reply, json};
+use crate::http::{self, BoxBody, PINNED, Reply, Tasks};
 
 /// A running pinned proxy; dropping it stops it at once (its only client,
 /// the fork's anvil, is stopped with it).
 pub struct PinnedProxy {
     addr: GatewayAddr,
-    stop: watch::Sender<bool>,
-    task: JoinHandle<()>,
+    _server: Tasks,
 }
 
 impl std::fmt::Debug for PinnedProxy {
@@ -98,26 +95,22 @@ impl PinnedProxy {
             target,
             addr: addr.clone(),
         });
-        let (stop, stopped) = watch::channel(false);
         let handler = move |request| {
             let state = state.clone();
             async move { handle(&state, request).await }
         };
-        let task = tokio::spawn(http::serve(listener, handler, stopped, Duration::ZERO));
-        Ok(PinnedProxy { addr, stop, task })
+        let mut server = Tasks::new();
+        server.serve(listener, handler, Duration::ZERO);
+        Ok(PinnedProxy {
+            addr,
+            _server: server,
+        })
     }
 
     /// The URL to hand out (for example to `anvil --fork-url`). Contains
     /// the token: treat it as a secret from other local users.
     pub fn url(&self) -> String {
         self.addr.base_url()
-    }
-}
-
-impl Drop for PinnedProxy {
-    fn drop(&mut self) {
-        let _ = self.stop.send(true);
-        self.task.abort();
     }
 }
 
@@ -142,7 +135,7 @@ async fn handle(state: &State, request: Request<Incoming>) -> Response<BoxBody> 
         .forward(&state.upstream, &state.target, &body)
         .await
     {
-        Ok(answer) => json(StatusCode::OK, answer.body),
+        Ok(answer) => Reply::ok(answer.body).into_response(),
         // An HTTP error, so a client (anvil) treats it as a transport
         // failure and never as chain state.
         Err(error) => {

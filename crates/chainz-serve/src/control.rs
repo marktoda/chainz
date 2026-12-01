@@ -9,7 +9,9 @@ use std::future::Future;
 use std::io;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::Poll;
+use std::time::Duration;
 
 use bytes::Bytes;
 use chainz_os::SocketFile;
@@ -24,7 +26,7 @@ use tokio::net::UnixListener;
 use tokio::sync::{broadcast, watch};
 
 use crate::events::EventRing;
-use crate::http::{BoxBody, full, json, plain};
+use crate::http::{BoxBody, Tasks, full, json, plain};
 
 /// Bind the control socket at `socket` ([`chainz_os::bind_private_socket`]):
 /// it is removed when the [`SocketFile`] is dropped.
@@ -32,6 +34,22 @@ pub(crate) fn bind(socket: &Path) -> io::Result<(UnixListener, SocketFile)> {
     let (listener, file) = chainz_os::bind_private_socket(socket)?;
     listener.set_nonblocking(true)?;
     Ok((UnixListener::from_std(listener)?, file))
+}
+
+/// Serve the control API over `state` on `listener`, among `tasks`.
+pub(crate) fn serve<S: ControlState>(
+    tasks: &mut Tasks,
+    listener: UnixListener,
+    state: Arc<S>,
+    drain: Duration,
+) {
+    let stopped = tasks.stopped();
+    let handler = move |request| {
+        let state = state.clone();
+        let stopped = stopped.clone();
+        async move { handle(&*state, request, stopped).await }
+    };
+    tasks.serve(listener, handler, drain);
 }
 
 /// What the control API serves.

@@ -35,27 +35,13 @@ mod summary;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chainz_core::StorePaths;
-use chainz_core::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 
 pub use gateway::{AlreadyRunning, Gateway, GatewayConfig, SHUTDOWN_BUDGET};
 pub use pinned::{PinnedProxy, Via};
-
-/// Options for [`run`].
-#[derive(Debug, Clone)]
-pub struct Options {
-    /// Loopback port.
-    pub port: u16,
-    /// Append request records to this file as JSONL.
-    pub log: Option<PathBuf>,
-    /// Send [`Event::Tick`] every second (for a live summary line).
-    pub ticks: bool,
-}
 
 /// What [`run`] reports to its caller, which presents it.
 #[derive(Debug)]
@@ -64,7 +50,7 @@ pub enum Event<'a> {
     Started(&'a Gateway),
     /// A notice: a reload, a warning.
     Notice(&'a str),
-    /// A second passed (with [`Options::ticks`]).
+    /// A second passed (when [`run`] was asked for ticks).
     Tick(&'a Gateway),
     /// A stop signal arrived: in-flight requests get up to `drain`.
     Stopping {
@@ -74,27 +60,21 @@ pub enum Event<'a> {
 }
 
 /// Run the gateway until SIGINT or SIGTERM; SIGHUP reloads the config.
-/// `paths`, `runtime` and `state_dir` are resolved by the caller (as for
-/// the dashboard). Everything worth showing goes to `on_event`; an error it
-/// returns stops the gateway and is returned.
+/// Everything worth showing goes to `on_event` (with `ticks`, an
+/// [`Event::Tick`] every second); an error it returns stops the gateway
+/// and is returned.
 pub fn run(
-    paths: StorePaths,
-    runtime: Runtime,
-    state_dir: Option<PathBuf>,
-    options: Options,
+    config: GatewayConfig,
+    ticks: bool,
     on_event: impl FnMut(Event<'_>) -> Result<()>,
 ) -> Result<()> {
-    let mut config = GatewayConfig::new(paths, runtime, state_dir);
-    config.port = options.port;
-    config.log = options.log;
-
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get().min(4));
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
         .enable_all()
         .build()
         .context("failed to start the async runtime")?
-        .block_on(serve(config, options.ticks, on_event))
+        .block_on(serve(config, ticks, on_event))
 }
 
 async fn serve(
@@ -105,7 +85,6 @@ async fn serve(
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut hangup = signal(SignalKind::hangup())?;
-    let drain = config.drain;
     let gateway = Gateway::start(config).await?;
     let mut notices = gateway.notices();
     let mut ticker = tokio::time::interval(Duration::from_secs(1));
@@ -127,7 +106,7 @@ async fn serve(
         }
     }
     if outcome.is_ok() {
-        outcome = on_event(Event::Stopping { drain });
+        outcome = on_event(Event::Stopping { drain: http::DRAIN });
     }
     gateway.shutdown().await;
     outcome

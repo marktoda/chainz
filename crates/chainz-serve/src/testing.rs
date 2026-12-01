@@ -9,12 +9,10 @@ use std::time::Duration;
 
 use chainz_os::SocketFile;
 use chainz_rpc::control::{MetricsSnapshot, RequestRecord, Status};
-use tokio::sync::watch;
-use tokio::task::JoinHandle;
 
 use crate::control::{self, ControlState};
 use crate::events::EventRing;
-use crate::http;
+use crate::http::Tasks;
 
 struct Canned {
     status: Mutex<Status>,
@@ -57,8 +55,7 @@ impl ControlState for Canned {
 pub struct ControlServer {
     socket: SocketFile,
     state: Arc<Canned>,
-    stop: watch::Sender<bool>,
-    task: JoinHandle<()>,
+    _server: Tasks,
 }
 
 impl std::fmt::Debug for ControlServer {
@@ -83,22 +80,12 @@ impl ControlServer {
             reloads: AtomicU64::new(0),
             events: EventRing::new(),
         });
-        let (stop, stopped) = watch::channel(false);
-        let handler = {
-            let state = state.clone();
-            let stopped = stopped.clone();
-            move |request| {
-                let state = state.clone();
-                let stopped = stopped.clone();
-                async move { control::handle(&*state, request, stopped).await }
-            }
-        };
-        let task = tokio::spawn(http::serve(listener, handler, stopped, Duration::ZERO));
+        let mut server = Tasks::new();
+        control::serve(&mut server, listener, state.clone(), Duration::ZERO);
         Ok(ControlServer {
             socket,
             state,
-            stop,
-            task,
+            _server: server,
         })
     }
 
@@ -126,12 +113,5 @@ impl ControlServer {
     /// The socket path.
     pub fn path(&self) -> &Path {
         self.socket.path()
-    }
-}
-
-impl Drop for ControlServer {
-    fn drop(&mut self) {
-        let _ = self.stop.send(true);
-        self.task.abort();
     }
 }
