@@ -221,8 +221,9 @@ fn normalize_explorer_api(url: &str, chain_id: u64) -> String {
     match url.find(&needle) {
         Some(i) if !url[i + needle.len()..].starts_with(|c: char| c.is_ascii_digit()) => {
             format!(
-                "{}chainid=${{CHAIN_ID}}{}",
+                "{}chainid=${{{}}}{}",
                 &url[..i],
+                crate::secrets::CHAIN_ID_VAR,
                 &url[i + needle.len()..]
             )
         }

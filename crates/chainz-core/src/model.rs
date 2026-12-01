@@ -652,14 +652,24 @@ impl Config {
     }
 
     /// Where `address` is shown on chain `chain`'s explorer: the explorer's
-    /// browser `url` (`${CHAIN_ID}` and `${CHAIN}` filled in) plus
-    /// `/address/<address>`, when the chain has an explorer with one.
+    /// browser `url` (its built-in `${CHAIN_ID}` and `${CHAIN}` filled in;
+    /// a browser URL holds no secrets) plus `/address/<address>`, when the
+    /// chain has an explorer with one.
     pub fn address_url(&self, chain: &str, address: &str) -> Option<String> {
         let c = self.chains.get(chain)?;
         let base = self.explorers.get(c.explorer.as_deref()?)?.url.as_deref()?;
-        let base = base
-            .replace("${CHAIN_ID}", &c.id.to_string())
-            .replace("${CHAIN}", chain);
+        let builtins = crate::secrets::Builtins {
+            chain_id: Some(c.id),
+            chain: Some(chain),
+        };
+        let base = crate::template::expand(base, |name| {
+            Ok::<_, crate::template::TemplateError>(Some(
+                builtins
+                    .value(name)
+                    .unwrap_or_else(|| format!("${{{name}}}").into()),
+            ))
+        })
+        .map_or_else(|_| base.to_string(), std::borrow::Cow::into_owned);
         Some(format!("{}/address/{address}", base.trim_end_matches('/')))
     }
 
