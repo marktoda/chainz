@@ -5,80 +5,88 @@
 use crate::{net, ui};
 use anyhow::{Result, anyhow, bail};
 use chainz_core::Chainz;
-use chainz_core::model::{Chain, RpcChoice};
+use chainz_core::model::{Chain, Endpoint, RpcChoice};
 use chainz_core::redact;
-use chainz_core::route::RouteOpts;
-use chainz_core::runtime::Runtime;
+use chainz_core::route::Route;
+use chainz_core::runtime::{GatewayState, Runtime};
 use chainz_rpc::{Capabilities, RpcClient, Target, probe_capabilities};
 
-/// The upstream a fork pins.
+/// The endpoint a fork pins.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pinned {
-    /// What routes to it ([`RouteOpts::endpoint`]): an endpoint's name, or
-    /// a `--rpc` URL the chain has no endpoint for.
-    pub rpc: String,
+    /// Its name: a configured endpoint's, or the name a one-off URL would
+    /// get.
+    pub name: String,
+    pub endpoint: Endpoint,
+    /// A `--rpc URL` the chain has no endpoint for: used for this fork only,
+    /// and never through the gateway, which doesn't know it.
+    pub one_off: bool,
     /// How to name it in messages: the endpoint's name, or the URL redacted.
     pub label: String,
 }
 
 impl Pinned {
-    fn endpoint(name: &str) -> Self {
-        Pinned {
-            rpc: name.to_string(),
+    /// `--rpc NAME|URL` for `parent`'s `chain` ([`Chain::rpc_choice`]),
+    /// resolved once: what it names is what the fork pins.
+    pub fn choose(chainz: &Chainz, parent: &str, chain: &Chain, rpc: &str) -> Result<Self> {
+        Ok(
+            match chain.rpc_choice(parent, rpc, &chainz.secrets()?.vars)? {
+                RpcChoice::Existing(name) => Pinned::configured(parent, chain, &name)?,
+                RpcChoice::New(name, endpoint) => Pinned {
+                    name,
+                    label: redact::url(&endpoint.url),
+                    endpoint,
+                    one_off: true,
+                },
+            },
+        )
+    }
+
+    /// `parent`'s endpoint `name`.
+    fn configured(parent: &str, chain: &Chain, name: &str) -> Result<Self> {
+        let endpoint = chain
+            .rpcs
+            .get(name)
+            .ok_or_else(|| anyhow!("chain '{parent}' has no endpoint '{name}'"))?;
+        Ok(Pinned {
+            name: name.to_string(),
+            endpoint: endpoint.clone(),
+            one_off: false,
             label: name.to_string(),
-        }
+        })
     }
 }
 
-/// The endpoint a fork pins without `--block`: `--rpc NAME|URL`
-/// ([`Chain::rpc_choice`]; a URL is used for this fork only), else the
-/// chain's active one. It must be HTTP and serve the chain's ID.
+/// The endpoint a fork pins without `--block`: `chosen` (`--rpc`, from
+/// [`Pinned::choose`]), else the chain's active one. It must be HTTP and
+/// serve the chain's ID.
 pub async fn pin(
     chainz: &Chainz,
     parent: &str,
     chain: &Chain,
-    rpc: Option<&str>,
+    chosen: Option<Pinned>,
     client: &RpcClient,
 ) -> Result<Pinned> {
-    let vars = &chainz.secrets()?.vars;
-    let (name, endpoint, pinned) = match rpc.map(|rpc| chain.rpc_choice(parent, rpc, vars)) {
-        None => {
-            let name = &chain.rpc;
-            let endpoint = chain
-                .rpcs
-                .get(name)
-                .ok_or_else(|| anyhow!("chain '{parent}' has no endpoint '{name}'"))?;
-            (name.clone(), endpoint.clone(), Pinned::endpoint(name))
-        }
-        Some(choice) => match choice? {
-            RpcChoice::Existing(name) => {
-                let endpoint = chain.rpcs[&name].clone();
-                let pinned = Pinned::endpoint(&name);
-                (name, endpoint, pinned)
-            }
-            RpcChoice::New(name, endpoint) => {
-                let pinned = Pinned {
-                    rpc: endpoint.url.clone(),
-                    label: redact::url(&endpoint.url),
-                };
-                (name, endpoint, pinned)
-            }
-        },
+    let asked = chosen.is_some();
+    let pinned = match chosen {
+        Some(pinned) => pinned,
+        None => Pinned::configured(parent, chain, &chain.rpc)?,
     };
     let label = &pinned.label;
-    if !endpoint.is_http() {
-        if rpc.is_some() {
+    if !pinned.endpoint.is_http() {
+        if asked {
             bail!("--rpc {label} is a websocket endpoint, which a fork can't use");
         }
         bail!(
-            "chain '{parent}' is on websocket endpoint '{name}', which a fork can't use; pass --rpc NAME|URL, or activate an HTTP endpoint with `chainz update {parent} --rpc NAME`"
+            "chain '{parent}' is on websocket endpoint '{}', which a fork can't use; pass --rpc NAME|URL, or activate an HTTP endpoint with `chainz update {parent} --rpc NAME`",
+            pinned.name
         );
     }
-    let target = net::target(chainz, parent, chain.id, &name, &endpoint)?;
+    let target = net::target(chainz, parent, chain.id, &pinned.name, &pinned.endpoint)?;
     client.check_chain_id(&target, chain.id).await.map_err(|e| {
-        let hint = match rpc {
-            Some(_) => String::new(),
-            None => format!(
+        let hint = match asked {
+            true => String::new(),
+            false => format!(
                 " (pin another with --rpc NAME|URL; `chainz doctor {parent}` ranks the endpoints)"
             ),
         };
@@ -111,7 +119,7 @@ pub async fn find_archive(
             .capabilities(chain.id, name)
             .is_some_and(|c| c.archive == Some(true));
         if cached && client.check_chain_id(target, chain.id).await.is_ok() {
-            return Ok(Pinned::endpoint(name));
+            return Pinned::configured(parent, chain, name);
         }
     }
 
@@ -145,12 +153,13 @@ pub async fn find_archive(
     if let Some(warning) = store.save_or_warn() {
         eprintln!("{}", ui::ERR.warn(&warning));
     }
-    chosen.map(|name| Pinned::endpoint(&name)).ok_or_else(|| {
+    let chosen = chosen.ok_or_else(|| {
         anyhow!(
             "--block {block} needs an archive endpoint, and none of the {} of '{parent}' serves historical state; add one with `chainz update {parent} --add-rpc URL`",
             chainz_core::fmt::count(candidates.len(), "HTTP endpoint")
         )
-    })
+    })?;
+    Pinned::configured(parent, chain, &chosen)
 }
 
 /// The upstream the fork's proxy forwards to: the endpoint itself, or,
@@ -162,21 +171,34 @@ pub fn upstream(
     chainz: &Chainz,
     runtime: &Runtime,
     parent: &str,
-    endpoint: &Pinned,
+    chain_id: u64,
+    pinned: &Pinned,
 ) -> Result<(Target, &'static str)> {
-    let pinned = |direct| RouteOpts {
-        endpoint: Some(endpoint.rpc.clone()),
-        direct,
-    };
-    let route = match chainz.route(parent, &pinned(false), runtime) {
-        Ok(route) => route,
+    let gateway = match runtime.gateway() {
+        _ if pinned.one_off => None,
+        Ok(GatewayState::Up(info)) => Route::through_gateway(
+            &info,
+            parent,
+            chain_id,
+            &pinned.name,
+            pinned.endpoint.is_websocket(),
+            false,
+            true,
+        ),
+        Ok(_) => None,
         Err(e) => {
             eprintln!(
                 "{}",
-                ui::ERR.warn(&format!("not using the running gateway: {e:#}"))
+                ui::ERR.warn(&format!(
+                    "not using the running gateway: its record can't be read: {e}"
+                ))
             );
-            chainz.route(parent, &pinned(true), runtime)?
+            None
         }
+    };
+    let route = match gateway {
+        Some(route) => route,
+        None => chainz.direct_route(parent, chain_id, &pinned.name, &pinned.endpoint)?,
     };
     let name = if route.via_gateway {
         "gateway"

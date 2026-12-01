@@ -136,10 +136,11 @@ pub fn start(args: ForkArgs) -> Result<i32> {
     if runtime.fork_live(&name).unwrap_or(false) {
         return Err(already_running(&name));
     }
-    if let Some(rpc) = &args.rpc {
-        // Said before anything starts (or detaches).
-        chain.rpc_choice(&parent, rpc, &chainz.secrets()?.vars)?;
-    }
+    // Resolved before anything starts (or detaches), and only here.
+    let rpc = match &args.rpc {
+        Some(rpc) => Some(endpoint::Pinned::choose(&chainz, &parent, chain, rpc)?),
+        None => None,
+    };
     let funding = plan_funding(config, &parent, chain, &args)?;
     match args.port {
         Some(0) => bail!("--port 0 is not a usable port"),
@@ -159,6 +160,7 @@ pub fn start(args: ForkArgs) -> Result<i32> {
         chain,
         name: &name,
         args: &args,
+        rpc,
         chain_id: args.chain_id.unwrap_or(chain.id),
         funding: funding.as_ref(),
         detached,
@@ -227,8 +229,10 @@ struct Job<'a> {
     parent: &'a str,
     chain: &'a Chain,
     name: &'a str,
-    /// `--block`, `--rpc`, `--port` and `--chain-id` say what to start.
+    /// `--block`, `--port` and `--chain-id` say what to start.
     args: &'a ForkArgs,
+    /// `--rpc`, resolved.
+    rpc: Option<endpoint::Pinned>,
     /// The chain ID the fork reports: `--chain-id`, else the parent's.
     chain_id: u64,
     funding: Option<&'a FundPlan>,
@@ -304,7 +308,7 @@ async fn start_fork(supervisor: &mut Supervisor, job: &Job<'_>) -> Result<Runnin
         ..
     } = *job;
     let client = RpcClient::new();
-    let endpoint = match (args.rpc.as_deref(), args.block) {
+    let endpoint = match (job.rpc.clone(), args.block) {
         (None, Some(block)) => {
             endpoint::find_archive(chainz, parent, chain, block, &client).await?
         }
@@ -316,7 +320,7 @@ async fn start_fork(supervisor: &mut Supervisor, job: &Job<'_>) -> Result<Runnin
     // argv (world-readable in /proc) then only ever holds the proxy's
     // per-fork token, never the gateway's token or an endpoint secret.
     // Retries stay on that endpoint: mixing nodes would corrupt the fork.
-    let (target, route) = endpoint::upstream(chainz, runtime, parent, &endpoint)?;
+    let (target, route) = endpoint::upstream(chainz, runtime, parent, chain.id, &endpoint)?;
     let proxy = PinnedProxy::start(client.clone(), target)
         .await
         .context("unable to start the fork proxy")?;
