@@ -66,6 +66,13 @@ the port back.
 
 ## Tests
 
+A test earns its place by failing when behaviour regresses, and only then.
+Test what a caller sees (output, files written, requests sent, exit codes),
+not how the code gets there: no test-only accessors into internals, no
+assert that restates a match arm. Test a behaviour once, at the level
+closest to its contract; a lower-level test is for what the higher level
+can't reach (a prompt on a terminal, a race, a clock).
+
 - **End to end:** `crates/chainz/tests/e2e/`, one test binary with a module
   per command (`add.rs`, `exec.rs`, `doctor.rs`, …). A test of one command
   goes in that command's module; `cli.rs` holds what every command shares
@@ -85,17 +92,32 @@ the port back.
   `CHAINZ_BLESS=1 cargo test` rewrites them; review the diff.
 - **Unit tests** sit beside the code in each crate. `chainz-serve`'s
   `testing` feature runs the real control handler over canned state for
-  clients' tests; `chainz-core`'s gives `TempStore`, `MemoryKeyBackend`
-  and `ForkRecord::sample`.
+  clients' tests. `chainz-core`'s gives `TempStore`, `MemoryKeyBackend`,
+  `ForkRecord::sample`, and `live_fork`, `dead_fork` and `gateway`, which
+  register forks and a gateway through the runtime's own writers. Write
+  chainz's files the way chainz writes them (`chainz_os::write_private`,
+  these fixtures), not by hand; `config.toml` text stays literal, since its
+  format is the user's. `health.json` is literal too: it is read across
+  releases.
 - **`crates/chainz-testkit`** is the shared harness, a dev-dependency of
-  every crate and never published (it depends on no chainz crate, and
-  `cargo package` drops it): `Mock`, a JSON-RPC server answering per call
-  or per request that records what it was sent; a raw HTTP client;
-  `golden!`; `wait_until` and `wait_until_async` (poll, never sleep a
-  guess); `short_tempdir` for unix sockets; `require_tool`, which prints
-  `SKIPPED` when `anvil` or `strace` is missing; `ChildGuard`; ABI
-  encoders with hand-written selectors; and the anvil test keys. Reach for
-  it before writing another mock or helper.
+  `chainz-rpc`, `chainz-serve`, `chainz-tui` and `chainz`, and never
+  published (it depends on no chainz crate, and `cargo package` drops it):
+  `Mock`, the one JSON-RPC mock, answering per call or per request and
+  recording what it was sent (`Mock::start_probed` tells chainz's health
+  probes apart by their shape, checked by chainz-rpc's `probe` tests); a
+  raw HTTP client; `golden!`; `REFUSED`, an origin nothing listens on;
+  `short_tempdir` for unix sockets; `require_tool`, which prints `SKIPPED`
+  when `anvil` or `strace` is missing; `ChildGuard`; ABI encoders with
+  hand-written selectors; and the anvil test keys. Reach for it before
+  writing another mock or helper.
+- **Time.** Wait for what you expect with `wait_until` (sync) or
+  `wait_until_async`: poll a condition, never sleep a guess. A child
+  process says when it is ready (prints a line, touches a file). Assert
+  lower bounds on waits a test asked for, never upper bounds on how fast a
+  loaded machine runs, and keep the waits short (a fractional
+  `Retry-After`). To show something did *not* happen, give it a few of its
+  own periods and then show the same loop does react to a real change.
+  Never bind a port, drop it and hope it stays free; use `REFUSED`.
 - RPCs are local mocks; no test uses the network. A failure path that
   retries (a closed port, a 503) costs real backoff time: answer with an
   error the code doesn't retry instead.
