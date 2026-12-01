@@ -545,6 +545,18 @@ mod tests {
         assert_eq!(widths, [21, 21, 21]);
     }
 
+    /// `chainz exec … 2>log` on a terminal: stdout is coloured, stderr not,
+    /// and the warning that goes to stderr has no escape codes.
+    #[test]
+    fn stderr_text_follows_stderr() {
+        console::set_colors_enabled(false);
+        console::set_colors_enabled_stderr(true);
+        assert!(ERR.warn("x").contains("\x1b["));
+        assert_eq!(warn("x"), "⚠ x");
+        console::set_colors_enabled_stderr(false);
+        assert_eq!(ERR.warn("x"), "⚠ x");
+    }
+
     #[test]
     fn a_usage_error_is_worded_once() {
         let usage = crate::cli::usage_error(&["exec"], "no command");
