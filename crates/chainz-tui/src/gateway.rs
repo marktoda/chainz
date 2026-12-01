@@ -8,12 +8,14 @@ use std::io;
 use std::path::PathBuf;
 
 use chainz_rpc::control::{
-    Backlog, ControlClient, EventsOptions, MetricsRow, MetricsSnapshot, MetricsWindow,
-    RecordStatus, RequestRecord, Status,
+    Backlog, ControlClient, EventsOptions, MetricsRow, MetricsSnapshot, MetricsTotals,
+    MetricsWindow, RecordStatus, RequestRecord, Status,
 };
 use tokio::sync::mpsc;
 
-use crate::model::{FeedItem, GatewayChain, TrafficRow, TrafficSnapshot, TrafficWindow};
+use crate::model::{
+    FeedItem, GatewayChain, TrafficRow, TrafficSnapshot, TrafficTotals, TrafficWindow,
+};
 
 /// A handle on a running gateway's control socket.
 #[derive(Debug, Clone)]
@@ -134,10 +136,22 @@ impl Merge {
     }
 }
 
+fn totals(t: MetricsTotals) -> TrafficTotals {
+    TrafficTotals {
+        requests: t.requests,
+        errors: t.errors,
+        rate_limited: t.rate_limited,
+        failovers: t.failovers,
+        p50_ms: t.p50_ms,
+        p95_ms: t.p95_ms,
+        bytes: t.bytes,
+    }
+}
+
 fn window(w: MetricsWindow) -> TrafficWindow {
     let mut out = TrafficWindow {
         window_secs: w.window_secs,
-        totals: w.totals,
+        totals: totals(w.totals),
         ..TrafficWindow::default()
     };
     let mut methods: BTreeMap<String, Merge> = BTreeMap::new();
@@ -371,7 +385,9 @@ mod tests {
         };
         minute.totals = totals;
         let w = window(minute);
-        assert_eq!(w.totals, totals);
+        assert_eq!(w.totals.requests, 750);
+        assert_eq!(w.totals.rate_limited, 13);
+        assert_eq!(w.totals.bytes, 1_000);
         // The per-method rows still come from the rows.
         assert_eq!(w.methods[0].requests, 600);
     }

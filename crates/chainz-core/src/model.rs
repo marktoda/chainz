@@ -633,6 +633,18 @@ impl Config {
         }
     }
 
+    /// Where `address` is shown on chain `chain`'s explorer: the explorer's
+    /// browser `url` (`${CHAIN_ID}` and `${CHAIN}` filled in) plus
+    /// `/address/<address>`, when the chain has an explorer with one.
+    pub fn address_url(&self, chain: &str, address: &str) -> Option<String> {
+        let c = self.chains.get(chain)?;
+        let base = self.explorers.get(c.explorer.as_deref()?)?.url.as_deref()?;
+        let base = base
+            .replace("${CHAIN_ID}", &c.id.to_string())
+            .replace("${CHAIN}", chain);
+        Some(format!("{}/address/{address}", base.trim_end_matches('/')))
+    }
+
     /// Why chain `name` with ID `id` (and signer `signer`) cannot be
     /// added, if it cannot: an invalid or taken name, a configured ID, or
     /// a missing signer.
@@ -945,6 +957,36 @@ impl fmt::Debug for Chain {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn addresses_link_to_an_explorer_that_has_a_browser_url() {
+        let config = Config::parse(
+            "version = 2
+[explorers.scan]
+api = \"https://api.example/api\"
+url = \"https://${CHAIN}.example/${CHAIN_ID}/\"
+[explorers.bare]
+api = \"https://api.example/api\"
+[chains.base]
+id = 8453
+explorer = \"scan\"
+rpc = \"a\"
+rpcs.a = \"https://a.example\"
+[chains.eth]
+id = 1
+explorer = \"bare\"
+rpc = \"a\"
+rpcs.a = \"https://a.example\"
+",
+        )
+        .unwrap();
+        assert_eq!(
+            config.address_url("base", "0xabc").unwrap(),
+            "https://base.example/8453/address/0xabc"
+        );
+        assert_eq!(config.address_url("eth", "0xabc"), None);
+        assert_eq!(config.address_url("*", "0xabc"), None);
+    }
 
     #[test]
     fn etherscan_covers_its_listed_chains_only() {

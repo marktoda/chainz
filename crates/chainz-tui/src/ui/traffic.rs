@@ -57,10 +57,7 @@ fn feed_grid(ctx: Ctx, rows: usize) -> Grid {
             Some(error) => Cell::new(error.clone(), t.bad()),
         };
         grid.rows.push(vec![
-            Cell::new(
-                core_fmt::age(ctx.now_ms.saturating_sub(item.at_ms) / 1_000),
-                t.dim(),
-            ),
+            Cell::new(core_fmt::age_since(ctx.now_ms, item.at_ms), t.dim()),
             Cell::new(item.chain.clone(), t.text()),
             Cell::new(item.method.clone(), t.text()),
             Cell::new(item.summary.clone(), t.dim()),

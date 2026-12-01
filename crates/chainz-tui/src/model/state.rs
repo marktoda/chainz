@@ -12,10 +12,6 @@ use super::traffic::{FEED_CAP, FeedItem, TrafficSnapshot};
 use super::update::{Fault, GatewayInfo, Head, Sheet, Update};
 use crate::plan::{ChainInfo, ChainPlan, EndpointInfo, Plan, SignerPlan, Source};
 
-fn millis(duration: std::time::Duration) -> u32 {
-    u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
-}
-
 /// The span the Traffic tab's request rate is measured over.
 pub const FEED_RATE_SECS: u64 = 10;
 
@@ -47,7 +43,7 @@ impl EndpointState {
 
     /// Median latency over the recent successful probes.
     pub fn p50(&self) -> Option<u32> {
-        health::p50(&self.samples).map(millis)
+        health::p50(&self.samples).map(chainz_os::millis)
     }
 }
 
@@ -155,7 +151,7 @@ impl ChainState {
                 error: None,
             })
             .collect();
-        health::p50(&polls).map(millis)
+        health::p50(&polls).map(chainz_os::millis)
     }
 
     /// Seconds since the head block was produced.

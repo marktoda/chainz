@@ -34,7 +34,7 @@ impl HealthSample {
     pub fn from_probe(result: &ProbeResult) -> Self {
         HealthSample {
             at_ms: chainz_os::now_ms(),
-            latency_ms: u32::try_from(result.latency.as_millis()).unwrap_or(u32::MAX),
+            latency_ms: chainz_os::millis(result.latency),
             head: result.head,
             error: result.error.as_ref().map(|e| e.class()),
         }

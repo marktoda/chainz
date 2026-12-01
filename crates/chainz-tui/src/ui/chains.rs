@@ -1,6 +1,7 @@
 //! Tab 1: every chain at a glance.
 
-use chainz_core::fmt as core_fmt;
+use chainz_core::fmt::{self as core_fmt, Spark};
+use chainz_core::style;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -9,11 +10,8 @@ use super::theme::Theme;
 use super::{Body, Content, Ctx};
 use crate::app::ScrollSlot;
 use crate::fmt;
-use crate::model::{FaultClass, Status};
+use crate::model::{Status, StatusKind};
 use crate::view::{self, ChainRow};
-
-/// Sparkline width, in samples.
-const SPARK: usize = 8;
 
 pub(super) fn status_cell(status: Status, t: Theme) -> Cell {
     let word = status.word();
@@ -27,15 +25,13 @@ pub(super) fn status_cell(status: Status, t: Theme) -> Cell {
 }
 
 fn spark_cell(samples: &[Option<u32>], t: Theme) -> Cell {
-    let glyphs = fmt::sparkline(samples, SPARK);
-    let mut cell = Cell::new(" ".repeat(SPARK - glyphs.len()), Style::new());
-    for glyph in glyphs {
-        cell = match glyph {
-            Some(bar) => cell.then(bar.to_string(), t.accent()),
-            None => cell.then("×", t.bad()),
-        };
-    }
-    cell
+    core_fmt::sparkline(samples, style::SPARK_WIDTH)
+        .into_iter()
+        .fold(Cell::new("", Style::new()), |cell, spark| match spark {
+            Spark::Unseen => cell.then(" ", Style::new()),
+            Spark::Bar(bar, _) => cell.then(bar.to_string(), t.accent()),
+            Spark::Failed => cell.then(style::FAILED, t.bad()),
+        })
 }
 
 fn row(r: &ChainRow, t: Theme) -> Vec<Cell> {
@@ -55,7 +51,8 @@ fn row(r: &ChainRow, t: Theme) -> Vec<Cell> {
         _ => live,
     };
     let name = if t.colored() {
-        Cell::new("◆ ", t.chain(chain.info.id)).then(chain.info.name.clone(), t.text())
+        Cell::new(format!("{} ", style::MARK), t.chain(chain.info.id))
+            .then(chain.info.name.clone(), t.text())
     } else {
         Cell::new(chain.info.name.clone(), t.text())
     };
@@ -117,17 +114,17 @@ pub(crate) fn body(ctx: Ctx) -> Body {
         format!("{} chains", ctx.state.chains.len()),
         t.dim(),
     )]];
-    let tallies: [(&str, Style); 5] = [
-        (Status::Ok.word(), t.ok()),
-        (Status::Lag(0).word(), t.lag()),
-        (Status::Slow.word(), t.warn()),
-        (Status::Down(FaultClass::Internal).word(), t.bad()),
-        (Status::Pending.word(), t.dim()),
-    ];
-    for (word, style) in tallies {
-        let n = rows.iter().filter(|r| r.status.word() == word).count();
+    for kind in StatusKind::ALL {
+        let style = match kind {
+            StatusKind::Ok => t.ok(),
+            StatusKind::Lag => t.lag(),
+            StatusKind::Slow => t.warn(),
+            StatusKind::Down => t.bad(),
+            StatusKind::Pending => t.dim(),
+        };
+        let n = rows.iter().filter(|r| r.status.kind() == kind).count();
         if n > 0 {
-            parts.push(vec![Span::styled(format!("{n} {word}"), style)]);
+            parts.push(vec![Span::styled(format!("{n} {}", kind.word()), style)]);
         }
     }
     if !ctx.app.filter.is_empty() {

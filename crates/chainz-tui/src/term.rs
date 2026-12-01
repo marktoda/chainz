@@ -286,7 +286,7 @@ impl Dashboard {
         if notices.is_empty() {
             return;
         }
-        let warning = notices.iter().any(|n| matches!(n, Notice::Permissions(_)));
+        let warning = notices.iter().any(Notice::is_warning);
         let text: Vec<String> = notices
             .iter()
             .map(|n| n.to_string().lines().collect::<Vec<_>>().join(" "))
@@ -372,7 +372,7 @@ pub(crate) fn run(
     let code = 'ui: loop {
         let signal = quit.load(Ordering::SeqCst);
         if signal != 0 {
-            break 'ui 128 + signal;
+            break 'ui chainz_os::signal_exit_code(signal);
         }
         if event::poll(POLL)? {
             // Take everything that is already waiting, then draw once.

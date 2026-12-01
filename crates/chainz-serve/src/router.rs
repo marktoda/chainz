@@ -219,7 +219,7 @@ impl Router {
             params_summary,
             upstream: outcome.endpoint,
             attempts: outcome.attempts,
-            latency_ms: millis(started.elapsed()),
+            latency_ms: chainz_os::millis(started.elapsed()),
             status,
             response_bytes: reply.body.len() as u64,
         });
@@ -356,7 +356,7 @@ impl Router {
             *attempts += 1;
             let sent = Instant::now();
             let result = self.upstream.send(endpoint.target(), body.clone()).await;
-            let latency_ms = millis(sent.elapsed());
+            let latency_ms = chainz_os::millis(sent.elapsed());
             match result {
                 Ok(body) => {
                     let code = rpc_error_code(&body);
@@ -512,10 +512,6 @@ fn tx_hash(result: &str) -> Option<String> {
     let digits = result.strip_prefix("0x")?;
     (digits.len() == 64 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
         .then(|| result.to_ascii_lowercase())
-}
-
-fn millis(duration: Duration) -> u32 {
-    u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
 }
 
 /// Decide the routing rule for a request: the strictest among its calls.

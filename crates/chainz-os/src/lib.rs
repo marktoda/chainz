@@ -353,6 +353,18 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// A duration in whole milliseconds, saturating at `u32::MAX` (about 50
+/// days): every latency chainz records or shows.
+pub fn millis(duration: Duration) -> u32 {
+    u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
+}
+
+/// The exit code a shell reports for a process ended by signal `signal`:
+/// 128 plus its number (130 for Ctrl-C).
+pub fn signal_exit_code(signal: i32) -> i32 {
+    128 + signal
+}
+
 /// Unix time in whole seconds (0 before the epoch).
 pub fn now_secs() -> u64 {
     SystemTime::now()

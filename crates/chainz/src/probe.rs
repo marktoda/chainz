@@ -42,7 +42,7 @@ pub fn probe_urls(chain_id: u64, urls: &[String]) -> Vec<(String, ProbeResult)> 
             }
             Err(e) => eprintln!(
                 "{}",
-                ui::warn(&format!("skipping {}: {e}", redact::url(url)))
+                ui::ERR.warn(&format!("skipping {}: {e}", redact::url(url)))
             ),
         }
     }
@@ -141,8 +141,8 @@ pub async fn probe_chains(
         if let Some(spinner) = &spinner {
             spinner.say(format!(
                 "probing {} {chain} {}",
-                ui::chain_mark(c.id),
-                ui::dim(&format!("{} of {}", nth + 1, chains.len()))
+                ui::ERR.chain(c.id, chainz_core::style::MARK),
+                ui::ERR.dim(&format!("{} of {}", nth + 1, chains.len()))
             ));
         }
         let mut targets = Vec::new();
@@ -181,7 +181,7 @@ pub async fn probe_chains(
         spinner.clear();
     }
     if let Some(warning) = health::record(store, out.iter().flat_map(|c| &c.probes)) {
-        eprintln!("{}", ui::warn(&warning));
+        eprintln!("{}", ui::ERR.warn(&warning));
     }
     Ok(out)
 }

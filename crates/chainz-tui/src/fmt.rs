@@ -97,8 +97,6 @@ pub fn truncate(s: &str, max: usize) -> String {
     format!("{}…", cut(s, max - 1))
 }
 
-pub use chainz_core::fmt::sparkline;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,15 +139,5 @@ mod tests {
         assert_eq!(truncate("日本語", 4), "日…");
         assert_eq!(cut("日本語", 5), "日本");
         assert_eq!(cut("abc", 9), "abc");
-    }
-
-    #[test]
-    fn sparkline_is_flat_when_steady_and_marks_failures() {
-        let steady: Vec<Option<u32>> = vec![Some(50), Some(52), Some(49), Some(51)];
-        assert!(sparkline(&steady, 8).iter().all(|c| *c == Some('▁')));
-        let spiky = [Some(50), Some(50), None, Some(400)];
-        let line = sparkline(&spiky, 3);
-        assert_eq!(line, vec![Some('▁'), None, Some('█')]);
-        assert!(sparkline(&[], 8).is_empty());
     }
 }

@@ -244,7 +244,7 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
             } else {
                 eprintln!(
                     "{}",
-                    ui::dim(&format!(
+                    ui::ERR.dim(&format!(
                         "probing {}…",
                         chainz_core::fmt::count(http.len(), "public RPC")
                     ))
@@ -318,7 +318,7 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
     })?;
     println!(
         "Added chain '{short}' ({id}) with {}; active: {active}",
-        ui::count(count, "endpoint")
+        chainz_core::fmt::count(count, "endpoint")
     );
     if let Some(signer) = &attached.signer {
         println!("  signer: {signer} (the only signer; --no-signer to skip)");
@@ -382,7 +382,7 @@ fn choose_active<'a>(
         return Ok(Active::Listed(&probed[best].0));
     }
     if best.is_none() {
-        eprintln!("{}", ui::warn(&none));
+        eprintln!("{}", ui::ERR.warn(&none));
         return enter_url(ask);
     }
     items.push("Enter a URL…".to_string());
@@ -407,7 +407,7 @@ pub fn rm(args: &RmArgs) -> Result<i32> {
         .0
         .to_string();
     let going = chainz.preview(|tx| tx.remove_chain(&name))?;
-    let mut with = vec![ui::count(going.endpoints, "endpoint")];
+    let mut with = vec![chainz_core::fmt::count(going.endpoints, "endpoint")];
     if !going.labels.is_empty() {
         with.push(format!("labels {}", at_labels(&going.labels)));
     }

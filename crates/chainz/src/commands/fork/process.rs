@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::signal::unix::{Signal, SignalKind};
 
 /// The stop signals a supervisor obeys (SIGINT, SIGTERM, SIGHUP), caught
@@ -40,7 +40,7 @@ impl StopSignals {
             _ = self.terminate.recv() => libc::SIGTERM,
             _ = self.hangup.recv() => libc::SIGHUP,
         };
-        128 + number
+        chainz_os::signal_exit_code(number)
     }
 }
 
@@ -105,45 +105,32 @@ pub fn anvil_alive(pid: u32, port: Option<u16>) -> bool {
     proc_info(pid).is_some_and(|info| !info.zombie && AnvilSpec::started(&info.args, port))
 }
 
-/// Poll `done` every 25 ms for up to `timeout`.
-fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if done() {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-}
-
 /// Signal anvil's process group (anvil leads its own), else the process.
-fn signal_anvil(pid: u32, sig: libc::c_int) {
-    if let Ok(pid) = i32::try_from(pid)
-        && pid > 1
-        && !signal(-pid, sig)
-    {
-        signal(pid, sig);
+/// Whether it was delivered.
+fn signal_anvil(pid: u32, sig: libc::c_int) -> bool {
+    match i32::try_from(pid) {
+        Ok(pid) if pid > 1 => signal(-pid, sig) || signal(pid, sig),
+        _ => false,
     }
 }
 
-/// Stop an anvil that is not our child: SIGTERM, then SIGKILL after 3 s.
+/// How long anvil gets to stop on SIGTERM before it is killed.
+const ANVIL_GRACE: Duration = Duration::from_secs(3);
+
+/// Stop an anvil that is not our child ([`sys::terminate`]).
 pub fn kill_anvil(pid: u32, port: Option<u16>) {
-    if !anvil_alive(pid, port) {
-        return;
-    }
-    signal_anvil(pid, libc::SIGTERM);
-    if !wait_until(Duration::from_secs(3), || !anvil_alive(pid, port)) {
-        signal_anvil(pid, libc::SIGKILL);
-        wait_until(Duration::from_secs(2), || !anvil_alive(pid, port));
+    if anvil_alive(pid, port) {
+        sys::terminate(
+            |sig| signal_anvil(pid, sig),
+            ANVIL_GRACE,
+            || !anvil_alive(pid, port),
+        );
     }
 }
 
-/// How long a supervisor may take to stop on SIGTERM: it gives anvil up to
-/// 3 s before killing it, then removes the fork's files. Generous, since a
-/// loaded machine is slow at all of it.
+/// How long a supervisor may take to stop on SIGTERM: it gives anvil
+/// [`ANVIL_GRACE`] before killing it, then removes the fork's files.
+/// Generous, since a loaded machine is slow at all of it.
 pub const SUPERVISOR_GRACE: Duration = Duration::from_secs(10);
 
 /// Whether a supervisor still holds `name`'s lock. An unreadable lock
@@ -159,12 +146,12 @@ pub fn stop(runtime: &Runtime, entry: &ForkEntry) -> Result<()> {
     // Signalled only while it holds the lock, so the PID is the holder's.
     if let Some(pid) = entry.supervisor
         && live(runtime, &entry.name)
-        && sys::signal_process(pid, libc::SIGTERM).is_ok()
-        && !wait_until(SUPERVISOR_GRACE, || !live(runtime, &entry.name))
-        && live(runtime, &entry.name)
     {
-        let _ = sys::signal_process(pid, libc::SIGKILL);
-        wait_until(Duration::from_secs(2), || !live(runtime, &entry.name));
+        sys::terminate(
+            |sig| sys::signal_process(pid, sig).is_ok(),
+            SUPERVISOR_GRACE,
+            || !live(runtime, &entry.name),
+        );
     }
     runtime
         .reap_fork(&entry.name, stop_orphan)
@@ -319,17 +306,18 @@ pub fn spawn_anvil(spec: &AnvilSpec<'_>, log: &File) -> Result<Child> {
     })
 }
 
-/// Stop our anvil child: SIGTERM to its group, SIGKILL after 3 s, reap.
+/// Stop our anvil child ([`sys::terminate`], to its group) and reap it.
 pub fn stop_child(child: &mut Child) {
     if matches!(child.try_wait(), Ok(Some(_))) {
         return;
     }
     let pid = child.id();
-    signal_anvil(pid, libc::SIGTERM);
-    if !wait_until(Duration::from_secs(3), || {
-        matches!(child.try_wait(), Ok(Some(_)))
-    }) {
-        signal_anvil(pid, libc::SIGKILL);
+    let exited = sys::terminate(
+        |sig| signal_anvil(pid, sig),
+        ANVIL_GRACE,
+        || matches!(child.try_wait(), Ok(Some(_))),
+    );
+    if !exited {
         let _ = child.wait();
     }
 }

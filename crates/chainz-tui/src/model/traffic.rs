@@ -1,6 +1,5 @@
 //! The gateway's traffic, in the dashboard's own shape.
 
-use chainz_rpc::control::MetricsTotals;
 use serde::Serialize;
 
 /// Request records kept for the Traffic feed.
@@ -33,6 +32,24 @@ pub struct TrafficRow {
     pub p95_ms: u32,
 }
 
+/// The gateway's totals for one window, in `top --once --json`'s own
+/// shape: a change to the control protocol changes [`crate::gateway`], not
+/// this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct TrafficTotals {
+    /// Upstream attempts sent.
+    pub requests: u64,
+    /// Failed attempts.
+    pub errors: u64,
+    /// HTTP 429s.
+    pub rate_limited: u64,
+    pub failovers: u64,
+    pub p50_ms: u32,
+    pub p95_ms: u32,
+    /// Response bytes.
+    pub bytes: u64,
+}
+
 /// One metrics window, aggregated two ways.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct TrafficWindow {
@@ -40,7 +57,7 @@ pub struct TrafficWindow {
     /// The gateway's totals for the window. The rows can't stand in for
     /// them: they miss requests the rate limiter turned away.
     #[serde(flatten)]
-    pub totals: MetricsTotals,
+    pub totals: TrafficTotals,
     /// Per method, busiest first.
     pub methods: Vec<TrafficRow>,
     /// Per `chain/endpoint`, busiest first.

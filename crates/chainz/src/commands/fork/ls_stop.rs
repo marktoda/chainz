@@ -42,7 +42,7 @@ pub fn ls(args: &JsonArgs) -> Result<i32> {
         .context("unable to read the fork registry")?;
     for entry in &entries {
         if let (true, Err(e)) = (entry.live, &entry.record) {
-            eprintln!("{}", ui::warn(&format!("fork '{}': {e}", entry.name)));
+            eprintln!("{}", ui::ERR.warn(&format!("fork '{}': {e}", entry.name)));
         }
     }
     let forks: Vec<&ForkRecord> = entries.iter().filter_map(|e| e.ready()).collect();

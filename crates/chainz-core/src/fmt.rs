@@ -45,6 +45,12 @@ pub fn age(secs: u64) -> String {
     }
 }
 
+/// The [`age`] of something that happened at `at_ms`, as of `now_ms`
+/// (both unix milliseconds); a time in the future reads `0s`.
+pub fn age_since(now_ms: u64, at_ms: u64) -> String {
+    age(now_ms.saturating_sub(at_ms) / 1_000)
+}
+
 /// `0x7E5F4552…` → `0x7E5F…5Bdf` (checksummed).
 pub fn short_address(address: &crate::Address) -> String {
     let address = address.to_checksum();
@@ -74,24 +80,36 @@ pub fn names_or_count<S: AsRef<str>>(names: &[S], noun: &str) -> String {
 
 const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
-/// One sparkline glyph per sample (the last `width` of them); `None`
-/// samples (failures) come back as `None` so the caller can style them.
+/// One cell of a sparkline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spark {
+    /// No sample yet: the line is shorter than its width.
+    Unseen,
+    /// A sample: its bar and its latency in milliseconds.
+    Bar(char, u32),
+    /// A failed sample.
+    Failed,
+}
+
+/// The last `width` samples (`None` for a failure) as exactly `width`
+/// sparkline cells, [`Spark::Unseen`] first while there are fewer.
 ///
 /// The scale runs from the smallest sample to at least 2.5× it, so a steady
 /// endpoint draws flat and only real spikes stand out.
-pub fn sparkline(samples: &[Option<u32>], width: usize) -> Vec<Option<char>> {
+pub fn sparkline(samples: &[Option<u32>], width: usize) -> Vec<Spark> {
     let tail = &samples[samples.len().saturating_sub(width)..];
     let ok = tail.iter().flatten().copied();
     let lo = f64::from(ok.clone().min().unwrap_or(0));
     let hi = f64::from(ok.max().unwrap_or(0)).max(lo * 2.5).max(lo + 1.0);
-    tail.iter()
-        .map(|s| {
-            s.map(|v| {
-                let level = ((f64::from(v) - lo) / (hi - lo) * 7.0).round();
-                BARS[(level as usize).min(7)]
-            })
-        })
-        .collect()
+    let mut cells = vec![Spark::Unseen; width - tail.len()];
+    cells.extend(tail.iter().map(|s| match s {
+        Some(v) => {
+            let level = ((f64::from(*v) - lo) / (hi - lo) * 7.0).round();
+            Spark::Bar(BARS[(level as usize).min(7)], *v)
+        }
+        None => Spark::Failed,
+    }));
+    cells
 }
 
 #[cfg(test)]
@@ -105,6 +123,23 @@ mod tests {
         assert_eq!(names_or_count(&["eth", "base"], "chain"), "eth, base");
         let many: Vec<String> = (0..4).map(|i| format!("c{i}")).collect();
         assert_eq!(names_or_count(&many, "chain"), "4 chains");
+    }
+
+    #[test]
+    fn sparklines_are_flat_when_steady_and_always_their_width() {
+        let bars = |line: Vec<Spark>| -> String {
+            line.iter()
+                .map(|c| match c {
+                    Spark::Unseen => '·',
+                    Spark::Bar(bar, _) => *bar,
+                    Spark::Failed => '×',
+                })
+                .collect()
+        };
+        let steady = [Some(50), Some(52), Some(49), Some(51)];
+        assert_eq!(bars(sparkline(&steady, 6)), "··▁▁▁▁");
+        assert_eq!(bars(sparkline(&[Some(50), None, Some(400)], 3)), "▁×█");
+        assert_eq!(bars(sparkline(&[], 3)), "···");
     }
 
     #[test]

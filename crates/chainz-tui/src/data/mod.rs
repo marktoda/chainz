@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chainz_core::names;
-use chainz_core::route::{self, Route};
+use chainz_core::route::Route;
 use chainz_core::runtime::Runtime;
 use chainz_core::{StorePaths, StoreStamp};
 use chainz_rpc::{ErrorClass, HealthSample, HealthStore, RpcClient, Target, probe_all};
@@ -300,18 +300,18 @@ impl Shared {
         let Some(active) = chain.active_endpoint() else {
             return (Err(invalid("no active endpoint".into())), false);
         };
-        if let Some(info) = self
-            .gateway
-            .info()
-            .filter(|_| route::uses_gateway(active.info.websocket, false))
-        {
-            let route = Route::via_gateway(
+        let gateway = self.gateway.info().and_then(|info| {
+            Route::through_gateway(
                 &info,
                 &chain.info.name,
                 chain.info.id,
                 &active.info.name,
+                active.info.websocket,
                 false,
-            );
+                false,
+            )
+        });
+        if let Some(route) = gateway {
             return (plan::target(&route).map_err(invalid), true);
         }
         let target = active

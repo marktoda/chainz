@@ -1,16 +1,19 @@
 //! The single output vocabulary for chainz. Status and heading lines go
 //! through these helpers so glyphs and palette stay coherent; tables and
-//! the chain views live in `view`. Every warning is [`warn`] on stderr.
-//! `console` styles only when stdout is detected as a TTY, and honors NO_COLOR.
+//! the chain views live in `view`. Text is styled for the stream it is
+//! printed on ([`Stream`]): a warning on stderr is `ui::ERR.warn(…)`.
+//! `console` styles only when that stream is a TTY, and honors NO_COLOR.
 //!
 //! Errors that pick their own exit code are typed here: [`Cancelled`]
 //! (130) and [`ExitCode`] (for example 127 for a command that does not
 //! exist); a `clap::Error` (a handler's usage error) prints as clap's do
 //! and exits 2. `main` maps them.
 
-use chainz_core::brand::{self, Rgb};
+use chainz_core::brand::Rgb;
+use chainz_core::fmt::Spark;
 use chainz_core::model::Config;
-use console::style;
+use chainz_core::style::{self, Colour};
+use console::{StyledObject, style};
 
 #[derive(Debug)]
 pub struct Cancelled;
@@ -66,14 +69,25 @@ pub fn exit_code(error: &anyhow::Error) -> i32 {
 }
 
 /// Print a command's error on stderr: `Cancelled` for a cancellation,
-/// nothing for a closed stdout (`chainz … | head`), else `error: …`.
+/// a usage error as clap prints its own, nothing for a closed stdout
+/// (`chainz … | head`), else `error: …`.
 pub fn report(error: &anyhow::Error) {
-    if is_cancelled(error) {
-        eprintln!("Cancelled");
-    } else if let Some(usage) = error.downcast_ref::<clap::Error>() {
+    if let Some(usage) = error.downcast_ref::<clap::Error>() {
         let _ = usage.print();
     } else if !is_broken_pipe(error) {
-        eprintln!("error: {error:#}");
+        eprintln!("{}", error_text(error));
+    }
+}
+
+/// How [`report`] words an error, unstyled: `Cancelled`, a usage error's
+/// own text (it already starts `error:`), else `error: …`.
+pub fn error_text(error: &anyhow::Error) -> String {
+    if is_cancelled(error) {
+        "Cancelled".to_string()
+    } else if let Some(usage) = error.downcast_ref::<clap::Error>() {
+        usage.to_string().trim_end().to_string()
+    } else {
+        format!("error: {error:#}")
     }
 }
 
@@ -141,26 +155,95 @@ pub fn rich() -> bool {
     console::user_attended()
 }
 
-/// `text` in an RGB colour: 24-bit where the terminal says it can
-/// (`COLORTERM`), else the nearest of the 256.
-pub fn rgb(text: &str, (r, g, b): Rgb) -> String {
-    if console::true_colors_enabled() {
-        style(text).true_color(r, g, b).to_string()
-    } else {
-        style(text)
-            .color256(brand::nearest_256((r, g, b)))
+/// The stream a styled text is printed on. Styling follows that stream:
+/// colour only when it is a terminal (and `NO_COLOR` is unset), 24-bit only
+/// where that terminal says it takes it. [`warn`], [`fail`], [`success`],
+/// [`dim`] and [`faint`] are for stdout; text for stderr is styled with
+/// [`ERR`] (`ui::ERR.warn(…)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stream {
+    Out,
+    Err,
+}
+
+/// Styles for text printed on stderr.
+pub const ERR: Stream = Stream::Err;
+
+impl Stream {
+    /// `text`, to style for this stream.
+    pub fn style<D>(self, text: D) -> StyledObject<D> {
+        match self {
+            Stream::Out => style(text),
+            Stream::Err => style(text).for_stderr(),
+        }
+    }
+
+    fn truecolor(self) -> bool {
+        match self {
+            Stream::Out => console::true_colors_enabled(),
+            Stream::Err => console::true_colors_enabled_stderr(),
+        }
+    }
+
+    fn paint<D>(self, text: StyledObject<D>, colour: Colour) -> StyledObject<D> {
+        match colour {
+            Colour::Rgb((r, g, b)) => text.true_color(r, g, b),
+            Colour::Indexed(n) => text.color256(n),
+        }
+    }
+
+    /// `text` in chain `id`'s colour, as a styled object to build on.
+    fn chain_style<D>(self, id: u64, text: D) -> StyledObject<D> {
+        self.paint(self.style(text), style::chain_colour(id, self.truecolor()))
+    }
+
+    /// `text` in an RGB colour: 24-bit where the terminal takes it, else the
+    /// nearest of the 256.
+    pub fn rgb(self, text: &str, rgb: Rgb) -> String {
+        self.paint(self.style(text), style::rgb(rgb, self.truecolor()))
             .to_string()
+    }
+
+    /// `text` in chain `id`'s colour.
+    pub fn chain(self, id: u64, text: &str) -> String {
+        self.chain_style(id, text).to_string()
+    }
+
+    pub fn success(self, msg: &str) -> String {
+        format!("{} {msg}", self.style("✓").green())
+    }
+
+    pub fn warn(self, msg: &str) -> String {
+        format!("{} {msg}", self.style("⚠").yellow())
+    }
+
+    pub fn fail(self, msg: &str) -> String {
+        format!("{} {msg}", self.style("✗").red())
+    }
+
+    pub fn dim(self, msg: &str) -> String {
+        self.style(msg).dim().to_string()
+    }
+
+    /// Structure that should recede: rules, bar tracks, empty cells.
+    pub fn faint(self, msg: &str) -> String {
+        self.style(msg).color256(style::FAINT).to_string()
     }
 }
 
-/// `text` in chain `id`'s colour.
-pub fn chain_colored(id: u64, text: &str) -> String {
-    rgb(text, brand::chain_rgb(id))
+/// `text` in an RGB colour, for stdout.
+pub fn rgb(text: &str, rgb: Rgb) -> String {
+    Stream::Out.rgb(text, rgb)
 }
 
-/// A chain's mark: `◆` in its colour.
+/// `text` in chain `id`'s colour, for stdout.
+pub fn chain_colored(id: u64, text: &str) -> String {
+    Stream::Out.chain(id, text)
+}
+
+/// A chain's mark in its colour, for stdout.
 pub fn chain_mark(id: u64) -> String {
-    chain_colored(id, "◆")
+    chain_colored(id, style::MARK)
 }
 
 /// `name` in its chain's colour when it is a configured chain and stdout
@@ -174,7 +257,7 @@ pub fn chain_name(config: &Config, name: &str) -> String {
 }
 
 /// `text` shaded from one colour to another, a character at a time.
-pub fn gradient(text: &str, from: Rgb, to: Rgb) -> String {
+fn gradient(text: &str, from: Rgb, to: Rgb) -> String {
     let last = text.chars().count().saturating_sub(1).max(1) as f64;
     let mix = |a: u8, b: u8, t: f64| (f64::from(a) + (f64::from(b) - f64::from(a)) * t) as u8;
     text.chars()
@@ -212,15 +295,14 @@ pub fn wordmark() -> String {
 
 /// The one line `exec` prints on stderr before a command when `[ui]
 /// banner` is on: the chain in its colour, then its ID, endpoint and
-/// wallet. Styled for stderr, which is where it goes.
+/// wallet.
 pub fn banner(context: &chainz_core::context::Explain<'_>) -> String {
-    let (r, g, b) = brand::chain_rgb(context.chain_id);
-    let chain = style(format!("◆ {}", context.chain)).for_stderr().bold();
-    let chain = if console::true_colors_enabled_stderr() {
-        chain.true_color(r, g, b)
-    } else {
-        chain.color256(brand::nearest_256((r, g, b)))
-    };
+    let chain = ERR
+        .chain_style(
+            context.chain_id,
+            format!("{} {}", style::MARK, context.chain),
+        )
+        .bold();
     let mut parts = vec![context.chain_id.to_string()];
     if let Some((parent, _)) = context.fork {
         parts.push(format!("fork of {parent}"));
@@ -235,7 +317,7 @@ pub fn banner(context: &chainz_core::context::Explain<'_>) -> String {
         parts.push(chainz_core::fmt::short_address(&address));
     }
     let rest: String = parts.iter().map(|part| format!(" · {part}")).collect();
-    format!("{chain}{}", style(rest).for_stderr().dim())
+    format!("{chain}{}", ERR.dim(&rest))
 }
 
 /// `text` as a terminal hyperlink to `url` (OSC 8) on a person's
@@ -249,75 +331,20 @@ pub fn link(text: &str, url: &str) -> String {
     }
 }
 
-/// Where `address` is shown on `chain`'s explorer: the explorer's browser
-/// `url` (with `${CHAIN_ID}` and `${CHAIN}` filled in), when it has one.
-pub fn address_url(config: &Config, chain: &str, address: &str) -> Option<String> {
-    let c = config.chains.get(chain)?;
-    let base = config
-        .explorers
-        .get(c.explorer.as_deref()?)?
-        .url
-        .as_deref()?;
-    let base = base
-        .replace("${CHAIN_ID}", &c.id.to_string())
-        .replace("${CHAIN}", chain);
-    Some(format!("{}/address/{address}", base.trim_end_matches('/')))
+/// A signer's cached address, or that it has none.
+pub fn cached_address(address: Option<chainz_core::Address>) -> String {
+    address.map_or_else(|| "no cached address".to_string(), |a| a.to_string())
 }
 
-/// What goes before each line a chain's command prints when `exec` runs
-/// on several chains: on a terminal `◆ name │ ` in the chain's colour,
-/// padded to `width` so the lines form a column; `name<TAB>` otherwise,
-/// for `cut` and `awk`. `stderr` says which stream the line goes to.
-pub fn fan_prefix(name: &str, id: Option<u64>, width: usize, stderr: bool) -> String {
-    use std::io::IsTerminal;
-    let attended = match stderr {
-        true => std::io::stderr().is_terminal(),
-        false => rich(),
-    };
-    if !attended {
-        return format!("{name}\t");
-    }
-    let on = |text: String| match stderr {
-        true => style(text).for_stderr(),
-        false => style(text),
-    };
-    let truecolor = match stderr {
-        true => console::true_colors_enabled_stderr(),
-        false => console::true_colors_enabled(),
-    };
-    let tag = on(format!("◆ {name}"));
-    let tag = match id.map(brand::chain_rgb) {
-        Some((r, g, b)) if truecolor => tag.true_color(r, g, b),
-        Some(rgb) => tag.color256(brand::nearest_256(rgb)),
-        None => tag.dim(),
-    };
-    let pad = " ".repeat(width.saturating_sub(console::measure_text_width(name)));
-    format!("{tag}{pad} {} ", on("│".to_string()).color256(240))
-}
-
-/// `✗ msg`, styled for stderr.
-pub fn fail_err(msg: &str) -> String {
-    format!("{} {msg}", style("✗").for_stderr().red())
-}
-
-/// The closing line of a fan-out that succeeded everywhere, for stderr.
-pub fn fan_summary(chains: usize, took: std::time::Duration) -> String {
-    let took = chainz_core::fmt::latency(u32::try_from(took.as_millis()).unwrap_or(u32::MAX));
-    format!(
-        "{} {}",
-        style("✓").for_stderr().green(),
-        style(format!("{} in {took}", count(chains, "chain")))
-            .for_stderr()
-            .dim()
-    )
-}
-
-/// Structure that should recede: rules, bar tracks, empty cells.
+/// Structure that should recede, for stdout.
 pub fn faint(msg: &str) -> String {
-    style(msg).color256(240).to_string()
+    Stream::Out.faint(msg)
 }
 
-/// How a latency reads: the colour of everything drawn from it.
+/// How a latency reads in a listing (`ls`, `doctor`): the colour of
+/// everything drawn from it, judged on its own. The dashboard instead
+/// judges an endpoint against its chain's others (see
+/// [`chainz_core::style`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Speed {
     /// Under 300ms.
@@ -337,19 +364,22 @@ impl Speed {
         }
     }
 
-    pub fn paint(self, text: &str) -> String {
+    /// `text` in this speed's colour, for `stream`.
+    pub fn paint(self, stream: Stream, text: &str) -> String {
+        let text = stream.style(text);
         match self {
-            Speed::Fast => style(text).green().to_string(),
-            Speed::Slow => style(text).yellow().to_string(),
-            Speed::Crawl => style(text).red().to_string(),
+            Speed::Fast => text.green(),
+            Speed::Slow => text.yellow(),
+            Speed::Crawl => text.red(),
         }
+        .to_string()
     }
 }
 
 /// How many of `width` cells a latency fills: a stopwatch on a log scale
 /// from 10ms (one cell) to 5s (all of them), so 40ms and 400ms are both
 /// readable.
-pub fn bar_cells(ms: u32, width: usize) -> usize {
+fn bar_cells(ms: u32, width: usize) -> usize {
     let span = (5_000f64 / 10.0).ln();
     let filled = (f64::from(ms.max(10)) / 10.0).ln() / span * width as f64;
     (filled.round() as usize).clamp(1, width)
@@ -357,29 +387,27 @@ pub fn bar_cells(ms: u32, width: usize) -> usize {
 
 /// A latency as a bar `width` cells wide, coloured by its [`Speed`]:
 /// shorter is faster.
-pub fn latency_bar(ms: u32, width: usize) -> String {
+pub fn latency_bar(stream: Stream, ms: u32, width: usize) -> String {
     let filled = bar_cells(ms, width);
     format!(
         "{}{}",
-        Speed::of(ms).paint(&"━".repeat(filled)),
-        faint(&"─".repeat(width - filled))
+        Speed::of(ms).paint(stream, &"━".repeat(filled)),
+        stream.faint(&"─".repeat(width - filled))
     )
 }
 
 /// The last `width` latency samples as a sparkline, each bar coloured by
-/// its [`Speed`]; a failed sample is a red `×`. Always `width` cells: `·`
-/// stands for each sample not yet taken.
+/// its [`Speed`]; a failed sample is a red `×`, a sample not yet taken a
+/// faint `·`.
 pub fn spark(samples: &[Option<u32>], width: usize) -> String {
-    let tail = &samples[samples.len().saturating_sub(width)..];
-    let glyphs = chainz_core::fmt::sparkline(samples, width);
-    let mut out = faint(&"·".repeat(width - glyphs.len()));
-    for (glyph, sample) in glyphs.iter().zip(tail) {
-        match (glyph, sample) {
-            (Some(bar), Some(ms)) => out.push_str(&Speed::of(*ms).paint(&bar.to_string())),
-            _ => out.push_str(&style("×").red().to_string()),
-        }
-    }
-    out
+    chainz_core::fmt::sparkline(samples, width)
+        .into_iter()
+        .map(|cell| match cell {
+            Spark::Unseen => faint("·"),
+            Spark::Bar(bar, ms) => Speed::of(ms).paint(Stream::Out, &bar.to_string()),
+            Spark::Failed => style(style::FAILED).red().to_string(),
+        })
+        .collect()
 }
 
 /// How far a section's rule runs, in cells.
@@ -398,22 +426,19 @@ pub fn section(title: &str) -> String {
 }
 
 pub fn success(msg: &str) -> String {
-    format!("{} {}", style("✓").green(), msg)
+    Stream::Out.success(msg)
 }
 
 pub fn warn(msg: &str) -> String {
-    format!("{} {}", style("⚠").yellow(), msg)
+    Stream::Out.warn(msg)
 }
 
 pub fn fail(msg: &str) -> String {
-    format!("{} {}", style("✗").red(), msg)
+    Stream::Out.fail(msg)
 }
 
-/// `1 chain`, `17 chains`: a count with its noun (plural with `s`).
-pub use chainz_core::fmt::count;
-
 pub fn dim(msg: &str) -> String {
-    style(msg).dim().to_string()
+    Stream::Out.dim(msg)
 }
 
 pub fn emph(msg: &str) -> String {
@@ -430,7 +455,7 @@ pub fn warn_signerless(chains: &[String], why: &str) {
     };
     eprintln!(
         "{}",
-        warn(&format!(
+        ERR.warn(&format!(
             "{} {} no signer ({why}); attach one with `chainz update {target} --signer NAME`",
             chains.join(", "),
             if chains.len() == 1 { "has" } else { "have" }
@@ -498,7 +523,7 @@ mod tests {
         assert_eq!(bar_cells(5_000, 10), 10);
         assert_eq!(bar_cells(60_000, 10), 10);
         console::set_colors_enabled(false);
-        assert_eq!(latency_bar(388, 10), "━━━━━━────");
+        assert_eq!(latency_bar(Stream::Out, 388, 10), "━━━━━━────");
     }
 
     #[test]
@@ -520,34 +545,25 @@ mod tests {
         assert_eq!(widths, [21, 21, 21]);
     }
 
+    /// `chainz exec … 2>log` on a terminal: stdout is coloured, stderr not,
+    /// and the warning that goes to stderr has no escape codes.
     #[test]
-    fn addresses_link_to_an_explorer_that_has_a_browser_url() {
-        let config = Config::parse(
-            "version = 2
-[explorers.scan]
-api = \"https://api.example/api\"
-url = \"https://${CHAIN}.example/${CHAIN_ID}/\"
-[explorers.bare]
-api = \"https://api.example/api\"
-[chains.base]
-id = 8453
-explorer = \"scan\"
-rpc = \"a\"
-rpcs.a = \"https://a.example\"
-[chains.eth]
-id = 1
-explorer = \"bare\"
-rpc = \"a\"
-rpcs.a = \"https://a.example\"
-",
-        )
-        .unwrap();
-        assert_eq!(
-            address_url(&config, "base", "0xabc").unwrap(),
-            "https://base.example/8453/address/0xabc"
-        );
-        assert_eq!(address_url(&config, "eth", "0xabc"), None);
-        assert_eq!(address_url(&config, "*", "0xabc"), None);
+    fn stderr_text_follows_stderr() {
+        console::set_colors_enabled(false);
+        console::set_colors_enabled_stderr(true);
+        assert!(ERR.warn("x").contains("\x1b["));
+        assert_eq!(warn("x"), "⚠ x");
+        console::set_colors_enabled_stderr(false);
+        assert_eq!(ERR.warn("x"), "⚠ x");
+    }
+
+    #[test]
+    fn a_usage_error_is_worded_once() {
+        let usage = crate::cli::usage_error(&["exec"], "no command");
+        let text = error_text(&usage);
+        assert!(text.starts_with("error: no command"), "{text}");
+        assert_eq!(error_text(&anyhow::anyhow!("boom")), "error: boom");
+        assert_eq!(error_text(&cancelled()), "Cancelled");
     }
 
     #[test]

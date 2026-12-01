@@ -65,7 +65,7 @@ pub fn chainlist(refresh: bool) -> Result<Registry> {
     let cache = chainz_core::paths::cache_dir()?;
     let registry = block_on(chainlist::fetch_all(&cache, refresh))?;
     if let Some(warning) = &registry.cache_warning {
-        eprintln!("{}", ui::warn(warning));
+        eprintln!("{}", ui::ERR.warn(warning));
     }
     Ok(registry)
 }

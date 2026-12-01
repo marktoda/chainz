@@ -196,19 +196,16 @@ fn once_json_matches_the_golden_files() {
     }
 }
 
-/// The live frame of the same size, drawn by ratatui, with the tab bar,
-/// the key hints and the selection marker taken off; the Balances frames
-/// drawn without the chains that are down. `--once` text must print
-/// exactly this, then its line naming those chains: this keeps its own
-/// writer laid out like the screen.
+/// The live frames of [`crate::once::pages`] at the same size, drawn by
+/// ratatui, with the tab bar, the key hints and the selection marker taken
+/// off. `--once` text must print exactly this, then its line naming the
+/// down chains: this keeps its own writer laid out like the screen.
 fn screen_text(state: &State, now_ms: u64) -> String {
-    use crate::app::{App, Tab};
     use crate::once::WIDTH;
     use crate::ui::theme::Theme;
     let height = crate::ui::screen_height(state.chains.len());
-    let mut app = App::default();
     let mut out = String::new();
-    let mut frame = |app: &App, state: &State| {
+    crate::once::pages(state, |app, state, heading| {
         let ctx = crate::ui::Ctx {
             app,
             state,
@@ -218,25 +215,12 @@ fn screen_text(state: &State, now_ms: u64) -> String {
         let text = crate::ui::render_text(ctx, WIDTH, height);
         let lines: Vec<&str> = text.lines().collect();
         let mut body = lines[1..lines.len() - 1].to_vec();
-        let heading = state.signers.get(app.signer).and_then(|s| {
-            let address = s.address?.to_checksum();
-            (app.tab == Tab::Balances).then(|| format!(" signer {} {address}", s.name))
-        });
         if let Some(heading) = &heading {
             body[0] = heading;
         }
         out.push_str(body.join("\n").replace('▸', " ").trim_end());
         out.push_str("\n\n");
-    };
-    frame(&app, state);
-    app.tab = Tab::Balances;
-    let (up, _) = crate::once::without_down_chains(state);
-    for (i, signer) in up.signers.iter().enumerate() {
-        if signer.address.is_some() && !up.chains.is_empty() {
-            app.signer = i;
-            frame(&app, &up);
-        }
-    }
+    });
     let trimmed = out.trim_end().len();
     out.truncate(trimmed);
     out.push('\n');

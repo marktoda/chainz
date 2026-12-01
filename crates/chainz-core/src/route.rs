@@ -73,7 +73,7 @@ impl fmt::Debug for Route {
 /// The rule: whether requests to an endpoint go through a running gateway.
 /// Not when the caller asks for a direct connection, nor for a websocket
 /// endpoint, which the gateway does not serve.
-pub fn uses_gateway(websocket: bool, direct: bool) -> bool {
+fn uses_gateway(websocket: bool, direct: bool) -> bool {
     !direct && !websocket
 }
 
@@ -94,10 +94,27 @@ impl Route {
         }
     }
 
+    /// Through the running gateway `info` describes when the rule allows it
+    /// (see the module docs): to chain `chain` (`chain_id`) for its
+    /// endpoint `endpoint` (a `websocket` one or not), pinned to it with
+    /// `pin`. `None`: the requests go straight to the endpoint.
+    pub fn through_gateway(
+        info: &ServeInfo,
+        chain: &str,
+        chain_id: u64,
+        endpoint: &str,
+        websocket: bool,
+        direct: bool,
+        pin: bool,
+    ) -> Option<Route> {
+        uses_gateway(websocket, direct)
+            .then(|| Route::via_gateway(info, chain, chain_id, endpoint, pin))
+    }
+
     /// Through the gateway `info` describes, to chain `chain` (`chain_id`),
     /// for its endpoint `endpoint`; the URL pins the gateway to it when
     /// `pin` is set.
-    pub fn via_gateway(
+    fn via_gateway(
         info: &ServeInfo,
         chain: &str,
         chain_id: u64,

@@ -154,7 +154,7 @@ fn prepare(chainz: &Chainz, runtime: &Runtime, args: &ExecArgs, query: &str) -> 
         let expander = Expander::new(chainz, runtime, &ctx, args.context.direct);
         let argv = expander.expand_args(&args.command)?;
         for warning in expander.warnings() {
-            eprintln!("{}", ui::warn(&warning));
+            eprintln!("{}", ui::ERR.warn(&warning));
         }
         ctx.unlock_key(chainz, &SystemKeyBackend, &crate::prompt::Terminal)?;
         let mut command = Command::new(&argv[0].value);
@@ -204,8 +204,8 @@ fn relay(jobs: Vec<Job>) -> Result<i32> {
         .iter()
         .map(|j| {
             [
-                ui::fan_prefix(&j.name, j.id, width, false),
-                ui::fan_prefix(&j.name, j.id, width, true),
+                prefix(&j.name, j.id, width, ui::Stream::Out),
+                prefix(&j.name, j.id, width, ui::ERR),
             ]
         })
         .collect();
@@ -228,7 +228,10 @@ fn relay(jobs: Vec<Job>) -> Result<i32> {
         match spawned {
             Ok(child) => watch(i, child, tx.clone()),
             Err(error) => {
-                held[i].push((Stream::Err, format!("error: {error:#}\n").into_bytes()));
+                held[i].push((
+                    Stream::Err,
+                    format!("{}\n", ui::error_text(&error)).into_bytes(),
+                ));
                 ended[i] = Some((ui::exit_code(&error), Duration::ZERO));
             }
         }
@@ -291,10 +294,10 @@ fn relay(jobs: Vec<Job>) -> Result<i32> {
         })
         .collect();
     for (i, code) in &failed {
-        ui::err_line(&ui::fail_err(&format!("{}: exit {code}", names[*i])));
+        ui::err_line(&ui::ERR.fail(&format!("{}: exit {code}", names[*i])));
     }
     if failed.is_empty() && std::io::stderr().is_terminal() {
-        ui::err_line(&ui::fan_summary(n, started.elapsed()));
+        ui::err_line(&summary(n, started.elapsed()));
     }
     Ok(failed.first().map_or(0, |(_, code)| *code))
 }
@@ -316,21 +319,38 @@ fn watch(i: usize, mut child: std::process::Child, tx: Sender<Event>) {
             let _ = reader.join();
         }
         let code = match child.wait() {
-            Ok(status) => exit_code(status),
+            Ok(status) => crate::sys::exit_code(status),
             Err(_) => 1,
         };
         let _ = tx.send(Event::Done(i, code, started.elapsed()));
     });
 }
 
-/// The exit code of a child: its own, or 128 + the signal that ended it,
-/// as a shell reports it.
-fn exit_code(status: std::process::ExitStatus) -> i32 {
-    use std::os::unix::process::ExitStatusExt;
-    status
-        .code()
-        .or_else(|| status.signal().map(|signal| 128 + signal))
-        .unwrap_or(1)
+/// What goes before each line a chain's command prints: on a terminal
+/// `◆ name │ ` in the chain's colour, padded to `width` so the lines form a
+/// column; `name<TAB>` otherwise, for `cut` and `awk`.
+fn prefix(name: &str, id: Option<u64>, width: usize, stream: ui::Stream) -> String {
+    let attended = match stream {
+        ui::Stream::Out => ui::rich(),
+        ui::Stream::Err => std::io::stderr().is_terminal(),
+    };
+    if !attended {
+        return format!("{name}\t");
+    }
+    let tag = format!("{} {name}", chainz_core::style::MARK);
+    let tag = match id {
+        Some(id) => stream.chain(id, &tag),
+        None => stream.dim(&tag),
+    };
+    let pad = " ".repeat(width.saturating_sub(console::measure_text_width(name)));
+    format!("{tag}{pad} {} ", stream.faint("│"))
+}
+
+/// The closing line of a fan-out that succeeded everywhere, for stderr.
+fn summary(chains: usize, took: Duration) -> String {
+    let took = chainz_core::fmt::latency(chainz_os::millis(took));
+    let count = chainz_core::fmt::count(chains, "chain");
+    ui::ERR.success(&ui::ERR.dim(&format!("{count} in {took}")))
 }
 
 /// Send `source` on a line at a time until it ends.

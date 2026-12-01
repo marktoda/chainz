@@ -69,37 +69,21 @@ pub(crate) fn text(state: &State, now_ms: u64) -> String {
     // The room a message gets: what the screen would leave under the
     // context line if it were just tall enough for every chain.
     let room = ui::screen_height(state.chains.len()) - ui::CHROME_ROWS;
-    let mut app = App::default();
-    fn ctx<'a>(app: &'a App, state: &'a State, now_ms: u64) -> Ctx<'a> {
-        Ctx {
+    let mut frames = Vec::new();
+    let down = pages(state, |app, state, heading| {
+        let ctx = Ctx {
             app,
             state,
             theme: Theme::new(false),
             now_ms,
-        }
-    }
-    let mut frames = vec![frame(
-        ui::chains::body(ctx(&app, state, now_ms)),
-        None,
-        room,
-    )];
-    app.tab = Tab::Balances;
-    let (up, down) = without_down_chains(state);
+        };
+        let body = match app.tab {
+            Tab::Balances => ui::balances::body(ctx),
+            _ => ui::chains::body(ctx),
+        };
+        frames.push(frame(body, heading, room));
+    });
     let signed = state.signers.iter().any(|s| s.address.is_some());
-    for (i, signer) in up.signers.iter().enumerate() {
-        if let Some(address) = signer.address
-            && !up.chains.is_empty()
-        {
-            app.signer = i;
-            // The signer chips become one plain heading.
-            let heading = format!(" signer {} {}", signer.name, address.to_checksum());
-            frames.push(frame(
-                ui::balances::body(ctx(&app, &up, now_ms)),
-                Some(heading),
-                room,
-            ));
-        }
-    }
     if signed && !down.is_empty() {
         frames.push(skipped_note(&down));
     }
@@ -109,10 +93,35 @@ pub(crate) fn text(state: &State, now_ms: u64) -> String {
     out
 }
 
+/// The tabs `--once` prints, in order, each to `page` with the state it
+/// shows and the heading that replaces its context line: the Chains tab,
+/// then the Balances tab of each signer with a cached address, without
+/// the chains that are down. Returns those chains' names.
+pub(crate) fn pages(
+    state: &State,
+    mut page: impl FnMut(&App, &State, Option<String>),
+) -> Vec<String> {
+    let mut app = App::default();
+    page(&app, state, None);
+    app.tab = Tab::Balances;
+    let (up, down) = without_down_chains(state);
+    for (i, signer) in up.signers.iter().enumerate() {
+        if let Some(address) = signer.address
+            && !up.chains.is_empty()
+        {
+            app.signer = i;
+            // The signer chips become one plain heading.
+            let heading = format!(" signer {} {}", signer.name, address.to_checksum());
+            page(&app, &up, Some(heading));
+        }
+    }
+    down
+}
+
 /// `state` without the chains that are down and have no balances to
 /// show, and those chains' names: `--once` prints one line for them
 /// instead of a row of `–` per signer.
-pub(crate) fn without_down_chains(state: &State) -> (State, Vec<String>) {
+fn without_down_chains(state: &State) -> (State, Vec<String>) {
     let slow = state.slow_threshold();
     let mut up = state.clone();
     let mut down = Vec::new();

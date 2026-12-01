@@ -80,7 +80,7 @@ fn edit_until_saved(text: &str, mut save: impl FnMut(&str) -> Result<()>) -> Res
         match save(&edited) {
             Ok(()) => return Ok(true),
             Err(e) if Tty.is_interactive() => {
-                eprintln!("{}", ui::fail(&format!("{e:#}")));
+                eprintln!("{}", ui::ERR.fail(&format!("{e:#}")));
                 if !Tty.confirm("Edit again?", true)? {
                     return Err(ui::cancelled());
                 }

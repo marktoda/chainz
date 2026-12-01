@@ -102,7 +102,7 @@ fn add(args: &LabelAddArgs) -> Result<i32> {
     if !shadowed.is_empty() {
         eprintln!(
             "{}",
-            ui::warn(&format!(
+            ui::ERR.warn(&format!(
                 "@{name} now shadows the built-in token on {}",
                 shadowed.join(", ")
             ))
@@ -192,7 +192,7 @@ fn ls(args: &LabelLsArgs) -> Result<i32> {
             [
                 format!("@{}", r.name),
                 ui::chain_name(config, &r.scope),
-                match ui::address_url(config, &r.scope, &r.address.to_string()) {
+                match config.address_url(&r.scope, &r.address.to_string()) {
                     Some(url) => ui::link(&r.address.to_string(), &url),
                     None => r.address.to_string(),
                 },
@@ -385,7 +385,7 @@ fn import(args: &LabelImportArgs) -> Result<i32> {
     if planned.is_empty() {
         println!(
             "No contracts to import in {}.",
-            ui::count(files.len(), "run file")
+            chainz_core::fmt::count(files.len(), "run file")
         );
         return Ok(0);
     }
@@ -450,7 +450,7 @@ fn import(args: &LabelImportArgs) -> Result<i32> {
     } else {
         println!(
             "\nAdded {}{}{rest}.",
-            ui::count(added, "label"),
+            chainz_core::fmt::count(added, "label"),
             overwrote("overwrote")
         );
     }
@@ -469,7 +469,7 @@ fn import(args: &LabelImportArgs) -> Result<i32> {
     if !shadowed.is_empty() {
         eprintln!(
             "{}",
-            ui::warn(&format!(
+            ui::ERR.warn(&format!(
                 "{} the built-in token: {}",
                 if dry_run {
                     "would shadow"

@@ -87,7 +87,7 @@ fn plan_funding(
         }
         eprintln!(
             "{}",
-            ui::warn(&format!(
+            ui::ERR.warn(&format!(
                 "chain '{chain_name}' has no signer with a cached address; nothing funded"
             ))
         );
@@ -136,10 +136,11 @@ pub fn start(args: ForkArgs) -> Result<i32> {
     if runtime.fork_live(&name).unwrap_or(false) {
         return Err(already_running(&name));
     }
-    if let Some(rpc) = &args.rpc {
-        // Said before anything starts (or detaches).
-        chain.rpc_choice(&parent, rpc, &chainz.secrets()?.vars)?;
-    }
+    // Resolved before anything starts (or detaches), and only here.
+    let rpc = match &args.rpc {
+        Some(rpc) => Some(endpoint::Pinned::choose(&chainz, &parent, chain, rpc)?),
+        None => None,
+    };
     let funding = plan_funding(config, &parent, chain, &args)?;
     match args.port {
         Some(0) => bail!("--port 0 is not a usable port"),
@@ -159,6 +160,7 @@ pub fn start(args: ForkArgs) -> Result<i32> {
         chain,
         name: &name,
         args: &args,
+        rpc,
         chain_id: args.chain_id.unwrap_or(chain.id),
         funding: funding.as_ref(),
         detached,
@@ -203,7 +205,7 @@ fn detach(runtime: &Runtime, name: &str) -> Result<i32> {
             print!("{summary}");
             eprintln!(
                 "{}",
-                ui::dim(&format!(
+                ui::ERR.dim(&format!(
                     "detached (pid {}); log {}; stop with `chainz fork stop {name}`",
                     child.pid(),
                     log_path.display()
@@ -227,8 +229,10 @@ struct Job<'a> {
     parent: &'a str,
     chain: &'a Chain,
     name: &'a str,
-    /// `--block`, `--rpc`, `--port` and `--chain-id` say what to start.
+    /// `--block`, `--port` and `--chain-id` say what to start.
     args: &'a ForkArgs,
+    /// `--rpc`, resolved.
+    rpc: Option<endpoint::Pinned>,
     /// The chain ID the fork reports: `--chain-id`, else the parent's.
     chain_id: u64,
     funding: Option<&'a FundPlan>,
@@ -274,7 +278,7 @@ async fn supervise(
     loop {
         tokio::select! {
             code = stop.recv() => {
-                ui::err_line(&ui::dim(&format!("stopped {}", job.name)));
+                ui::err_line(&ui::ERR.dim(&format!("stopped {}", job.name)));
                 return Ok(code);
             }
             _ = poll.tick() => {}
@@ -282,7 +286,7 @@ async fn supervise(
         if let Some(anvil) = supervisor.anvil.as_mut()
             && let Some(status) = anvil.try_wait()?
         {
-            ui::err_line(&ui::fail(&format!(
+            ui::err_line(&ui::ERR.fail(&format!(
                 "anvil exited ({status}); {} is gone. Log: {}",
                 job.name,
                 running.log_path.display()
@@ -304,7 +308,7 @@ async fn start_fork(supervisor: &mut Supervisor, job: &Job<'_>) -> Result<Runnin
         ..
     } = *job;
     let client = RpcClient::new();
-    let endpoint = match (args.rpc.as_deref(), args.block) {
+    let endpoint = match (job.rpc.clone(), args.block) {
         (None, Some(block)) => {
             endpoint::find_archive(chainz, parent, chain, block, &client).await?
         }
@@ -316,7 +320,7 @@ async fn start_fork(supervisor: &mut Supervisor, job: &Job<'_>) -> Result<Runnin
     // argv (world-readable in /proc) then only ever holds the proxy's
     // per-fork token, never the gateway's token or an endpoint secret.
     // Retries stay on that endpoint: mixing nodes would corrupt the fork.
-    let (target, route) = endpoint::upstream(chainz, runtime, parent, &endpoint)?;
+    let (target, route) = endpoint::upstream(chainz, runtime, parent, chain.id, &endpoint)?;
     let proxy = PinnedProxy::start(client.clone(), target)
         .await
         .context("unable to start the fork proxy")?;
@@ -376,7 +380,7 @@ async fn start_fork(supervisor: &mut Supervisor, job: &Job<'_>) -> Result<Runnin
     } else {
         use std::io::Write;
         let _ = std::io::stdout().flush();
-        ui::err_line(&ui::dim(&format!("{notice}; ctrl-c to stop")));
+        ui::err_line(&ui::ERR.dim(&format!("{notice}; ctrl-c to stop")));
     }
     Ok(Running {
         _proxy: proxy,

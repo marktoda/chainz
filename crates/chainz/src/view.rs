@@ -10,9 +10,10 @@
 //! subshell, `exec --expose-key`), and `top --reveal`.
 
 use crate::ui;
+use chainz_core::fmt::{self, Spark};
 use chainz_core::labels::{LabelIndex, LabelSource};
 use chainz_core::model::{Chain, Config, Endpoint};
-use chainz_core::{fmt, names, redact};
+use chainz_core::{names, redact, style as look};
 use chainz_rpc::health;
 use chainz_rpc::{ErrorClass, Health, HealthSample, HealthStore};
 use console::{Alignment, pad_str, style};
@@ -67,11 +68,6 @@ pub fn or_dash(value: &str) -> String {
     } else {
         value.to_string()
     }
-}
-
-/// A signer's cached address, or that it has none.
-pub fn cached_address(address: Option<chainz_core::Address>) -> String {
-    address.map_or_else(|| "no cached address".to_string(), |a| a.to_string())
 }
 
 #[derive(Serialize)]
@@ -221,7 +217,7 @@ impl ChainView {
             .and_then(|s| config.signers.get(s))
             .and_then(|s| s.address);
         Self {
-            wallet_url: wallet.and_then(|w| ui::address_url(config, name, &w.to_string())),
+            wallet_url: wallet.and_then(|w| config.address_url(name, &w.to_string())),
             name: name.to_string(),
             id: chain.id,
             aliases: chain.aliases.clone(),
@@ -345,7 +341,7 @@ pub fn compact(config: &Config, reveal: bool, health: Option<(&HealthStore, u64)
         ],
         &rows,
     );
-    let mut summary = vec![ui::count(config.chains.len(), "chain")];
+    let mut summary = vec![chainz_core::fmt::count(config.chains.len(), "chain")];
     if let Some(default) = &config.default {
         summary.push(format!("default {default}"));
     }
@@ -356,7 +352,7 @@ pub fn compact(config: &Config, reveal: bool, health: Option<(&HealthStore, u64)
             .filter_map(|c| store.latest(c.id, &c.rpc))
             .map(|s| s.at_ms)
             .max()?;
-        Some(fmt::age(now_ms.saturating_sub(latest) / 1_000))
+        Some(fmt::age_since(now_ms, latest))
     });
     if let Some(age) = checked {
         summary.push(format!("health checked {age} ago"));
@@ -364,9 +360,6 @@ pub fn compact(config: &Config, reveal: bool, health: Option<(&HealthStore, u64)
     let _ = writeln!(out, "    {}", ui::dim(&summary.join(" · ")));
     out
 }
-
-/// How many samples the `ls` sparkline shows.
-const SPARK: usize = 8;
 
 /// Recorded health older than this is drawn dim, with its age.
 const STALE_MS: u64 = 60 * 60 * 1_000;
@@ -384,22 +377,25 @@ fn recorded_health(store: &HealthStore, chain: &Chain, now_ms: u64) -> String {
         .map(|s| s.error.is_none().then_some(s.latency_ms))
         .collect();
     let word = match latest.error {
-        Some(class) => format!("✗ {}", class.phrase()),
+        Some(class) => failed(class),
         None => fmt::latency(latest.latency_ms),
     };
     if now_ms.saturating_sub(latest.at_ms) > STALE_MS {
-        let glyphs: String = fmt::sparkline(&series, SPARK)
+        let glyphs: String = fmt::sparkline(&series, look::SPARK_WIDTH)
             .into_iter()
-            .map(|g| g.unwrap_or('×'))
+            .map(|cell| match cell {
+                Spark::Unseen => '·',
+                Spark::Bar(bar, _) => bar,
+                Spark::Failed => '×',
+            })
             .collect();
-        let unseen = "·".repeat(SPARK - glyphs.chars().count());
-        return ui::dim(&format!("{unseen}{glyphs} {word}"));
+        return ui::dim(&format!("{glyphs} {word}"));
     }
     let word = match latest.error {
         Some(_) => style(word).red().to_string(),
-        None => ui::Speed::of(latest.latency_ms).paint(&word),
+        None => ui::Speed::of(latest.latency_ms).paint(ui::Stream::Out, &word),
     };
-    format!("{} {word}", ui::spark(&series, SPARK))
+    format!("{} {word}", ui::spark(&series, look::SPARK_WIDTH))
 }
 
 /// Left-aligned columns two spaces apart, a dim bold header row first.
@@ -512,30 +508,39 @@ pub const BAR: usize = 10;
 /// [`health_cell`] as a person's terminal shows it: the latency as a bar
 /// before the number, both in the colour of its speed; a failure in red.
 pub fn health_cell_rich(health: Option<Health>, latency: Option<Duration>) -> String {
-    let ms = |latency: Duration| u32::try_from(latency.as_millis()).unwrap_or(u32::MAX);
+    rich_cell(ui::Stream::Out, health, latency)
+}
+
+/// [`health_cell_rich`] styled for `stream`: `doctor`'s race draws it on
+/// stderr.
+pub fn rich_cell(stream: ui::Stream, health: Option<Health>, latency: Option<Duration>) -> String {
     match (health, latency) {
-        (Some(Health::Failing(class)), _) => {
-            style(format!("✗ {}", class.phrase())).red().to_string()
-        }
+        (Some(Health::Failing(class)), _) => stream.style(failed(class)).red().to_string(),
         (health, Some(latency)) => {
-            let ms = ms(latency);
+            let ms = chainz_os::millis(latency);
             let mut cell = format!(
                 "{} {}",
-                ui::latency_bar(ms, BAR),
-                ui::Speed::of(ms).paint(&fmt::latency(ms))
+                ui::latency_bar(stream, ms, BAR),
+                ui::Speed::of(ms).paint(stream, &fmt::latency(ms))
             );
             if let Some(Health::Lagging { behind }) = health {
-                let _ = write!(cell, " {}", style(format!("lag {behind}")).magenta());
+                let lag = stream.style(format!("lag {behind}")).magenta();
+                let _ = write!(cell, " {lag}");
             }
             cell
         }
-        (_, None) => ui::faint("-"),
+        (_, None) => stream.faint("-"),
     }
+}
+
+/// What failed, as every health cell words it: `✗ timed out`.
+fn failed(class: ErrorClass) -> String {
+    format!("✗ {}", class.phrase())
 }
 
 /// A latency as `ls`, `doctor` and the dashboard show it.
 pub fn latency_text(latency: Duration) -> String {
-    fmt::latency(u32::try_from(latency.as_millis()).unwrap_or(u32::MAX))
+    fmt::latency(chainz_os::millis(latency))
 }
 
 /// The endpoint table of [`show`]: role marker, name, latest health and
@@ -554,7 +559,7 @@ fn endpoint_table(endpoints: &[EndpointView], now_ms: u64, rich: bool) -> String
             };
             let checked = h.probed_at_ms.map_or_else(
                 || "-".to_string(),
-                |at| format!("{} ago", fmt::age(now_ms.saturating_sub(at) / 1_000)),
+                |at| format!("{} ago", fmt::age_since(now_ms, at)),
             );
             let url = match h.tags.is_empty() {
                 true => e.url.clone(),
