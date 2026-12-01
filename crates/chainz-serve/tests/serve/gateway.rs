@@ -1205,15 +1205,8 @@ async fn secrets_and_headers_are_applied_upstream_and_follow_reloads() {
     Rig::write_config(dir.path(), &config);
     let secrets = dir.path().join("config/secrets.toml");
     let write_secrets = |path_value: &str| {
-        use std::os::unix::fs::PermissionsExt;
-        let tmp = secrets.with_extension("tmp");
-        std::fs::write(
-            &tmp,
-            format!("[vars]\nGW_TEST_PATH = \"{path_value}\"\nGW_TEST_HEADER = \"hdr\"\n"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).unwrap();
-        std::fs::rename(&tmp, &secrets).unwrap();
+        let text = format!("[vars]\nGW_TEST_PATH = \"{path_value}\"\nGW_TEST_HEADER = \"hdr\"\n");
+        chainz_os::write_private(&secrets, text.as_bytes()).unwrap();
     };
     write_secrets("one");
     let gateway = chainz_serve::Gateway::start(Rig::config(dir.path()))

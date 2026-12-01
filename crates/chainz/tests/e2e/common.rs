@@ -145,10 +145,9 @@ impl Sandbox {
     }
 
     /// Write a file in the config directory, mode 0600.
+    /// Write a file into the config dir as chainz does (owner-only).
     pub fn write(&self, name: &str, text: &str) {
-        let path = self.dir().join(name);
-        fs::write(&path, text).unwrap();
-        set_mode(&path, 0o600);
+        chainz_os::write_private(&self.dir().join(name), text.as_bytes()).unwrap();
     }
 
     pub fn write_config(&self, toml: &str) {

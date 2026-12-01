@@ -501,16 +501,12 @@ fn build_target(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
     fn write(dir: &Path, config: &str, secrets: &str) -> StorePaths {
-        fs::write(dir.join("config.toml"), config).unwrap();
-        fs::write(dir.join("secrets.toml"), secrets).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        for f in ["config.toml", "secrets.toml"] {
-            fs::set_permissions(dir.join(f), fs::Permissions::from_mode(0o600)).unwrap();
-        }
-        StorePaths::in_dir(dir.to_path_buf())
+        let paths = StorePaths::in_dir(dir.to_path_buf());
+        chainz_os::write_private(paths.config(), config.as_bytes()).unwrap();
+        chainz_os::write_private(paths.secrets(), secrets.as_bytes()).unwrap();
+        paths
     }
 
     const CONFIG: &str = r#"
