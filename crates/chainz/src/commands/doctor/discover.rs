@@ -27,7 +27,7 @@ pub fn run(chainz: &mut Chainz, chain: &str, refresh: bool, yes: bool) -> Result
         println!("Every public chainlist RPC for '{chain}' is already configured");
         return Ok(());
     }
-    let probed = probe_urls(c.id, &fresh);
+    let probed = probe_urls(c.id, &fresh)?;
     let (ranking, items) = probe::ranked_urls(&probed);
     let order = ranking.order;
     let answered: Vec<usize> = (0..order.len())

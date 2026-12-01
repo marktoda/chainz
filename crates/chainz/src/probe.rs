@@ -19,14 +19,14 @@ pub fn check(
     endpoint: &Endpoint,
 ) -> Result<()> {
     let target = net::target(chainz, chain, chain_id, ep, endpoint)?;
-    net::block_on(RpcClient::new().check_chain_id(&target, chain_id))
+    net::block_on(RpcClient::new().check_chain_id(&target))
         .map_err(|e| anyhow!("RPC check failed for {}: {e}", redact::url(&endpoint.url)))
 }
 
 /// Probe `urls` for chain `chain_id`. A URL that is not a valid endpoint is
 /// dropped (with a warning), so each result is paired with the URL it
 /// probed.
-pub fn probe_urls(chain_id: u64, urls: &[String]) -> Vec<(String, ProbeResult)> {
+pub fn probe_urls(chain_id: u64, urls: &[String]) -> Result<Vec<(String, ProbeResult)>> {
     let mut probed: Vec<String> = Vec::with_capacity(urls.len());
     let mut targets = Vec::with_capacity(urls.len());
     for url in urls {
@@ -41,19 +41,16 @@ pub fn probe_urls(chain_id: u64, urls: &[String]) -> Vec<(String, ProbeResult)> 
             ),
         }
     }
-    let mut results = net::block_on(async {
-        let mut rx = chainz_rpc::probe_all(&RpcClient::new(), targets, chain_id);
-        let mut out: Vec<Option<ProbeResult>> = vec![None; probed.len()];
-        while let Some((i, r)) = rx.recv().await {
-            out[i] = Some(r);
-        }
-        out
-    });
-    probed
+    let client = RpcClient::new();
+    let probes = targets
         .into_iter()
-        .zip(results.iter_mut())
-        .filter_map(|(url, result)| Some((url, result.take()?)))
-        .collect()
+        .map(|target| {
+            let client = client.clone();
+            async move { chainz_rpc::probe(&client, &target).await }
+        })
+        .collect();
+    let results = net::block_on(net::join_indexed(probes))?;
+    Ok(probed.into_iter().zip(results).collect())
 }
 
 /// `probed` ranked, with one list item per URL in rank order: the URL

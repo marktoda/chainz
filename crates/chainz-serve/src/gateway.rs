@@ -470,9 +470,8 @@ async fn probe_loop(
             best.insert(index, None);
             for endpoint in pool {
                 let client = client.clone();
-                let chain_id = chain.id();
                 round.spawn(async move {
-                    let result = chainz_rpc::probe(&client, endpoint.target(), chain_id).await;
+                    let result = chainz_rpc::probe(&client, endpoint.target()).await;
                     endpoint.set_head(result.head);
                     (index, result.head)
                 });

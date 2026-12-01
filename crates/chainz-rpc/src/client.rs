@@ -231,9 +231,9 @@ impl RpcClient {
     }
 
     /// `eth_chainId`, failing with [`RpcError::ChainMismatch`] unless it
-    /// equals `expected`.
-    pub async fn check_chain_id(&self, t: &Target, expected: u64) -> Result<(), RpcError> {
-        expect_chain(expected, self.chain_id(t).await?)
+    /// is the target's.
+    pub async fn check_chain_id(&self, t: &Target) -> Result<(), RpcError> {
+        expect_chain(t.chain_id(), self.chain_id(t).await?)
     }
 
     /// `eth_blockNumber`.

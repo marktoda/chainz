@@ -250,7 +250,7 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
                         chainz_core::fmt::count(http.len(), "public RPC")
                     ))
                 );
-                probe_urls(id, &http)
+                probe_urls(id, &http)?
             };
             let entered = match choose_active(&probed, &entry.name, ask)? {
                 Active::Listed(url) => {

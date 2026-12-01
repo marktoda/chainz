@@ -203,9 +203,9 @@ async fn typed_helpers() {
     });
     let c = RpcClient::new();
     let t = server.target(1);
-    c.check_chain_id(&t, 1).await.unwrap();
+    c.check_chain_id(&t).await.unwrap();
     assert_eq!(
-        c.check_chain_id(&t, 10).await.unwrap_err(),
+        c.check_chain_id(&server.target(10)).await.unwrap_err(),
         RpcError::ChainMismatch {
             expected: 10,
             actual: 1

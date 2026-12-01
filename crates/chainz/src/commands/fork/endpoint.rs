@@ -82,7 +82,7 @@ pub async fn pin(
         );
     }
     let target = net::target(chainz, parent, chain.id, &pinned.name, &pinned.endpoint)?;
-    client.check_chain_id(&target, chain.id).await.map_err(|e| {
+    client.check_chain_id(&target).await.map_err(|e| {
         let hint = match asked {
             true => String::new(),
             false => format!(
@@ -117,7 +117,7 @@ pub async fn find_archive(
         let cached = store
             .capabilities(EndpointId::new(chain.id, name, url))
             .is_some_and(|c| c.archive == Some(true));
-        if cached && client.check_chain_id(target, chain.id).await.is_ok() {
+        if cached && client.check_chain_id(target).await.is_ok() {
             return Pinned::configured(parent, chain, name);
         }
     }

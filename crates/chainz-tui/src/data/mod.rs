@@ -28,7 +28,7 @@ use chainz_core::route::Route;
 use chainz_core::runtime::Runtime;
 use chainz_core::{StorePaths, StoreStamp};
 use chainz_rpc::health;
-use chainz_rpc::{EndpointProbe, ErrorClass, HealthStore, RpcClient, Target, probe_all};
+use chainz_rpc::{Depth, EndpointProbe, ErrorClass, HealthStore, RpcClient, Target, probe_endpoint};
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, mpsc, watch as channel};
 use tokio::task::{JoinHandle, JoinSet};
@@ -644,20 +644,18 @@ async fn probe_chain(shared: &Arc<Shared>, chain: &ChainPlan) {
         .filter(|e| !e.info.websocket)
         .filter_map(|e| Some((e, e.target.clone()?)))
         .collect();
-    let targets = endpoints.iter().map(|(_, t)| t.clone()).collect();
-    let mut round = probe_all(&shared.client, targets, chain.info.id);
-    let mut probes = Vec::with_capacity(endpoints.len());
-    while let Some((index, result)) = round.recv().await {
-        let endpoint = endpoints[index].0;
-        probes.push(EndpointProbe {
-            chain_id: chain.info.id,
-            endpoint: endpoint.info.name.clone(),
-            url: endpoint.config_url.clone(),
-            result,
-            at_ms: now_ms(),
-            capabilities: None,
+    let mut round = tokio::task::JoinSet::new();
+    for (i, (endpoint, target)) in endpoints.into_iter().enumerate() {
+        let client = shared.client.clone();
+        let url = endpoint.config_url.clone();
+        round.spawn(async move {
+            let probe = probe_endpoint(&client, &target, &url, Depth::Health, |_| {});
+            (i, probe.await)
         });
     }
+    let mut probes: Vec<(usize, EndpointProbe)> = round.join_all().await;
+    probes.sort_by_key(|(i, _)| *i);
+    let probes: Vec<EndpointProbe> = probes.into_iter().map(|(_, p)| p).collect();
     let results = probes
         .iter()
         .map(|p| {

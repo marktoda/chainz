@@ -3,7 +3,6 @@
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use tokio::sync::mpsc;
 
 use crate::client::{RpcClient, expect_chain};
 use crate::error::RpcError;
@@ -31,11 +30,11 @@ impl ProbeResult {
     }
 }
 
-/// One batch `[eth_chainId, eth_blockNumber]`, given 4 s in all; a
-/// chain-ID mismatch is an error.
-pub async fn probe(client: &RpcClient, target: &Target, expected_chain_id: u64) -> ProbeResult {
+/// One batch `[eth_chainId, eth_blockNumber]`, given 4 s in all; a chain
+/// ID other than the target's is an error.
+pub async fn probe(client: &RpcClient, target: &Target) -> ProbeResult {
     let start = Instant::now();
-    let outcome = tokio::time::timeout(PROBE_DEADLINE, run(client, target, expected_chain_id))
+    let outcome = tokio::time::timeout(PROBE_DEADLINE, run(client, target))
         .await
         .unwrap_or(Err(RpcError::Timeout));
     let latency = start.elapsed();
@@ -53,7 +52,7 @@ pub async fn probe(client: &RpcClient, target: &Target, expected_chain_id: u64) 
     }
 }
 
-async fn run(client: &RpcClient, target: &Target, expected: u64) -> Result<u64, RpcError> {
+async fn run(client: &RpcClient, target: &Target) -> Result<u64, RpcError> {
     let mut results = client
         .batch(
             target,
@@ -64,27 +63,6 @@ async fn run(client: &RpcClient, target: &Target, expected: u64) -> Result<u64, 
     let (Some(chain), Some(head)) = (results.next(), results.next()) else {
         return Err(RpcError::InvalidResponse("short batch response".into()));
     };
-    expect_chain(expected, hex::value_u64(&chain?)?)?;
+    expect_chain(target.chain_id(), hex::value_u64(&chain?)?)?;
     hex::value_u64(&head?)
-}
-
-/// Probe every target concurrently; yields `(index, result)` in completion
-/// order, exactly `targets.len()` items, then closes.
-///
-/// Must be called from within a tokio runtime.
-pub fn probe_all(
-    client: &RpcClient,
-    targets: Vec<Target>,
-    expected_chain_id: u64,
-) -> mpsc::Receiver<(usize, ProbeResult)> {
-    let (tx, rx) = mpsc::channel(targets.len().max(1));
-    for (i, target) in targets.into_iter().enumerate() {
-        let tx = tx.clone();
-        let client = client.clone();
-        tokio::spawn(async move {
-            let result = probe(&client, &target, expected_chain_id).await;
-            let _ = tx.send((i, result)).await;
-        });
-    }
-    rx
 }

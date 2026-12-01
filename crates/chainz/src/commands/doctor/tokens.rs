@@ -154,7 +154,7 @@ async fn check_chains(jobs: Vec<Job>) -> anyhow::Result<Vec<(u64, Outcome)>> {
         async move {
             let mut out = Vec::with_capacity(jobs.len());
             for job in jobs {
-                let outcome = check_chain(&client, &job.target, job.chain_id, &job.tokens).await;
+                let outcome = check_chain(&client, &job.target, &job.tokens).await;
                 out.push((job.chain_id, outcome));
             }
             out
@@ -171,13 +171,12 @@ async fn check_chains(jobs: Vec<Job>) -> anyhow::Result<Vec<(u64, Outcome)>> {
 async fn check_chain(
     client: &RpcClient,
     target: &Target,
-    chain_id: u64,
     tokens: &[&'static BuiltinToken],
 ) -> Outcome {
     // Patient: a public endpoint asked about many tokens in a row often
     // needs it.
     let retry = RetryPolicy::patient();
-    if let Err(e) = retry.run(|| client.check_chain_id(target, chain_id)).await {
+    if let Err(e) = retry.run(|| client.check_chain_id(target)).await {
         return Outcome::Unreachable(e.to_string());
     }
     let mut verdicts = Vec::with_capacity(tokens.len());

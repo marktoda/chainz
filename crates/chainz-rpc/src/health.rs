@@ -314,7 +314,7 @@ pub async fn probe_endpoint(
     depth: Depth,
     probed: impl FnOnce(&ProbeResult),
 ) -> EndpointProbe {
-    let result = probe(client, target, target.chain_id()).await;
+    let result = probe(client, target).await;
     let at_ms = chainz_os::now_ms();
     probed(&result);
     let capabilities = match depth {
