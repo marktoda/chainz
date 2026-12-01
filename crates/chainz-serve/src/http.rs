@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use crate::auth;
 
 /// The `Retry-After` sent with a 429 when the upstream named no wait.
-pub(crate) const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(2);
+pub(crate) const DEFAULT_RETRY_AFTER: Duration = chainz_rpc::upstream::SAME_ENDPOINT_WAIT;
 
 /// How long open connections get to finish once the gateway stops, by
 /// default.

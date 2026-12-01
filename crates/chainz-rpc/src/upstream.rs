@@ -1,12 +1,13 @@
 //! Raw JSON-RPC forwarding to one chosen endpoint ([`HttpUpstream`]), and
 //! the same-endpoint retry loop ([`RetryPolicy`]) for callers without a
-//! rate-limit bucket: the pinned fork proxy and `doctor`. The gateway
-//! retries in its router, where buckets and failover live.
+//! rate-limit bucket: the pinned fork proxy and `doctor tokens`. The gateway
+//! retries in its router, where buckets and failover live, with the same
+//! notion of a rate-limited [`Answer`] and the same [`SAME_ENDPOINT_WAIT`].
 //!
 //! [`HttpUpstream`] makes one attempt and never fails over; what to do
 //! next is the caller's decision, made from the returned error
-//! ([`RpcError::is_transient`], [`RpcError::is_rate_limited`]) or from a
-//! 2xx answer's [`rpc_error_code`].
+//! ([`RpcError::is_transient`], [`RpcError::is_rate_limited`]) or answer
+//! ([`Answer::is_rate_limited`]).
 
 use std::future::Future;
 use std::time::Duration;
@@ -14,8 +15,12 @@ use std::time::Duration;
 use bytes::Bytes;
 
 use crate::client::{RpcClient, check_status};
-use crate::error::RpcError;
+use crate::error::{LIMIT_EXCEEDED, RpcError};
 use crate::target::Target;
+
+/// The longest a request waits out rate limits on one endpoint, and the
+/// `Retry-After` a proxy names when its upstream named none.
+pub const SAME_ENDPOINT_WAIT: Duration = Duration::from_secs(2);
 
 /// How [`RetryPolicy::run`] retries on the same endpoint. Per-attempt
 /// timeouts are the [`RpcClient`]'s.
@@ -26,8 +31,7 @@ use crate::target::Target;
 /// [`RetryPolicy::max_retry_after`]). One attempt retries nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetryPolicy {
-    /// Total attempts, including the first (0 is treated as 1); 1 retries
-    /// nothing.
+    /// Total attempts, including the first (0 is treated as 1).
     pub max_attempts: u32,
     /// Wait before the first retry; doubles after each retry.
     pub backoff: Duration,
@@ -40,13 +44,21 @@ pub struct RetryPolicy {
 
 impl RetryPolicy {
     /// 3 attempts, every transient failure retried, backoff 100 ms doubling
-    /// to 1 s, `Retry-After` waited out up to 2 s.
+    /// to 1 s, `Retry-After` waited out up to [`SAME_ENDPOINT_WAIT`].
     pub fn same_endpoint_transient() -> Self {
         RetryPolicy {
             max_attempts: 3,
             backoff: Duration::from_millis(100),
             max_backoff: Duration::from_secs(1),
-            max_retry_after: Duration::from_secs(2),
+            max_retry_after: SAME_ENDPOINT_WAIT,
+        }
+    }
+
+    /// One attempt: for a caller whose upstream already retries.
+    pub fn once() -> Self {
+        RetryPolicy {
+            max_attempts: 1,
+            ..RetryPolicy::same_endpoint_transient()
         }
     }
 
@@ -62,17 +74,43 @@ impl RetryPolicy {
         }
     }
 
-    /// Whether this policy retries `error` at all (how many attempts are
-    /// left and `Retry-After` limits aside).
-    pub fn retries(&self, error: &RpcError) -> bool {
-        self.max_attempts > 1 && (error.is_transient() || error.is_rate_limited())
-    }
-
     /// Run `call` (one request through [`RpcClient`], say) and retry it per
     /// this policy: up to `max_attempts` in all, waiting the backoff between
     /// attempts, or a 429's `Retry-After` when it is at most
     /// `max_retry_after` (a longer one returns the error at once).
-    pub async fn run<T, F, Fut>(&self, mut call: F) -> Result<T, RpcError>
+    pub async fn run<T, F, Fut>(&self, call: F) -> Result<T, RpcError>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = Result<T, RpcError>>,
+    {
+        self.run_until(call, |_| false).await
+    }
+
+    /// Send `body` to `target` through `upstream`, retrying per this policy
+    /// on errors and on rate-limited answers ([`Answer::is_rate_limited`]).
+    /// When the attempts run out on a rate-limited answer, that answer is
+    /// returned as it was sent.
+    pub async fn forward(
+        &self,
+        upstream: &HttpUpstream,
+        target: &Target,
+        body: &Bytes,
+    ) -> Result<Answer, RpcError> {
+        self.run_until(
+            || upstream.send(target, body.clone()),
+            Answer::is_rate_limited,
+        )
+        .await
+    }
+
+    /// [`run`](Self::run), also retrying an `Ok` that `retry_ok` accepts
+    /// (as a rate limit without `Retry-After`); the last one is returned
+    /// when the attempts run out.
+    async fn run_until<T, F, Fut>(
+        &self,
+        mut call: F,
+        retry_ok: impl Fn(&T) -> bool,
+    ) -> Result<T, RpcError>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = Result<T, RpcError>>,
@@ -81,18 +119,23 @@ impl RetryPolicy {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let error = match call().await {
-                Err(error) if attempt < max_attempts && self.retries(&error) => error,
-                other => return other,
-            };
-            let wait = match error {
-                RpcError::RateLimited {
+            let result = call().await;
+            if attempt >= max_attempts {
+                return result;
+            }
+            let wait = match &result {
+                Ok(answer) if retry_ok(answer) => self.backoff_for(attempt),
+                Ok(_) => return result,
+                Err(error) if !(error.is_transient() || error.is_rate_limited()) => {
+                    return result;
+                }
+                Err(RpcError::RateLimited {
                     retry_after: Some(wait),
-                } if wait > self.max_retry_after => return Err(error),
-                RpcError::RateLimited {
+                }) if *wait > self.max_retry_after => return result,
+                Err(RpcError::RateLimited {
                     retry_after: Some(wait),
-                } => wait,
-                _ => self.backoff_for(attempt),
+                }) => *wait,
+                Err(_) => self.backoff_for(attempt),
             };
             tokio::time::sleep(wait).await;
         }
@@ -110,6 +153,23 @@ impl RetryPolicy {
     }
 }
 
+/// An upstream's 2xx answer, JSON-RPC errors included.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    /// The body as the endpoint sent it.
+    pub body: Bytes,
+    /// The JSON-RPC error code of a single-object answer.
+    pub code: Option<i64>,
+}
+
+impl Answer {
+    /// Whether the answer is a rate limit: providers send
+    /// [`LIMIT_EXCEEDED`] inside a 2xx.
+    pub fn is_rate_limited(&self) -> bool {
+        self.code == Some(LIMIT_EXCEEDED)
+    }
+}
+
 /// Forwards raw JSON-RPC bodies (single or batch) to one chosen endpoint
 /// over [`RpcClient`]'s connection pool.
 #[derive(Debug, Clone)]
@@ -123,17 +183,21 @@ impl HttpUpstream {
         HttpUpstream { client }
     }
 
-    /// Send `body` to `target` once and return the 2xx response body.
+    /// Send `body` to `target` once and return the 2xx answer.
     ///
     /// POST with `content-type: application/json` and the target's
     /// headers. A 429 is [`RpcError::RateLimited`], another non-2xx is
     /// [`RpcError::Http`]. A 2xx body is returned as it is, JSON-RPC errors
     /// included.
-    pub async fn send(&self, target: &Target, body: Bytes) -> Result<Bytes, RpcError> {
+    pub async fn send(&self, target: &Target, body: Bytes) -> Result<Answer, RpcError> {
         target.require_http()?;
         let raw = self.client.post_raw(target, body).await?;
         check_status(&raw)?;
-        Ok(raw.body)
+        let code = rpc_error_code(&raw.body);
+        Ok(Answer {
+            body: raw.body,
+            code,
+        })
     }
 }
 
@@ -147,7 +211,7 @@ pub const MAX_INSPECTED_BODY: usize = 16 * 1024;
 /// [`LIMIT_EXCEEDED`](crate::error::LIMIT_EXCEEDED) rate limit, say).
 /// Batch (array) bodies, bodies without an error and bodies over
 /// [`MAX_INSPECTED_BODY`] yield `None`.
-pub fn rpc_error_code(body: &[u8]) -> Option<i64> {
+fn rpc_error_code(body: &[u8]) -> Option<i64> {
     if body.len() > MAX_INSPECTED_BODY {
         return None;
     }
@@ -177,16 +241,6 @@ mod tests {
             max_backoff: Duration::from_millis(2),
             max_retry_after: Duration::from_millis(50),
         }
-    }
-
-    #[test]
-    fn a_policy_retries_transient_errors_and_rate_limits_only() {
-        // Which errors are transient or rate limits is error.rs's to test.
-        let all = RetryPolicy::same_endpoint_transient();
-        assert!(all.retries(&RpcError::Timeout));
-        assert!(all.retries(&RpcError::RateLimited { retry_after: None }));
-        assert!(!all.retries(&RpcError::Http(404)));
-        assert!(!quick(1).retries(&RpcError::Timeout));
     }
 
     #[tokio::test]

@@ -16,7 +16,7 @@ use chainz_core::resolve::{self, Policy};
 use chainz_core::runtime::{ForkClaim, ForkRecord, LOOPBACK, PortReservation, Runtime};
 use chainz_os::LogMode;
 use chainz_rpc::RpcClient;
-use chainz_serve::PinnedProxy;
+use chainz_serve::{PinnedProxy, Via};
 use std::fs::File;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -316,8 +316,12 @@ async fn start_fork(supervisor: &mut Supervisor, job: &Job<'_>) -> Result<Runnin
     // argv (world-readable in /proc) then only ever holds the proxy's
     // per-fork token, never the gateway's token or an endpoint secret.
     // Retries stay on that endpoint: mixing nodes would corrupt the fork.
-    let (target, route) = endpoint::upstream(chainz, runtime, parent, &endpoint)?;
-    let proxy = PinnedProxy::start(client.clone(), target)
+    let (target, via) = endpoint::upstream(chainz, runtime, parent, &endpoint)?;
+    let route = match via {
+        Via::Gateway => "gateway",
+        Via::Endpoint => "proxy",
+    };
+    let proxy = PinnedProxy::start(target, via)
         .await
         .context("unable to start the fork proxy")?;
 

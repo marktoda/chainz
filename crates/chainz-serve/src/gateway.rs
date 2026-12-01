@@ -30,6 +30,8 @@ use crate::router::Router;
 use crate::state::{Snapshot, Stamps};
 use chainz_os::now_secs;
 
+/// The per-attempt upstream timeout, by default.
+pub(crate) const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(30);
 /// A chain with no request for this many seconds is idle: its pool is
 /// probed [`IDLE_PROBE_FACTOR`] times less often.
 const PROBE_IDLE_AFTER: u64 = 300;
@@ -101,7 +103,7 @@ impl GatewayConfig {
             state_dir,
             port: DEFAULT_PORT,
             log: None,
-            timeout: Duration::from_secs(30),
+            timeout: UPSTREAM_TIMEOUT,
             probe_interval: Duration::from_secs(5),
             watch_interval: Duration::from_millis(500),
             drain: DRAIN,

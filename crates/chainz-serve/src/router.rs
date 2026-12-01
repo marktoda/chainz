@@ -29,8 +29,8 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use chainz_rpc::control::{MetricsSnapshot, RecordStatus, RequestRecord};
-use chainz_rpc::error::{LIMIT_EXCEEDED, SERVER_ERROR};
-use chainz_rpc::upstream::{MAX_INSPECTED_BODY, rpc_error_code};
+use chainz_rpc::error::SERVER_ERROR;
+use chainz_rpc::upstream::{Answer, MAX_INSPECTED_BODY, SAME_ENDPOINT_WAIT};
 use chainz_rpc::{ErrorClass, HttpUpstream, RpcError};
 use serde_json::Value;
 
@@ -44,9 +44,8 @@ use crate::summary;
 use chainz_os::{now_ms, now_secs};
 
 /// The longest a request waits out rate limits on one endpoint before a
-/// read shifts to the next: as long as a client is told to wait when no
-/// upstream named a wait.
-pub const MAX_WAIT: Duration = crate::http::DEFAULT_RETRY_AFTER;
+/// read shifts to the next.
+pub const MAX_WAIT: Duration = SAME_ENDPOINT_WAIT;
 /// The longest a request with nowhere else to go waits for a slot in the
 /// endpoint's bucket.
 pub const MAX_QUEUE: Duration = Duration::from_secs(10);
@@ -54,6 +53,13 @@ pub const MAX_QUEUE: Duration = Duration::from_secs(10);
 const BACKOFF_429: Duration = Duration::from_millis(250);
 /// Wait before the one same-endpoint retry of a read with nowhere to go.
 const RETRY_PAUSE: Duration = Duration::from_millis(100);
+
+/// The longest the router may take to answer a pinned request with
+/// nowhere else to go, given the per-attempt `timeout`: the bucket queue,
+/// waited-out rate limits, and two attempts (one retry).
+pub(crate) fn longest_pinned_answer(timeout: Duration) -> Duration {
+    MAX_QUEUE + MAX_WAIT + RETRY_PAUSE + timeout * 2
+}
 
 /// How one request may be routed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -358,21 +364,19 @@ impl Router {
             let result = self.upstream.send(endpoint.target(), body.clone()).await;
             let latency_ms = millis(sent.elapsed());
             match result {
-                Ok(body) => {
-                    let code = rpc_error_code(&body);
-                    let limit_exceeded = code == Some(LIMIT_EXCEEDED);
+                Ok(answer) => {
+                    let limit_exceeded = answer.is_rate_limited();
                     let shift = limit_exceeded && has_next;
                     record(Sample {
                         latency_ms,
                         error: limit_exceeded.then_some(ErrorClass::Rpc),
-                        bytes: body.len() as u64,
+                        bytes: answer.body.len() as u64,
                         failover: shift,
                         ..Sample::default()
                     });
                     if !limit_exceeded {
                         endpoint.on_success();
                     }
-                    let answer = Answer { body, code };
                     return (Ok(answer), shift);
                 }
                 Err(RpcError::RateLimited { retry_after }) => {
@@ -478,13 +482,6 @@ impl Router {
             }
         }
     }
-}
-
-/// An upstream's 2xx answer.
-struct Answer {
-    body: Bytes,
-    /// The JSON-RPC error code of a single response ([`rpc_error_code`]).
-    code: Option<i64>,
 }
 
 /// One request on its way through its candidate endpoints.

@@ -10,6 +10,7 @@ use chainz_core::redact;
 use chainz_core::route::RouteOpts;
 use chainz_core::runtime::Runtime;
 use chainz_rpc::{Capabilities, RpcClient, Target, probe_capabilities};
+use chainz_serve::Via;
 
 /// The upstream a fork pins.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,14 +157,14 @@ pub async fn find_archive(
 /// The upstream the fork's proxy forwards to: the endpoint itself, or,
 /// when a gateway is running, the gateway pinned to that endpoint (so fork
 /// traffic shows in its inspector; never for a one-off URL, which the
-/// gateway doesn't know). Returns the route's name too. A gateway whose
-/// record can't be read is said, and the fork goes direct.
+/// gateway doesn't know). A gateway whose record can't be read is said,
+/// and the fork goes direct.
 pub fn upstream(
     chainz: &Chainz,
     runtime: &Runtime,
     parent: &str,
     endpoint: &Pinned,
-) -> Result<(Target, &'static str)> {
+) -> Result<(Target, Via)> {
     let pinned = |direct| RouteOpts {
         endpoint: Some(endpoint.rpc.clone()),
         direct,
@@ -178,10 +179,10 @@ pub fn upstream(
             chainz.route(parent, &pinned(true), runtime)?
         }
     };
-    let name = if route.via_gateway {
-        "gateway"
+    let via = if route.via_gateway {
+        Via::Gateway
     } else {
-        "proxy"
+        Via::Endpoint
     };
-    Ok((net::to_target(&route)?, name))
+    Ok((net::to_target(&route)?, via))
 }

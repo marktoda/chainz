@@ -20,6 +20,7 @@ async fn send_once(server: &Mock) -> Result<Bytes, RpcError> {
     HttpUpstream::new(RpcClient::new())
         .send(&server.target(1), Bytes::from_static(BODY.as_bytes()))
         .await
+        .map(|answer| answer.body)
 }
 
 async fn send(server: &Mock, policy: &RetryPolicy) -> Result<Bytes, RpcError> {
@@ -32,10 +33,10 @@ async fn send_with(
     client: RpcClient,
 ) -> Result<Bytes, RpcError> {
     let up = HttpUpstream::new(client);
-    let target = server.target(1);
     policy
-        .run(|| up.send(&target, Bytes::from_static(BODY.as_bytes())))
+        .forward(&up, &server.target(1), &Bytes::from_static(BODY.as_bytes()))
         .await
+        .map(|answer| answer.body)
 }
 
 fn ok(req: &Request) -> Reply {
@@ -156,7 +157,7 @@ async fn timeouts_and_connect_errors_are_retried() {
     let start = Instant::now();
     let target = dead_target();
     let err = fast_policy()
-        .run(|| up.send(&target, Bytes::from_static(BODY.as_bytes())))
+        .forward(&up, &target, &Bytes::from_static(BODY.as_bytes()))
         .await
         .unwrap_err();
     assert_eq!(err, RpcError::Connect);
@@ -177,5 +178,39 @@ async fn a_body_cut_off_mid_read_is_transient() {
     let err = send_once(&server).await.unwrap_err();
     assert_eq!(err, RpcError::BodyRead);
     assert!(err.is_transient());
+    assert_eq!(server.hits(), 1);
+}
+
+#[tokio::test]
+async fn a_limit_exceeded_answer_is_retried_then_returned_as_sent() {
+    let limited =
+        json!({"jsonrpc": "2.0", "id": 7, "error": {"code": -32005, "message": "slow down"}});
+    let server = Mock::http({
+        let limited = limited.clone();
+        move |i, req| {
+            if i == 0 {
+                Reply::json(limited.clone())
+            } else {
+                ok(req)
+            }
+        }
+    });
+    send(&server, &fast_policy()).await.unwrap();
+    assert_eq!(server.hits(), 2);
+
+    let server = Mock::http(move |_, _| Reply::json(limited.clone()));
+    let body = send(&server, &fast_policy()).await.unwrap();
+    assert_eq!(server.hits(), 3);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["error"]["code"],
+        -32005
+    );
+}
+
+#[tokio::test]
+async fn once_retries_nothing() {
+    let server = Mock::http(|_, _| Reply::status(503));
+    let err = send(&server, &RetryPolicy::once()).await.unwrap_err();
+    assert_eq!(err, RpcError::Http(503));
     assert_eq!(server.hits(), 1);
 }

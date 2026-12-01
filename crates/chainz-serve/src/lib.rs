@@ -44,7 +44,7 @@ use chainz_core::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 
 pub use gateway::{AlreadyRunning, Gateway, GatewayConfig, SHUTDOWN_BUDGET};
-pub use pinned::PinnedProxy;
+pub use pinned::{PinnedProxy, Via};
 
 /// Options for [`run`].
 #[derive(Debug, Clone)]
