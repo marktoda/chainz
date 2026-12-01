@@ -88,9 +88,23 @@ pub fn context_chains(current: &OsStr) -> Vec<CompletionCandidate> {
     chains(current, true)
 }
 
-/// Configured chains and their aliases.
+/// Configured chains and their aliases: an argument resolved with
+/// `Policy::Prefix` (or `ExactOrAlias`).
 pub fn configured_chains(current: &OsStr) -> Vec<CompletionCandidate> {
     chains(current, false)
+}
+
+/// Configured chains by name only: an argument resolved with
+/// `Policy::Exact` (`rm`), which refuses an alias.
+pub fn chain_names(current: &OsStr) -> Vec<CompletionCandidate> {
+    let (Some(prefix), Some(config)) = (current.to_str(), load_config()) else {
+        return Vec::new();
+    };
+    let mut out = Candidates::new(prefix);
+    for (name, chain) in &config.chains {
+        out.push(name, format!("chain {}", chain.id));
+    }
+    out.done()
 }
 
 /// Configured chains, their aliases, and live forks (`--chain` of the
@@ -145,31 +159,56 @@ fn chains(current: &OsStr, with_forks: bool) -> Vec<CompletionCandidate> {
     out.done()
 }
 
-/// Endpoints of the chain typed earlier on the line, else of the
-/// `$CHAINZ_CHAIN` / default chain.
+/// `exec`/`env --rpc`: endpoints of the chain typed earlier on the line,
+/// else of the `$CHAINZ_CHAIN` / default chain, as the context commands
+/// resolve it.
+pub fn context_endpoints(current: &OsStr) -> Vec<CompletionCandidate> {
+    chain_endpoints(current, &preceding(), true, true)
+}
+
+/// Endpoints of the chain typed earlier on the line, and none when no
+/// chain is typed (`update` then opens a picker; `fork` requires one).
 pub fn endpoints(current: &OsStr) -> Vec<CompletionCandidate> {
-    chain_endpoints(current, true)
+    chain_endpoints(current, &preceding(), false, true)
 }
 
-/// [`endpoints`] for `update --rm-rpc`: not the active one, which it
-/// refuses to remove.
+/// [`endpoints`] for `update --rm-rpc`: the active one only when the line
+/// activates another with `--rpc` (otherwise removing it is refused).
 pub fn removable_endpoints(current: &OsStr) -> Vec<CompletionCandidate> {
-    chain_endpoints(current, false)
+    let words = preceding();
+    let switching = words
+        .iter()
+        .any(|w| w == "--rpc" || w.starts_with("--rpc="));
+    chain_endpoints(current, &words, false, switching)
 }
 
-fn chain_endpoints(current: &OsStr, with_active: bool) -> Vec<CompletionCandidate> {
+fn chain_endpoints(
+    current: &OsStr,
+    words: &[String],
+    context: bool,
+    with_active: bool,
+) -> Vec<CompletionCandidate> {
     let (Some(prefix), Some(config)) = (current.to_str(), load_config()) else {
         return Vec::new();
     };
-    let typed = typed_chain(&preceding());
-    let runtime = Runtime::resolve().ok();
-    let Ok(Some((ChainRef::Configured(name), _))) =
-        resolve::select(&config, runtime.as_ref(), typed.as_deref(), Env::process())
-    else {
-        return Vec::new();
-    };
-    let Some(chain) = config.chains.get(&name) else {
-        return Vec::new();
+    let typed = typed_chain(words);
+    let (name, chain) = if context {
+        let runtime = Runtime::resolve().ok();
+        let Ok(Some((ChainRef::Configured(name), _))) =
+            resolve::select(&config, runtime.as_ref(), typed.as_deref(), Env::process())
+        else {
+            return Vec::new();
+        };
+        match config.chains.get(&name) {
+            Some(chain) => (name, chain),
+            None => return Vec::new(),
+        }
+    } else {
+        // As `update` and `fork` resolve their chain argument.
+        match typed.map(|t| resolve::configured(&config, &t, resolve::Policy::Prefix)) {
+            Some(Ok((name, chain))) => (name.to_string(), chain),
+            _ => return Vec::new(),
+        }
     };
     let mut out = Candidates::new(prefix);
     for endpoint in chain.rpcs.keys() {

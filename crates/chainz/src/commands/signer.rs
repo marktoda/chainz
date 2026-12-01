@@ -5,7 +5,7 @@ use crate::cli::{
     JsonArgs, SignerAddArgs, SignerCommand, SignerMigrateArgs, SignerRmArgs, usage_error,
 };
 use crate::load::open;
-use crate::prompt::{self, StdinTrim, Terminal, read_stdin_secret};
+use crate::prompt::{self, SecretInput, StdinTrim, Terminal};
 use crate::{ui, view};
 use anyhow::{Context, Result, bail};
 use chainz_core::model::{Backend, Signer};
@@ -29,22 +29,22 @@ fn read_key(
     terminal: &dyn Prompter,
     name: &str,
     stdin: bool,
-    key: Option<String>,
+    key: Option<&str>,
 ) -> Result<Zeroizing<String>> {
-    if let Some(key) = key {
-        prompt::warn_secret_argument("a private key", "--stdin or the prompt");
-        return Ok(Zeroizing::new(key));
+    SecretInput {
+        what: "a private key",
+        instead: "--stdin or the prompt",
+        stdin_label: "private key",
+        trim: StdinTrim::Whitespace,
     }
-    if stdin {
-        return read_stdin_secret("private key", StdinTrim::Whitespace);
-    }
-    if !terminal.is_interactive() {
-        return Err(usage_error(
-            &["signer", "add"],
-            "no key given: pipe it with --stdin",
-        ));
-    }
-    terminal.secret(&format!("Private key for {name}: "))
+    .given_or_asked(
+        key,
+        stdin,
+        terminal,
+        &format!("Private key for {name}"),
+        &["signer", "add"],
+        "no key given: pipe it with --stdin",
+    )
 }
 
 /// `signer add`: store the key (or reference), then attach a first
@@ -59,7 +59,7 @@ pub fn add(
     let name = args.name.as_str();
     // Refuse before asking for a key; core checks again under the lock.
     chainz.config().check_new_signer(name)?;
-    let kind = args.backend.map(Backend::from).unwrap_or_else(|| {
+    let kind = args.backend.unwrap_or_else(|| {
         if args.path.is_some() {
             Backend::Keystore
         } else if args.vault.is_some() || args.item.is_some() {
@@ -92,7 +92,7 @@ pub fn add(
                 }
             },
             Backend::Keyring | Backend::Encrypted | Backend::Plaintext => {
-                key = read_key(prompter, name, args.stdin, args.key.clone())?;
+                key = read_key(prompter, name, args.stdin, args.key.as_deref())?;
                 Address::from_private_key(&key)?;
                 NewSigner::Key {
                     key: &key,
@@ -253,10 +253,7 @@ fn removal_consent(
 
 fn migrate(backend: &dyn KeyBackend, args: &SignerMigrateArgs) -> Result<i32> {
     let mut chainz = open()?;
-    let target = args
-        .to
-        .map(Backend::from)
-        .unwrap_or_else(|| signer::safe_default(backend));
+    let target = args.to.unwrap_or_else(|| signer::safe_default(backend));
     let all = args.all;
     let names: Vec<String> = match args.name.clone() {
         Some(n) => {

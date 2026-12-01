@@ -130,7 +130,8 @@ fn chain_arguments_complete_names_and_aliases() {
     assert_set(fish(&sb, &["x", "ma"]), &["mainnet"]);
     assert_set(fish(&sb, &["env", "b"]), &["base"]);
     assert_set(fish(&sb, &["ls", "e"]), &["eth"]);
-    assert_set(fish(&sb, &["rm", ""]), &["eth", "base", "mainnet"]);
+    // `rm` takes the exact name: an alias is refused, so not offered.
+    assert_set(fish(&sb, &["rm", ""]), &["eth", "base"]);
     assert_set(fish(&sb, &["update", "b"]), &["base"]);
     assert_set(fish(&sb, &["doctor", "e"]), &["eth"]);
     assert_set(fish(&sb, &["edit", "e"]), &["eth"]);
@@ -192,8 +193,20 @@ fn rpc_completes_the_typed_chain_endpoints() {
         fish(&sb, &["update", "base", "--failover", "p"]),
         &["public"],
     );
-    // --rm-rpc never offers the active endpoint: removing it is refused.
+    // `update` resolves a prefix, and with no chain opens a picker rather
+    // than taking the default chain.
+    assert_set(
+        fish(&sb, &["update", "ba", "--rpc", ""]),
+        &["public", "quicknode"],
+    );
+    assert!(fish(&sb, &["update", "--rpc", ""]).is_empty());
+    // --rm-rpc offers the active endpoint only when --rpc activates
+    // another: otherwise removing it is refused.
     assert_set(fish(&sb, &["update", "eth", "--rm-rpc", ""]), &["llama"]);
+    assert_set(
+        fish(&sb, &["update", "eth", "--rpc", "llama", "--rm-rpc", ""]),
+        &["alchemy", "llama"],
+    );
     assert_set(
         fish(
             &sb,

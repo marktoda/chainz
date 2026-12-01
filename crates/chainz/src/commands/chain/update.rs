@@ -4,8 +4,7 @@
 
 use crate::cli::{UpdateArgs, usage_error};
 use crate::load::open;
-use crate::probe::check;
-use crate::prompt::{self, Ask, Esc, StdinTrim, Tty, read_stdin_secret};
+use crate::prompt::{Ask, Esc, SecretInput, StdinTrim, UrlPick, pick_or_url};
 use crate::select::pick_chain;
 use crate::{ui, view};
 use anyhow::Result;
@@ -16,7 +15,7 @@ use chainz_core::tx::{ChainEdit, EditReport};
 use zeroize::Zeroizing;
 
 /// `update`.
-pub fn update(args: &UpdateArgs) -> Result<i32> {
+pub fn update(args: &UpdateArgs, ask: &mut dyn Ask) -> Result<i32> {
     let command: &[&str] = &["update"];
     let mut chainz = open()?;
     // Usage and the chain first: stdin is read only for a valid command.
@@ -27,7 +26,7 @@ pub fn update(args: &UpdateArgs) -> Result<i32> {
         .collect::<Result<_>>()?;
     let mut flags = build_edit(args, headers);
     let menu_wanted = flags.is_empty() && !args.api_key_stdin && args.api_key.is_none();
-    if !Tty.is_interactive() && (args.chain.is_none() || menu_wanted) {
+    if !ask.is_interactive() && (args.chain.is_none() || menu_wanted) {
         return Err(usage_error(
             command,
             "off a terminal, name a chain and at least one change (on a terminal, no flags open a menu)",
@@ -37,11 +36,11 @@ pub fn update(args: &UpdateArgs) -> Result<i32> {
         Some(query) => resolve::configured(chainz.config(), query, Policy::Prefix)?
             .0
             .to_string(),
-        None => pick_chain(&chainz, &mut Tty, "Chain to change")?,
+        None => pick_chain(&chainz, ask, "Chain to change")?,
     };
     flags.api_key = api_key(args)?;
     let edit = if menu_wanted {
-        menu(&mut Tty, chainz.config(), &chainz.secrets()?.vars, &name)?
+        menu(ask, chainz.config(), &chainz.secrets()?.vars, &name)?
     } else {
         flags
     };
@@ -50,7 +49,7 @@ pub fn update(args: &UpdateArgs) -> Result<i32> {
         return Ok(0);
     }
     if !args.no_check {
-        check_new_urls(&chainz, &name, &edit)?;
+        super::check_added(&chainz, &name, chainz.config().chain(&name)?, &edit, None)?;
     }
     let report = chainz.transact(|tx| tx.edit_chain(&name, &edit))?;
     print_report(&report);
@@ -59,14 +58,13 @@ pub fn update(args: &UpdateArgs) -> Result<i32> {
 
 /// The API key the flags give: read from stdin for `--api-key-stdin`.
 fn api_key(args: &UpdateArgs) -> Result<Option<Zeroizing<String>>> {
-    Ok(if args.api_key_stdin {
-        Some(read_stdin_secret("API key", StdinTrim::Whitespace)?)
-    } else if let Some(key) = &args.api_key {
-        prompt::warn_secret_argument("an API key", "--api-key-stdin");
-        Some(Zeroizing::new(key.clone()))
-    } else {
-        None
-    })
+    SecretInput {
+        what: "an API key",
+        instead: "--api-key-stdin",
+        stdin_label: "API key",
+        trim: StdinTrim::Whitespace,
+    }
+    .given(args.api_key.as_deref(), args.api_key_stdin)
 }
 
 /// The patch the flags ask for (empty when there are none), once the
@@ -99,19 +97,6 @@ fn build_edit(args: &UpdateArgs, headers: Vec<(String, String)>) -> ChainEdit {
         add_aliases: args.aliases.clone(),
         remove_aliases: args.rm_aliases.clone(),
     }
-}
-
-/// Every endpoint the edit adds (a `--rpc` URL, `--add-rpc`) must answer
-/// with the chain's ID (with the headers the edit gives it); websockets
-/// are not checked.
-fn check_new_urls(chainz: &chainz_core::Chainz, name: &str, edit: &ChainEdit) -> Result<()> {
-    let chain = &chainz.config().chains[name];
-    for (ep, endpoint, _) in edit.added_endpoints(name, chain, &chainz.secrets()?.vars)? {
-        if !endpoint.is_websocket() {
-            check(chainz, name, chain.id, &ep, &endpoint)?;
-        }
-    }
-    Ok(())
 }
 
 fn print_report(report: &EditReport) {
@@ -192,7 +177,7 @@ pub(super) fn menu(
         let before = edit.clone();
         match pick {
             0 => {
-                let mut options: Vec<String> = chain
+                let options: Vec<String> = chain
                     .rpcs
                     .iter()
                     .map(|(ep, e)| {
@@ -203,25 +188,25 @@ pub(super) fn menu(
                         )
                     })
                     .collect();
-                options.push("Enter a URL…".to_string());
                 let current = match edit.rpc_choice(name, chain, vars) {
                     Ok(Some(RpcChoice::Existing(ep))) => chain.rpcs.get_index_of(&ep),
                     Ok(Some(RpcChoice::New(..))) => Some(chain.rpcs.len()),
                     _ => chain.rpcs.get_index_of(&chain.rpc),
                 };
-                let Some(pick) =
-                    ask.choose("Active RPC", &options, current.unwrap_or(0), Esc::Back)?
+                let Some(picked) =
+                    pick_or_url(ask, "Active RPC", &options, current.unwrap_or(0), Esc::Back)?
                 else {
                     cursor = pick;
                     continue;
                 };
-                edit.rpc = match chain.rpcs.get_index(pick) {
-                    Some((ep, _)) if *ep == chain.rpc => None,
-                    Some((ep, _)) => Some(ep.clone()),
-                    None => match ask.text("RPC URL", None)?.trim() {
-                        "" => edit.rpc.take(),
-                        url => Some(url.to_string()),
-                    },
+                edit.rpc = match picked {
+                    UrlPick::Item(i) => {
+                        let ep = chain.rpcs.get_index(i).expect("picked from the list").0;
+                        (*ep != chain.rpc).then(|| ep.clone())
+                    }
+                    // Nothing typed keeps what was pending.
+                    UrlPick::Url(url) if url.is_empty() => edit.rpc.take(),
+                    UrlPick::Url(url) => Some(url),
                 };
             }
             1 => {
@@ -268,8 +253,7 @@ pub(super) fn menu(
                 if explorer.is_some()
                     && ask.confirm("Set its API key (stored in secrets.toml)?", false)?
                 {
-                    let key = ask.secret("API key")?;
-                    edit.api_key = (!key.is_empty()).then_some(key);
+                    edit.api_key = crate::prompt::optional_secret(ask, "API key")?;
                 }
                 edit.explorer =
                     (explorer != chain.explorer || edit.api_key.is_some()).then_some(explorer);
@@ -418,6 +402,22 @@ path = "/o"
         assert_eq!(edit.add_aliases, ["main", "l1"]);
         assert_eq!(edit.remove_aliases, ["mainnet"]);
         assert_eq!(script.asked.len(), 13);
+    }
+
+    /// A blank key skips it, as `init` does, rather than failing the
+    /// whole edit as an empty key afterwards.
+    #[test]
+    fn a_blank_api_key_is_skipped() {
+        let mut script = Script::new([
+            Pick(2),    // Explorer
+            Pick(0),    // etherscan (built in)
+            Yes(true),  // set its key
+            Text("  "), // nothing typed
+            Pick(5),    // Done
+        ]);
+        let edit = menu(&mut script, &config(), &Vars::new(), "eth").unwrap();
+        assert!(edit.api_key.is_none());
+        assert_eq!(edit.explorer, Some(Some("etherscan".to_string())));
     }
 
     /// The menu previews the aliases `update` will write: without case,

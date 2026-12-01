@@ -88,7 +88,8 @@ impl Held {
     }
 }
 
-/// The role of an endpoint added with [`Tx::add_endpoint_url`].
+/// The role of an endpoint a [`ChainEdit`] adds
+/// ([`ChainEdit::added_endpoints`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndpointRole {
     /// Neither active nor in failover.
@@ -339,7 +340,7 @@ impl Tx {
     /// has, by [`Endpoint::same_url`] over `secrets.toml`'s variables), and
     /// literal secrets in the URL and headers move into variables. Returns
     /// the endpoint's name and what moved.
-    pub fn add_endpoint_url(
+    pub(crate) fn add_endpoint_url(
         &mut self,
         chain: &str,
         name: Option<&str>,

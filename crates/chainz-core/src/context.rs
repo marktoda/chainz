@@ -16,7 +16,7 @@ use crate::contract::{
 };
 use crate::grammar::{self, Piece};
 use crate::labels::{LabelError, LabelIndex};
-use crate::model::{Backend, Chain, Config};
+use crate::model::{Backend, Chain, Config, Signer};
 use crate::names::{self, ContextToken, Token};
 use crate::redact;
 use crate::resolve::{self, ChainRef};
@@ -43,20 +43,16 @@ pub struct ExecOptions {
     /// `--direct`: bypass a running gateway.
     pub direct: bool,
     /// `--expose-key`: export the signer's key as `RAW_PRIVATE_KEY`
-    /// (refused on a fork; the key is read by [`Context::unlock_key`]).
+    /// (refused on a fork; the key is read by [`Context::prepare`]).
     pub expose_key: bool,
 }
 
 /// The signer for a context.
 #[derive(Debug, Clone)]
 struct SignerContext {
-    /// Signer name.
     name: String,
-    /// Backend.
-    backend: Backend,
-    /// Cached address.
-    address: Option<Address>,
-    /// Keystore file (keystore backend).
+    record: Signer,
+    /// The keystore file, `~` expanded (keystore backend).
     keystore: Option<PathBuf>,
 }
 
@@ -106,7 +102,9 @@ pub struct Context {
     explorer: Option<ExplorerContext>,
     /// `--expose-key` was asked for (and allowed: not a fork, a signer).
     expose_key: bool,
-    /// The unlocked key, once [`Context::unlock_key`] ran.
+    /// `--direct`: other chains' `@rpc:x` bypass the gateway too.
+    direct: bool,
+    /// The unlocked key, once [`Context::prepare`] ran.
     key: Option<Zeroizing<String>>,
 }
 
@@ -177,25 +175,28 @@ pub struct Exports {
     pub unset: Vec<&'static str>,
     /// Things the user should know (a key that is not exported, say).
     pub warnings: Vec<String>,
-    /// `--expose-key` without an unlocked key: only `--explain` may use it.
-    locked_key: bool,
 }
 
 impl Exports {
-    /// Apply to `command`: remove every contract variable, then set this
-    /// context's. Refuses when `--expose-key`'s key was never unlocked.
-    pub fn apply(&self, command: &mut std::process::Command) -> Result<()> {
-        if self.locked_key {
-            bail!("--expose-key: the signer's key was not unlocked");
-        }
+    /// Remove every contract variable from `command`, then set these.
+    fn apply(&self, command: &mut std::process::Command) {
         for name in CONTRACT_VARS {
             command.env_remove(name);
         }
         for var in &self.set {
             command.env(var.name, &var.value);
         }
-        Ok(())
     }
+}
+
+/// Arguments with their `@tokens` expanded, and the deprecation warnings
+/// the expansion gave (each once).
+#[derive(Debug)]
+pub struct Expanded {
+    /// Each argument's value and its safe-to-print form.
+    pub argv: Vec<ExpandedArg>,
+    /// Deprecated tokens used, each once, in the order first seen.
+    pub warnings: Vec<String>,
 }
 
 /// What `--explain` reports about a context, all safe to print.
@@ -270,6 +271,7 @@ pub fn build(
         signer,
         explorer,
         expose_key: opts.expose_key,
+        direct: opts.direct,
         key: None,
     })
 }
@@ -315,8 +317,7 @@ fn signer_context(config: &Config, name: Option<&str>) -> Result<Option<SignerCo
             .then(|| signer.path.as_deref().map(crate::paths::expand_tilde))
             .flatten(),
         name: name.to_string(),
-        backend: signer.backend,
-        address: signer.address,
+        record: signer.clone(),
     }))
 }
 
@@ -374,40 +375,52 @@ impl Context {
             signer: self
                 .signer
                 .as_ref()
-                .map(|s| (s.name.as_str(), s.address, s.backend)),
+                .map(|s| (s.name.as_str(), s.record.address, s.record.backend)),
             explorer: self.explorer.as_ref().map(|e| e.name.as_str()),
         }
     }
 
-    /// For `--expose-key`: read the signer's key (keyring, password prompt
-    /// or `op read`) so [`exports`](Self::exports) can set
-    /// `RAW_PRIVATE_KEY`. Does nothing without `--expose-key`.
-    pub fn unlock_key(
+    /// `args` with every `@token` expanded for this context.
+    pub fn expand(&self, chainz: &Chainz, runtime: &Runtime, args: &[String]) -> Result<Expanded> {
+        let expander = Expander::new(chainz, runtime, self);
+        let argv = expander.expand_args(args)?;
+        Ok(Expanded {
+            argv,
+            warnings: expander.warnings(),
+        })
+    }
+
+    /// Ready `command` to run in this context: with `--expose-key` the
+    /// signer's key is read first (keyring, password prompt or `op read`),
+    /// then every contract variable is removed from its environment and
+    /// this context's are set. Returns the exports' warnings.
+    pub fn prepare(
         &mut self,
         chainz: &Chainz,
         keys: &dyn KeyBackend,
         prompter: &dyn Prompter,
-    ) -> Result<()> {
-        if !self.expose_key {
-            return Ok(());
+        command: &mut std::process::Command,
+    ) -> Result<Vec<String>> {
+        if self.expose_key && self.key.is_none() {
+            let Some(signer) = &self.signer else {
+                bail!(no_signer(&self.chain));
+            };
+            self.key = Some(crate::signer::unlock(
+                keys,
+                prompter,
+                &signer.name,
+                &signer.record,
+                chainz.secrets()?,
+            )?);
         }
-        let Some(name) = self.signer.as_ref().map(|s| s.name.as_str()) else {
-            bail!(no_signer(&self.chain));
-        };
-        let signer = chainz.config().signer(name)?;
-        self.key = Some(crate::signer::unlock(
-            keys,
-            prompter,
-            name,
-            signer,
-            chainz.secrets()?,
-        )?);
-        Ok(())
+        let exports = self.exports()?;
+        exports.apply(command);
+        Ok(exports.warnings)
     }
 
-    /// The environment for this context. With `--expose-key` and no
-    /// unlocked key, `RAW_PRIVATE_KEY` is listed (for `--explain`) but
-    /// [`Exports::apply`] refuses.
+    /// The environment for this context. With `--expose-key` before
+    /// [`prepare`](Self::prepare), `RAW_PRIVATE_KEY` is listed for
+    /// `--explain` with no value.
     pub fn exports(&self) -> Result<Exports> {
         let mut set = Vec::with_capacity(12);
         let mut warnings = Vec::new();
@@ -436,7 +449,7 @@ impl Context {
             }
         }
         if let Some(signer) = &self.signer {
-            if let Some(address) = signer.address {
+            if let Some(address) = signer.record.address {
                 push(ETH_FROM, address.to_string(), Shown::Plain);
                 push(WALLET_ADDRESS, address.to_string(), Shown::Plain);
             }
@@ -459,7 +472,6 @@ impl Context {
             set,
             unset,
             warnings,
-            locked_key: self.expose_key && self.key.is_none(),
         })
     }
 }
@@ -491,11 +503,10 @@ impl ExpandedArg {
 
 /// Expands `@tokens` in argv for one context. Label and other-chain
 /// lookups are built lazily, only when a token needs them.
-pub struct Expander<'a> {
+struct Expander<'a> {
     chainz: &'a Chainz,
     runtime: &'a Runtime,
     ctx: &'a Context,
-    direct: bool,
     labels: OnceCell<LabelIndex>,
     others: RefCell<HashMap<String, Rc<Other>>>,
     warnings: RefCell<Vec<String>>,
@@ -555,23 +566,18 @@ impl<'s> Scope<'s> {
 }
 
 impl<'a> Expander<'a> {
-    /// An expander for `ctx`.
-    /// `direct`: other chains' `@rpc:x` bypass the gateway too (`--direct`).
-    pub fn new(chainz: &'a Chainz, runtime: &'a Runtime, ctx: &'a Context, direct: bool) -> Self {
+    fn new(chainz: &'a Chainz, runtime: &'a Runtime, ctx: &'a Context) -> Self {
         Self {
             chainz,
             runtime,
             ctx,
-            direct,
             labels: OnceCell::new(),
             others: RefCell::new(HashMap::new()),
             warnings: RefCell::new(Vec::new()),
         }
     }
 
-    /// Deprecation warnings collected during expansion, each once, in the
-    /// order first seen.
-    pub fn warnings(&self) -> Vec<String> {
+    fn warnings(&self) -> Vec<String> {
         self.warnings.borrow().clone()
     }
 
@@ -582,8 +588,7 @@ impl<'a> Expander<'a> {
         }
     }
 
-    /// Expand every argument.
-    pub fn expand_args(&self, args: &[String]) -> Result<Vec<ExpandedArg>> {
+    fn expand_args(&self, args: &[String]) -> Result<Vec<ExpandedArg>> {
         args.iter().map(|arg| self.expand_arg(arg)).collect()
     }
 
@@ -697,7 +702,7 @@ impl<'a> Expander<'a> {
         if other.rpc.get().is_none() {
             let (chain_name, _, fork) = chain_of(self.chainz.config(), &other.target)?;
             let opts = ExecOptions {
-                direct: self.direct,
+                direct: self.ctx.direct,
                 ..ExecOptions::default()
             };
             let rpc = rpc_context(self.chainz, self.runtime, &chain_name, fork.as_ref(), &opts)?;
@@ -738,10 +743,10 @@ impl<'a> Expander<'a> {
             ContextToken::Chain => ExpandedArg::public(chain.to_string()),
             ContextToken::Wallet => {
                 let signer = scope.signer().ok_or_else(|| anyhow!(no_signer(chain)))?;
-                let address = signer.address.ok_or_else(|| {
+                let address = signer.record.address.ok_or_else(|| {
                     anyhow!(crate::signer::no_cached_address(
                         &signer.name,
-                        signer.backend
+                        signer.record.backend
                     ))
                 })?;
                 ExpandedArg::public(address.to_string())

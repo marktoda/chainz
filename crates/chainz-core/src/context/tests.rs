@@ -262,9 +262,9 @@ fn forks_use_anvil_and_never_export_keystore() {
 fn expand(f: &TempStore, chain: &str, args: &[&str]) -> Result<Vec<String>> {
     let opts = ExecOptions::default();
     let c = ctx(f, chain, &opts)?;
-    let e = Expander::new(&f.chainz, &f.runtime, &c, opts.direct);
     let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-    Ok(e.expand_args(&args)?.into_iter().map(|a| a.value).collect())
+    let expanded = c.expand(&f.chainz, &f.runtime, &args)?;
+    Ok(expanded.argv.into_iter().map(|a| a.value).collect())
 }
 
 #[test]
@@ -449,7 +449,6 @@ fn deprecated_tokens_warn_and_secrets_are_redacted_for_explain() {
     let f = fixture();
     let opts = ExecOptions::default();
     let c = ctx(&f, "eth", &opts).unwrap();
-    let e = Expander::new(&f.chainz, &f.runtime, &c, opts.direct);
     let args: Vec<String> = [
         "@chainname",
         "@verifier_api_key",
@@ -459,7 +458,8 @@ fn deprecated_tokens_warn_and_secrets_are_redacted_for_explain() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let out = e.expand_args(&args).unwrap();
+    let expanded = c.expand(&f.chainz, &f.runtime, &args).unwrap();
+    let out = expanded.argv;
     assert_eq!(out[0].value, "eth");
     assert_eq!(out[1].value, "es-key");
     assert_eq!(out[1].display, "[REDACTED]");
@@ -470,7 +470,7 @@ fn deprecated_tokens_warn_and_secrets_are_redacted_for_explain() {
     );
     // Each warning once, even when repeated non-adjacently.
     assert_eq!(
-        e.warnings(),
+        expanded.warnings,
         [
             "@chainname is deprecated; use @chain",
             "@verifier_api_key is deprecated; use @explorer_key"
@@ -493,7 +493,7 @@ fn exports_list_unset_contract_vars_and_warnings_once() {
     assert_eq!(exports.warnings.len(), 1, "{:?}", exports.warnings);
     assert!(exports.warnings[0].starts_with("not exporting the explorer key: "));
     let mut command = std::process::Command::new("true");
-    exports.apply(&mut command).unwrap();
+    exports.apply(&mut command);
     let removed: Vec<_> = command
         .get_envs()
         .filter(|(_, v)| v.is_none())
@@ -521,19 +521,35 @@ fn expose_key_needs_a_signer_and_no_fork_and_an_unlocked_key() {
     let err = ctx(&f, "eth-fork", &expose).unwrap_err().to_string();
     assert!(err.contains("refused on a fork"), "{err}");
 
-    // Listed (redacted) for --explain, but never applied while locked.
-    let c = ctx(&f, "eth", &expose).unwrap();
-    let exports = c.exports().unwrap();
-    let raw = exports
-        .set
-        .iter()
-        .find(|v| v.name() == RAW_PRIVATE_KEY)
+    // Listed (redacted, empty) for --explain; prepare unlocks it first.
+    let mut c = ctx(&f, "eth", &expose).unwrap();
+    let raw = |c: &Context| {
+        c.exports()
+            .unwrap()
+            .set
+            .into_iter()
+            .find(|v| v.name() == RAW_PRIVATE_KEY)
+            .unwrap()
+    };
+    assert_eq!(raw(&c).display(), "[REDACTED]");
+    assert_eq!(raw(&c).value(), "");
+    let keys = crate::signer::MemoryKeyBackend {
+        keyring: true,
+        ..Default::default()
+    };
+    let key = "0x0000000000000000000000000000000000000000000000000000000000000001";
+    keys.entries.borrow_mut().insert(
+        ("chainz".to_string(), "default".to_string()),
+        key.to_string(),
+    );
+    let mut command = std::process::Command::new("true");
+    c.prepare(&f.chainz, &keys, &keys, &mut command).unwrap();
+    let exported = command
+        .get_envs()
+        .find(|(k, _)| *k == RAW_PRIVATE_KEY)
+        .and_then(|(_, v)| v)
         .unwrap();
-    assert_eq!(raw.display(), "[REDACTED]");
-    let err = exports
-        .apply(&mut std::process::Command::new("true"))
-        .unwrap_err();
-    assert!(err.to_string().contains("not unlocked"), "{err}");
+    assert_eq!(exported, key);
 }
 
 #[test]

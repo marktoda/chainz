@@ -17,11 +17,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use chainz_core::Chainz;
-use chainz_core::context::Expander;
 use chainz_core::runtime::Runtime;
-use chainz_core::signer::SystemKeyBackend;
 
-use super::{context_for, explain, exports, shell_quote, spawn_error};
+use super::{command, context_for, expand, explain, exports, quoted, spawn_error};
 use crate::cli::{ContextArgs, ExecArgs, usage_error};
 use crate::ui;
 
@@ -150,18 +148,10 @@ fn prepare(chainz: &Chainz, runtime: &Runtime, args: &ExecArgs, query: &str) -> 
             };
         }
     };
-    let command = (|| {
-        let expander = Expander::new(chainz, runtime, &ctx, args.context.direct);
-        let argv = expander.expand_args(&args.command)?;
-        for warning in expander.warnings() {
-            eprintln!("{}", ui::ERR.warn(&warning));
-        }
-        ctx.unlock_key(chainz, &SystemKeyBackend, &crate::prompt::Terminal)?;
-        let mut command = Command::new(&argv[0].value);
-        command.args(argv[1..].iter().map(|a| &a.value));
-        exports(&ctx)?.apply(&mut command)?;
-        Ok((command, argv[0].display.clone()))
-    })();
+    let command = expand(chainz, runtime, &ctx, &args.command).and_then(|argv| {
+        let program = argv[0].display.clone();
+        Ok((command(chainz, &mut ctx, &argv)?, program))
+    });
     Job {
         name: ctx.chain().to_string(),
         id: Some(ctx.chain_id()),
@@ -178,16 +168,11 @@ fn explain_each(
 ) -> Result<i32> {
     for (i, query) in queries.iter().enumerate() {
         let ctx = context(chainz, runtime, args, query)?;
-        let expander = Expander::new(chainz, runtime, &ctx, args.context.direct);
-        let argv: Vec<String> = expander
-            .expand_args(&args.command)?
-            .iter()
-            .map(|a| shell_quote(&a.display))
-            .collect();
+        let argv = expand(chainz, runtime, &ctx, &args.command)?;
         if i > 0 {
             println!();
         }
-        print!("{}", explain(&ctx, &exports(&ctx)?, &argv.join(" ")));
+        print!("{}", explain(&ctx, &exports(&ctx)?, &quoted(&argv)));
     }
     Ok(0)
 }

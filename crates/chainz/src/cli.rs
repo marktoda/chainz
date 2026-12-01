@@ -260,7 +260,7 @@ pub struct ContextArgs {
     pub signer: Option<String>,
     /// Use this endpoint instead of the active one, or a URL for this run
     /// only (not saved)
-    #[arg(long, value_name = "NAME|URL", add = ArgValueCompleter::new(complete::endpoints))]
+    #[arg(long, value_name = "NAME|URL", add = ArgValueCompleter::new(complete::context_endpoints))]
     pub rpc: Option<String>,
     /// Bypass a running gateway
     #[arg(long)]
@@ -537,7 +537,7 @@ pub struct AddArgs {
 #[derive(Debug, Args)]
 pub struct RmArgs {
     /// Exact chain name or ID
-    #[arg(add = ArgValueCompleter::new(complete::configured_chains))]
+    #[arg(add = ArgValueCompleter::new(complete::chain_names))]
     pub chain: String,
     /// Remove without asking (required off a terminal)
     #[arg(long, short)]
@@ -621,41 +621,15 @@ pub struct UpdateArgs {
     pub rm_aliases: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum BackendArg {
-    Keyring,
-    Encrypted,
-    #[value(name = "1password")]
-    OnePassword,
-    Keystore,
-    Plaintext,
-}
-
-impl From<BackendArg> for Backend {
-    fn from(arg: BackendArg) -> Self {
-        match arg {
-            BackendArg::Keyring => Backend::Keyring,
-            BackendArg::Encrypted => Backend::Encrypted,
-            BackendArg::OnePassword => Backend::OnePassword,
-            BackendArg::Keystore => Backend::Keystore,
-            BackendArg::Plaintext => Backend::Plaintext,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum MigrateTarget {
-    Keyring,
-    Encrypted,
-}
-
-impl From<MigrateTarget> for Backend {
-    fn from(arg: MigrateTarget) -> Self {
-        match arg {
-            MigrateTarget::Keyring => Backend::Keyring,
-            MigrateTarget::Encrypted => Backend::Encrypted,
-        }
-    }
+/// A `--backend`-style argument taking the config spellings of `choices`.
+fn backend(choices: &'static [Backend]) -> impl clap::builder::TypedValueParser<Value = Backend> {
+    use clap::builder::TypedValueParser;
+    clap::builder::PossibleValuesParser::new(choices.iter().map(|b| b.as_str())).map(|name| {
+        *choices
+            .iter()
+            .find(|b| b.as_str() == name)
+            .expect("a possible value")
+    })
 }
 
 #[derive(Debug, Subcommand)]
@@ -682,8 +656,14 @@ pub struct SignerAddArgs {
     #[arg(long, hide = true, conflicts_with = "stdin")]
     pub key: Option<String>,
     /// Where the key lives (default: keyring, else encrypted)
-    #[arg(long, value_enum)]
-    pub backend: Option<BackendArg>,
+    #[arg(long, value_parser = backend(&[
+        Backend::Keyring,
+        Backend::Encrypted,
+        Backend::OnePassword,
+        Backend::Keystore,
+        Backend::Plaintext,
+    ]))]
+    pub backend: Option<Backend>,
     /// Keystore file (keystore backend)
     #[arg(long)]
     pub path: Option<String>,
@@ -723,8 +703,8 @@ pub struct SignerMigrateArgs {
     #[arg(long, conflicts_with = "name")]
     pub all: bool,
     /// Destination (default: keyring, else encrypted)
-    #[arg(long, value_enum)]
-    pub to: Option<MigrateTarget>,
+    #[arg(long, value_parser = backend(&[Backend::Keyring, Backend::Encrypted]))]
+    pub to: Option<Backend>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -870,6 +850,93 @@ pub struct VarRmArgs {
 mod tests {
     use super::{HELP_GROUPS, Opt};
     use clap::CommandFactory;
+
+    /// Every `chainz …` hint in a message, in any crate's source, is a
+    /// command line clap accepts: placeholders (`{name}`, `<chain>`,
+    /// `NAME`, `…`) stand for a value, `a|b` and `[…]` for their first
+    /// choice, and a pipe ends the line. A missing required argument is
+    /// fine (`chainz fork` names the command); an unknown subcommand,
+    /// flag or value is a stale hint.
+    #[test]
+    fn hints_name_real_commands() {
+        use clap::error::ErrorKind;
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        fn value(placeholder: &str) -> &'static str {
+            match placeholder {
+                "backend" => "keyring",
+                "shell" => "zsh",
+                _ => "x",
+            }
+        }
+        fn argv(hint: &str) -> Vec<String> {
+            let mut argv = vec!["chainz".to_string()];
+            for word in hint.split_whitespace().skip(1) {
+                if word == "|" {
+                    break;
+                }
+                if word.starts_with("2>") {
+                    continue;
+                }
+                let word = word.trim_matches(['[', ']', '\'', '"']);
+                let word = word.split('|').next().unwrap();
+                let word = match word.strip_prefix(['{', '<']) {
+                    Some(inner) => value(inner.trim_end_matches(['}', '>'])),
+                    None if word == "…" => "x",
+                    None => word,
+                };
+                argv.push(word.to_string());
+            }
+            argv
+        }
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files = Vec::new();
+        for krate in std::fs::read_dir(&crates).unwrap() {
+            let src = krate.unwrap().path().join("src");
+            if src.is_dir() {
+                sources(&src, &mut files);
+            }
+        }
+        let (mut checked, mut stale) = (0, Vec::new());
+        for file in &files {
+            let text = std::fs::read_to_string(file).unwrap();
+            for hint in text.split('`').skip(1).step_by(2) {
+                let Some(rest) = hint.strip_prefix("chainz ") else {
+                    continue;
+                };
+                // Built at run time (`chainz {path} {args}`) or about help
+                // itself: nothing to check.
+                if rest.starts_with(['{', '…'])
+                    || rest.starts_with("COMMAND")
+                    || hint.contains('\n')
+                {
+                    continue;
+                }
+                checked += 1;
+                let argv = argv(hint);
+                if let Err(e) = super::command().try_get_matches_from(&argv)
+                    && !matches!(
+                        e.kind(),
+                        ErrorKind::MissingRequiredArgument
+                            | ErrorKind::MissingSubcommand
+                            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+                    )
+                {
+                    stale.push(format!("{}: `{hint}` ({:?})", file.display(), e.kind()));
+                }
+            }
+        }
+        assert!(checked > 40, "found only {checked} hints");
+        assert!(stale.is_empty(), "stale hints:\n{}", stale.join("\n"));
+    }
 
     /// Hidden flags are for maintainers: the README (for users) never
     /// mentions one.
