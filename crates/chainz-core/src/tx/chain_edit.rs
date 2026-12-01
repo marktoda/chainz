@@ -358,9 +358,7 @@ impl Tx {
     /// signer). Returns those chains, in config order.
     pub fn attach_signer_where_missing(&mut self, signer: &str) -> Result<Vec<String>> {
         let config = self.config()?;
-        if !config.signers.contains_key(signer) {
-            bail!("signer '{signer}' not found");
-        }
+        config.signer(signer)?;
         let bare: Vec<String> = config
             .chains
             .iter()
@@ -408,11 +406,7 @@ impl Tx {
     /// edit reports none), then the explorer key and the rename.
     pub fn edit_chain(&mut self, name: &str, edit: &ChainEdit) -> Result<EditReport> {
         let config = self.config()?;
-        let chain = config
-            .chains
-            .get(name)
-            .ok_or_else(|| anyhow!("chain '{name}' not found"))?
-            .clone();
+        let chain = config.chain(name)?.clone();
         let mut report = EditReport {
             chain: name.to_string(),
             ..EditReport::default()
@@ -517,9 +511,7 @@ impl Tx {
         edit: &ChainEdit,
         report: &mut EditReport,
     ) -> Result<()> {
-        let Some(mut endpoint) = chain.rpcs.get(ep_name).cloned() else {
-            bail!("chain '{name}' has no endpoint '{ep_name}'");
-        };
+        let mut endpoint = chain.endpoint(name, ep_name)?.clone();
         let mut changed = false;
         if edit.clear_headers && !endpoint.headers.is_empty() {
             endpoint.headers.clear();
@@ -585,7 +577,7 @@ impl Tx {
             anyhow!("chain '{name}' has no explorer to set a key for; pass --explorer")
         })?;
         let mut explorer = config.explorers[&explorer_name].clone();
-        let var = crate::extract::explorer_key_var(&explorer_name, &explorer);
+        let var = explorer.key_var(&explorer_name);
         let held = self.secrets()?.vars.get(&var).map(|v| v == key);
         self.set_var(&var, key)?;
         let reference = format!("${{{var}}}");

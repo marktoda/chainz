@@ -1,27 +1,34 @@
-//! The `encrypted` signer backend's envelope format in `secrets.toml`:
-//! base64 AES-256-GCM ciphertext, a 12-byte nonce, an Argon2id salt and the
-//! KDF parameters. Decoding and checking it needs no password and no
-//! cipher, so validation reads it without the signer crypto
-//! ([`crate::signer`] encrypts and decrypts).
+//! The `encrypted` signer backend's envelope in `secrets.toml`: base64
+//! AES-256-GCM ciphertext, a 12-byte nonce, an Argon2id salt and the KDF
+//! parameters. [`seal`] and [`open`] are the crypto; [`Envelope::read`]
+//! decodes and checks a record without a password (validation and v1
+//! migration use it).
 
 use crate::secrets::SignerSecret;
+use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::{Aes256Gcm, Nonce};
 use anyhow::{Result, anyhow, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use rand::Rng;
+use zeroize::Zeroizing;
 
-/// The envelope version this build reads and writes.
+/// The envelope version this build reads and writes. A record without one
+/// is version 1 (v1 wrote none).
 pub(crate) const VERSION: u8 = 1;
+const NONCE_LEN: usize = 12;
+const SALT_LEN: usize = 16;
 // Argon2 0.5 defaults, persisted per record so library default changes
 // never strand an existing key.
-pub(crate) const KDF_MEMORY_KIB: u32 = 19_456;
-pub(crate) const KDF_ITERATIONS: u32 = 2;
-pub(crate) const KDF_PARALLELISM: u32 = 1;
+const KDF_MEMORY_KIB: u32 = 19_456;
+const KDF_ITERATIONS: u32 = 2;
+const KDF_PARALLELISM: u32 = 1;
 
 /// An envelope's decoded parts.
 pub(crate) struct Envelope {
-    pub(crate) ciphertext: Vec<u8>,
-    pub(crate) nonce: Vec<u8>,
-    pub(crate) salt: Vec<u8>,
-    pub(crate) kdf: argon2::Params,
+    ciphertext: Vec<u8>,
+    nonce: Vec<u8>,
+    salt: Vec<u8>,
+    kdf: argon2::Params,
 }
 
 impl Envelope {
@@ -38,7 +45,7 @@ impl Envelope {
         let ciphertext = decode("ciphertext", &secret.ciphertext)?;
         let nonce = decode("nonce", &secret.nonce)?;
         let salt = decode("salt", &secret.salt)?;
-        if ciphertext.is_empty() || nonce.len() != 12 || salt.len() < 16 {
+        if ciphertext.is_empty() || nonce.len() != NONCE_LEN || salt.len() < SALT_LEN {
             bail!("invalid encrypted-key parameters");
         }
         let envelope = Envelope {
@@ -56,7 +63,7 @@ impl Envelope {
 
     /// The `secrets.toml` record for freshly encrypted parts, with this
     /// build's KDF parameters.
-    pub(crate) fn record(ciphertext: &[u8], nonce: &[u8], salt: &[u8]) -> SignerSecret {
+    fn record(ciphertext: &[u8], nonce: &[u8], salt: &[u8]) -> SignerSecret {
         let mut secret = SignerSecret::default();
         secret.ciphertext = Some(BASE64.encode(ciphertext));
         secret.nonce = Some(BASE64.encode(nonce));
@@ -70,14 +77,53 @@ impl Envelope {
 }
 
 /// Argon2id parameters, within safety limits.
-pub(crate) fn kdf_params(
-    memory_kib: u32,
-    iterations: u32,
-    parallelism: u32,
-) -> Result<argon2::Params> {
+fn kdf_params(memory_kib: u32, iterations: u32, parallelism: u32) -> Result<argon2::Params> {
     if memory_kib > 262_144 || iterations > 10 || parallelism > 16 {
         bail!("key-derivation parameters exceed safety limits");
     }
     argon2::Params::new(memory_kib, iterations, parallelism, Some(32))
         .map_err(|e| anyhow!("invalid key-derivation parameters: {e}"))
+}
+
+fn derive(password: &str, salt: &[u8], params: argon2::Params) -> Result<Zeroizing<[u8; 32]>> {
+    let mut key = Zeroizing::new([0u8; 32]);
+    argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
+        .hash_password_into(password.as_bytes(), salt, &mut key[..])
+        .map_err(|e| anyhow!("key derivation failed: {e}"))?;
+    Ok(key)
+}
+
+/// Encrypt a private key with a password.
+pub(crate) fn seal(private_key: &str, password: &str) -> Result<SignerSecret> {
+    if password.is_empty() {
+        bail!("encryption password cannot be empty");
+    }
+    let mut rng = rand::rng();
+    let mut salt = [0u8; SALT_LEN];
+    rng.fill(&mut salt);
+    let mut nonce = [0u8; NONCE_LEN];
+    rng.fill(&mut nonce);
+    let params = kdf_params(KDF_MEMORY_KIB, KDF_ITERATIONS, KDF_PARALLELISM)?;
+    let key = derive(password, &salt, params)?;
+    let cipher = Aes256Gcm::new_from_slice(&key[..])
+        .map_err(|_| anyhow!("failed to initialize encryption"))?;
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&nonce), private_key.as_bytes())
+        .map_err(|_| anyhow!("failed to encrypt the private key"))?;
+    Ok(Envelope::record(&ciphertext, &nonce, &salt))
+}
+
+/// Decrypt an envelope made by [`seal`] (or v1's `EncryptedKey`).
+pub(crate) fn open(secret: &SignerSecret, password: &str) -> Result<Zeroizing<String>> {
+    let envelope = Envelope::read(secret)?;
+    let key = derive(password, &envelope.salt, envelope.kdf)?;
+    let cipher = Aes256Gcm::new_from_slice(&key[..])
+        .map_err(|_| anyhow!("failed to initialize decryption"))?;
+    let plaintext = cipher
+        .decrypt(
+            Nonce::from_slice(&envelope.nonce),
+            envelope.ciphertext.as_ref(),
+        )
+        .map_err(|_| anyhow!("wrong password or corrupted key"))?;
+    Ok(Zeroizing::new(String::from_utf8(plaintext)?))
 }

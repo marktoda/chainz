@@ -94,6 +94,9 @@ pub struct Context {
     /// `CHAINZ_CHAIN`: short name, or fork name.
     chain: String,
     chain_id: u64,
+    /// The chain ID `@label`s resolve on: the configured chain's, also for
+    /// a fork (see [`ChainRef::label_chain`]).
+    labels_on: u64,
     /// The fork, when the chain is a live fork.
     fork: Option<ForkRecord>,
     /// Where the RPC requests go (a fork's anvil, the gateway or the
@@ -157,15 +160,7 @@ impl EnvVar {
         match self.shown {
             Shown::Plain => self.value.clone(),
             Shown::Url => redact::url(&self.value),
-            Shown::Headers => self
-                .value
-                .split(',')
-                .map(|pair| match pair.split_once(':') {
-                    Some((name, _)) => format!("{name}: {}", redact::REDACTED),
-                    None => redact::REDACTED.to_string(),
-                })
-                .collect::<Vec<_>>()
-                .join(","),
+            Shown::Headers => crate::contract::headers::redacted(&self.value),
             Shown::Secret => redact::REDACTED.to_string(),
         }
     }
@@ -234,10 +229,7 @@ fn chain_of<'c>(
         ChainRef::Configured(name) => (name.clone(), None),
         ChainRef::Fork(fork) => (fork.parent.clone(), Some(fork.clone())),
     };
-    let chain = config
-        .chains
-        .get(&chain_name)
-        .ok_or_else(|| anyhow!("chain '{chain_name}' is not configured"))?;
+    let chain = config.chain(&chain_name)?;
     Ok((chain_name, chain, fork))
 }
 
@@ -272,6 +264,7 @@ pub fn build(
     Ok(Context {
         chain: name.to_string(),
         chain_id: fork.as_ref().map_or(chain.id, |f| f.chain_id),
+        labels_on: chain.id,
         fork,
         rpc,
         signer,
@@ -316,10 +309,7 @@ fn rpc_context(
 /// The signer named `name`, if any.
 fn signer_context(config: &Config, name: Option<&str>) -> Result<Option<SignerContext>> {
     let Some(name) = name else { return Ok(None) };
-    let signer = config
-        .signers
-        .get(name)
-        .ok_or_else(|| anyhow!("signer '{name}' not found"))?;
+    let signer = config.signer(name)?;
     Ok(Some(SignerContext {
         keystore: (signer.backend == Backend::Keystore)
             .then(|| signer.path.as_deref().map(crate::paths::expand_tilde))
@@ -341,11 +331,7 @@ fn explorer_context(
     let Some(name) = &chain.explorer else {
         return Ok(None);
     };
-    let explorer = chainz
-        .config()
-        .explorers
-        .get(name)
-        .ok_or_else(|| anyhow!("explorer '{name}' not found"))?;
+    let explorer = chainz.config().explorer(name)?;
     let vars = chainz.vars_for(chain_name, chain.id);
     let api = vars
         .expand(&explorer.api)
@@ -408,11 +394,7 @@ impl Context {
         let Some(name) = self.signer.as_ref().map(|s| s.name.as_str()) else {
             bail!(no_signer(&self.chain));
         };
-        let signer = chainz
-            .config()
-            .signers
-            .get(name)
-            .ok_or_else(|| anyhow!("signer '{name}' not found"))?;
+        let signer = chainz.config().signer(name)?;
         self.key = Some(crate::signer::unlock(
             keys,
             prompter,
@@ -432,16 +414,8 @@ impl Context {
         let mut push = |name, value: String, shown| set.push(EnvVar { name, value, shown });
         push(ETH_RPC_URL, self.rpc.url.clone(), Shown::Url);
         if !self.rpc.via_gateway && !self.rpc.headers.is_empty() {
-            let mut pairs = Vec::with_capacity(self.rpc.headers.len());
-            for (name, value) in &self.rpc.headers {
-                if let Some(problem) = crate::model::header_value_problem(value) {
-                    bail!(
-                        "RPC header '{name}' expands to a value with {problem}, which cannot be exported via ETH_RPC_HEADERS"
-                    );
-                }
-                pairs.push(format!("{name}: {value}"));
-            }
-            push(ETH_RPC_HEADERS, pairs.join(","), Shown::Headers);
+            let encoded = crate::contract::headers::encode(&self.rpc.headers)?;
+            push(ETH_RPC_HEADERS, encoded, Shown::Headers);
         }
         push(CHAIN_ID, self.chain_id.to_string(), Shown::Plain);
         push(CHAINZ_CHAIN, self.chain.clone(), Shown::Plain);
@@ -535,6 +509,7 @@ struct Other {
     target: ChainRef,
     chain: String,
     chain_id: u64,
+    labels_on: u64,
     signer: Option<SignerContext>,
     rpc: OnceCell<Route>,
     explorer: OnceCell<Option<ExplorerContext>>,
@@ -561,6 +536,13 @@ impl<'s> Scope<'s> {
         match self {
             Scope::Own(ctx) => ctx.chain_id,
             Scope::Other(other) => other.chain_id,
+        }
+    }
+
+    fn labels_on(self) -> u64 {
+        match self {
+            Scope::Own(ctx) => ctx.labels_on,
+            Scope::Other(other) => other.labels_on,
         }
     }
 
@@ -697,6 +679,7 @@ impl<'a> Expander<'a> {
         let other = Rc::new(Other {
             chain: key.clone(),
             chain_id: fork.as_ref().map_or(chain.id, |f| f.chain_id),
+            labels_on: chain.id,
             signer: signer_context(config, chain.signer.as_deref())?,
             rpc: OnceCell::new(),
             explorer: OnceCell::new(),
@@ -791,7 +774,7 @@ impl<'a> Expander<'a> {
     }
 
     fn label_value(&self, scope: Scope<'_>, name: &str) -> Result<ExpandedArg> {
-        let (chain, chain_id) = (scope.chain(), scope.chain_id());
+        let (chain, chain_id) = (scope.chain(), scope.labels_on());
         match self.labels().resolve(name, chain_id) {
             Ok(label) => Ok(ExpandedArg::public(label.address.to_string())),
             Err(LabelError::NotOnChain { name, .. }) => {

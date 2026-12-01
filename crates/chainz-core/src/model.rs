@@ -84,37 +84,6 @@ pub(crate) fn is_header_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
-/// Why a header value cannot be exported via `ETH_RPC_HEADERS` (one line of
-/// comma-separated `name: value` pairs). The gateway sends a comma fine;
-/// a line break is never a valid header value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HeaderValueProblem {
-    /// `\r` or `\n`.
-    LineBreak,
-    /// `,`.
-    Comma,
-}
-
-impl fmt::Display for HeaderValueProblem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            HeaderValueProblem::LineBreak => "a line break",
-            HeaderValueProblem::Comma => "a comma",
-        })
-    }
-}
-
-/// Why `value` cannot be exported via `ETH_RPC_HEADERS`, if it cannot.
-pub(crate) fn header_value_problem(value: &str) -> Option<HeaderValueProblem> {
-    if value.contains(['\r', '\n']) {
-        Some(HeaderValueProblem::LineBreak)
-    } else if value.contains(',') {
-        Some(HeaderValueProblem::Comma)
-    } else {
-        None
-    }
-}
-
 /// A named RPC endpoint: a URL plus optional headers scoped to that URL.
 /// Written as a plain string when it has no headers, else an inline table.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
@@ -265,13 +234,29 @@ impl Explorer {
     pub const ETHERSCAN: &'static str = "etherscan";
 
     /// The built-in `[explorers.etherscan]`: Etherscan's v2 multichain API
-    /// (the same URL v1 migration writes) with the key in
-    /// `${ETHERSCAN_API_KEY}`.
+    /// with the key in `${ETHERSCAN_API_KEY}`, the variable forge reads.
     pub fn etherscan() -> Self {
-        Self {
-            api: "https://api.etherscan.io/v2/api?chainid=${CHAIN_ID}".to_string(),
-            key: Some(format!("${{{}}}", crate::contract::ETHERSCAN_API_KEY)),
+        let mut explorer = Self {
+            api: format!(
+                "https://api.etherscan.io/v2/api?chainid=${{{}}}",
+                crate::secrets::CHAIN_ID_VAR
+            ),
+            key: None,
             url: None,
+        };
+        explorer.key = Some(format!("${{{}}}", explorer.key_var(Self::ETHERSCAN)));
+        explorer
+    }
+
+    /// The variable explorer `name`'s key is stored in:
+    /// [`ETHERSCAN_API_KEY`](crate::contract::ETHERSCAN_API_KEY) for an
+    /// Etherscan explorer (forge reads the same name), else
+    /// `<NAME>_API_KEY`.
+    pub(crate) fn key_var(&self, name: &str) -> String {
+        if self.is_etherscan() {
+            crate::contract::ETHERSCAN_API_KEY.to_string()
+        } else {
+            crate::extract::var_base(&[name, "API_KEY"])
         }
     }
 
@@ -608,6 +593,27 @@ impl Config {
         out
     }
 
+    /// Chain `name`, or the error that it is not configured.
+    pub fn chain(&self, name: &str) -> anyhow::Result<&Chain> {
+        self.chains
+            .get(name)
+            .ok_or_else(|| not_found("chain", name))
+    }
+
+    /// Signer `name`, or the error that it is not configured.
+    pub fn signer(&self, name: &str) -> anyhow::Result<&Signer> {
+        self.signers
+            .get(name)
+            .ok_or_else(|| not_found("signer", name))
+    }
+
+    /// Explorer `name`, or the error that it is not configured.
+    pub fn explorer(&self, name: &str) -> anyhow::Result<&Explorer> {
+        self.explorers
+            .get(name)
+            .ok_or_else(|| not_found("explorer", name))
+    }
+
     /// The chain with ID `id`.
     pub fn chain_by_id(&self, id: u64) -> Option<(&str, &Chain)> {
         self.chains
@@ -662,6 +668,33 @@ impl Config {
         Ok(())
     }
 
+    /// The explorers a chain can name: the configured ones, then the
+    /// built-in [`Explorer::ETHERSCAN`] unless configured. Each comes with
+    /// its configured record, `None` for the built-in.
+    pub fn explorer_choices(&self) -> Vec<(&str, Option<&Explorer>)> {
+        let mut choices: Vec<(&str, Option<&Explorer>)> = self
+            .explorers
+            .iter()
+            .map(|(name, explorer)| (name.as_str(), Some(explorer)))
+            .collect();
+        if !self.explorers.contains_key(Explorer::ETHERSCAN) {
+            choices.push((Explorer::ETHERSCAN, None));
+        }
+        choices
+    }
+
+    /// Why `name` cannot be a new signer, if it cannot: an invalid or
+    /// reserved name, or one already taken.
+    pub fn check_new_signer(&self, name: &str) -> anyhow::Result<()> {
+        crate::names::check_signer_name(name)?;
+        if self.signers.contains_key(name) {
+            anyhow::bail!(
+                "signer '{name}' already exists; remove it first with `chainz signer rm {name}`"
+            );
+        }
+        Ok(())
+    }
+
     /// Chain names that use signer `name`.
     pub fn chains_using_signer(&self, name: &str) -> Vec<&str> {
         self.chains
@@ -672,7 +705,33 @@ impl Config {
     }
 }
 
+/// The one wording for a configured name that isn't there:
+/// `chain 'x' not found`.
+pub(crate) fn not_found(kind: &str, name: &str) -> anyhow::Error {
+    anyhow::anyhow!("{kind} '{name}' not found")
+}
+
 impl Chain {
+    /// Endpoint `name` of this chain (named `chain`), or the error that
+    /// lists the endpoints it has.
+    pub fn endpoint(&self, chain: &str, name: &str) -> anyhow::Result<&Endpoint> {
+        self.rpcs
+            .get(name)
+            .ok_or_else(|| self.no_endpoint(chain, name))
+    }
+
+    /// The error for a missing endpoint `name` (this chain is `chain`).
+    pub(crate) fn no_endpoint(&self, chain: &str, name: &str) -> anyhow::Error {
+        anyhow::anyhow!(
+            "chain '{chain}' has no endpoint '{name}' (endpoints: {})",
+            self.rpcs
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
     /// What changed from `old` to `new` (one chain, before and after a
     /// write), one line per change, in a fixed order: chain ID, aliases,
     /// endpoints, active endpoint, failover, signer, explorer. Empty when
@@ -838,14 +897,7 @@ impl Chain {
             return Ok(RpcChoice::Existing(existing.to_string()));
         }
         if !rpc.contains("://") {
-            anyhow::bail!(
-                "chain '{name}' has no endpoint '{rpc}' (endpoints: {})",
-                self.rpcs
-                    .keys()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
+            return Err(self.no_endpoint(name, rpc));
         }
         let ep_name = self.new_endpoint(name, rpc, None, vars)?;
         Ok(RpcChoice::New(ep_name, Endpoint::new(rpc)))

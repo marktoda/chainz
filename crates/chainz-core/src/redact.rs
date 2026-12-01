@@ -7,7 +7,7 @@
 //! goes through them.
 //!
 //! [`summarize`] (a terse host label) is the stricter view for compact
-//! listings.
+//! listings; [`secret`] shows a variable's value.
 
 use crate::template;
 use crate::urls;
@@ -29,6 +29,12 @@ pub(crate) fn parse_error(message: &str, span: Option<std::ops::Range<usize>>) -
 
 /// What replaces a masked value.
 pub const REDACTED: &str = "[REDACTED]";
+
+/// A secret value (a variable's) as listings show it: masked, with only
+/// its length.
+pub fn secret(value: &str) -> String {
+    format!("{REDACTED} ({} chars)", value.chars().count())
+}
 
 /// What replaces a URL that does not parse.
 const REDACTED_URL: &str = "[REDACTED URL]";

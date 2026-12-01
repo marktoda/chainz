@@ -248,11 +248,7 @@ fn var_renames(vars: &BTreeMap<String, String>) -> HashMap<String, String> {
     let mut taken: HashSet<String> = vars.keys().filter(|n| keep(n)).cloned().collect();
     let mut renames = HashMap::new();
     for name in vars.keys().filter(|n| !keep(n)) {
-        let mut clean = template::clean_name(name);
-        if BUILTIN_VARS.contains(&clean.as_str()) {
-            clean.push_str("_VAR");
-        }
-        let new = extract::unique_var_name(&clean, |n| taken.contains(n));
+        let new = crate::secrets::new_var_name(name, |n| taken.contains(n));
         taken.insert(new.clone());
         renames.insert(name.clone(), new);
     }
@@ -319,7 +315,7 @@ pub(crate) fn plan(v1_json: &str) -> Result<Plan> {
         }
     }
     for (name, value) in vars.iter() {
-        tx.set_var(name, value)?;
+        tx.put_var(name, value)?;
     }
     summary.extracted = vars.created().to_vec();
     if !tx.secrets_is_empty() {
@@ -423,7 +419,7 @@ fn migrate_key(
             s.ciphertext = Some(value.clone());
             s.nonce = Some(nonce.clone());
             s.salt = Some(salt.clone());
-            s.version = Some(version.unwrap_or(1));
+            s.version = Some(version.unwrap_or(crate::envelope::VERSION));
             s.kdf_memory_kib = *kdf_memory_kib;
             s.kdf_iterations = *kdf_iterations;
             s.kdf_parallelism = *kdf_parallelism;
@@ -735,7 +731,7 @@ fn migrate_endpoints(
                 ));
                 continue;
             }
-            if crate::model::header_value_problem(&value).is_some() {
+            if crate::contract::headers::problem(&value).is_some() {
                 unexportable.push(at);
             }
             endpoint.headers.insert(header.to_string(), value);

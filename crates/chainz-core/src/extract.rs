@@ -22,7 +22,6 @@
 //! `_3`… on collision. A value some variable already holds reuses that
 //! variable.
 
-use crate::contract::ETHERSCAN_API_KEY;
 use crate::model::{Config, Endpoint, Explorer};
 use crate::template;
 use indexmap::IndexMap;
@@ -59,12 +58,12 @@ impl VarTable {
     }
 
     /// The variable holding `secret`: an existing one, else a new one named
-    /// `base` (or `base_2`, `base_3`… if taken).
+    /// after `base` (see [`new_var_name`](crate::secrets::new_var_name)).
     pub(crate) fn intern(&mut self, base: &str, secret: &str) -> String {
         if let Some(name) = self.by_value.get(secret) {
             return name.clone();
         }
-        let name = unique_var_name(base, |n| self.vars.contains_key(n));
+        let name = crate::secrets::new_var_name(base, |n| self.vars.contains_key(n));
         self.insert(&name, secret);
         self.created.push(name.clone());
         name
@@ -108,25 +107,10 @@ impl fmt::Debug for VarTable {
     }
 }
 
-/// `base`, or `base_2`, `base_3`… — the first name `taken` rejects.
-pub(crate) fn unique_var_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
-    crate::names::unique_with(base, '_', taken)
-}
-
 /// A variable name built from `parts`: uppercased, joined with `_`, then
 /// [cleaned](template::clean_name).
 pub(crate) fn var_base(parts: &[&str]) -> String {
     template::clean_name(&parts.join("_").to_ascii_uppercase())
-}
-
-/// The variable name for explorer `name`'s key: [`ETHERSCAN_API_KEY`] for
-/// an Etherscan explorer, else `<NAME>_API_KEY`.
-pub(crate) fn explorer_key_var(name: &str, explorer: &Explorer) -> String {
-    if explorer.is_etherscan() {
-        ETHERSCAN_API_KEY.to_string()
-    } else {
-        var_base(&[name, "API_KEY"])
-    }
 }
 
 /// Whether `value` holds no variable reference (a malformed `${` counts as
@@ -169,7 +153,7 @@ pub(crate) fn header_needs_extraction(value: &str) -> bool {
     !value.is_empty()
         && is_literal(value)
         && (value.len() >= crate::urls::CREDENTIAL_MIN_LEN
-            || crate::model::header_value_problem(value).is_some())
+            || crate::contract::headers::problem(value).is_some())
 }
 
 /// Where an extracted secret was.
@@ -279,7 +263,7 @@ pub(crate) fn extract_explorer_key(
     if key.trim().is_empty() || !is_literal(key) {
         return None;
     }
-    let var = vars.intern(&explorer_key_var(name, explorer), explorer.key.as_deref()?);
+    let var = vars.intern(&explorer.key_var(name), explorer.key.as_deref()?);
     if let Some(key) = explorer.key.as_mut() {
         key.zeroize();
         *key = format!("${{{var}}}");
@@ -461,19 +445,38 @@ plain = "https://mainnet.base.org"
     }
 
     #[test]
+    fn an_extracted_variable_never_takes_a_built_in_name() {
+        // Endpoint `chain`, header `id`: the plain name would be CHAIN_ID,
+        // which always resolves to the chain's ID.
+        let config = "version = 2\n[chains.eth]\nid = 1\nrpc = \"chain\"\n[chains.eth.rpcs]\nchain = { url = \"https://gw.example/rpc\", headers = { id = \"header-secret-0123456\" } }\n";
+        let mut tx = crate::tx::Tx::parse(
+            config,
+            std::path::Path::new("config.toml"),
+            "",
+            std::path::Path::new("secrets.toml"),
+        )
+        .unwrap();
+        let moved = tx.extract_all_secrets().unwrap();
+        assert_eq!(
+            moved[0].to_string(),
+            "chains.eth.rpcs.chain header 'id' → ${CHAIN_ID_VAR}"
+        );
+        let (text, secrets) = tx.texts();
+        let config = Config::parse(&text).unwrap();
+        let secrets = Secrets::parse(&secrets).unwrap();
+        crate::validate::validate(&config, Some(&secrets)).unwrap();
+    }
+
+    #[test]
     fn names_and_literals() {
         assert_eq!(var_base(&["uni-gw", "x-api-key"]), "UNI_GW_X_API_KEY");
         assert_eq!(var_base(&["1rpc", "auth"]), "_1RPC_AUTH");
         let etherscan = Explorer::etherscan();
         let mut other = Explorer::etherscan();
         other.api = "https://blockscout.example/api".into();
-        assert_eq!(
-            explorer_key_var("etherscan", &etherscan),
-            "ETHERSCAN_API_KEY"
-        );
-        assert_eq!(explorer_key_var("scan", &etherscan), "ETHERSCAN_API_KEY");
-        assert_eq!(explorer_key_var("blockscout", &other), "BLOCKSCOUT_API_KEY");
-        assert_eq!(unique_var_name("K", |n| n == "K" || n == "K_2"), "K_3");
+        assert_eq!(etherscan.key_var("etherscan"), "ETHERSCAN_API_KEY");
+        assert_eq!(etherscan.key_var("scan"), "ETHERSCAN_API_KEY");
+        assert_eq!(other.key_var("blockscout"), "BLOCKSCOUT_API_KEY");
         assert!(is_literal("abc") && is_literal("a${b") && !is_literal("${A}"));
         assert!(header_needs_extraction("Bearer 0123456789abcdef"));
         assert!(header_needs_extraction("a,b"));

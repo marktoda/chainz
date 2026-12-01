@@ -566,9 +566,9 @@ fn v1_encrypted_keys_still_decrypt_after_migration() {
         assert_eq!(config.signers[name].backend, Backend::Encrypted);
         let secret = &secrets.signers[name];
         assert_eq!(secret.version, Some(1));
-        let decrypted = crate::signer::decrypt(secret, "hunter2").unwrap();
+        let decrypted = crate::envelope::open(secret, "hunter2").unwrap();
         assert_eq!(decrypted.as_str(), key);
-        assert!(crate::signer::decrypt(secret, "wrong").is_err());
+        assert!(crate::envelope::open(secret, "wrong").is_err());
     }
     assert_eq!(secrets.signers["cold"].kdf_memory_kib, Some(1024));
     // A record from before v1 stored its KDF parameters uses v1's defaults.

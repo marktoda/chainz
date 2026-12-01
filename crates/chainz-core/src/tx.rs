@@ -14,7 +14,7 @@
 use crate::address::Address;
 use crate::extract::{self, Moved, VarTable};
 use crate::labels::{ALL_CHAINS, scope_phrase};
-use crate::model::{Chain, Config, Endpoint, Explorer, Signer};
+use crate::model::{Chain, Config, Endpoint, Explorer, Signer, not_found};
 use crate::names;
 use crate::redact;
 use crate::secrets::{Secrets, SignerSecret};
@@ -206,10 +206,7 @@ impl Tx {
         edit: impl FnOnce(&mut Chain) -> Result<T>,
     ) -> Result<T> {
         let config = self.config()?;
-        let old = config
-            .chains
-            .get(name)
-            .ok_or_else(|| anyhow!("chain '{name}' not found"))?;
+        let old = config.chain(name)?;
         let mut new = old.clone();
         let out = edit(&mut new)?;
         let chains = self
@@ -231,7 +228,7 @@ impl Tx {
             .and_then(Item::as_table_like_mut)
             .and_then(|c| c.remove(name));
         if removed.is_none() {
-            bail!("chain '{name}' not found");
+            return Err(not_found("chain", name));
         }
         let was_default = doc.get("default").and_then(Item::as_str) == Some(name);
         if was_default {
@@ -265,7 +262,7 @@ impl Tx {
         let doc = &mut self.config;
         let chains = doc.get_mut("chains").and_then(Item::as_table_like_mut);
         if !chains.as_ref().is_some_and(|c| c.contains_key(old)) {
-            bail!("chain '{old}' not found");
+            return Err(not_found("chain", old));
         }
         rename_key(chains, old, new).map_err(|_| anyhow!("chain '{new}' already exists"))?;
         if doc.get("default").and_then(Item::as_str) == Some(old) {
@@ -299,9 +296,7 @@ impl Tx {
     /// failover.
     pub fn set_active(&mut self, chain: &str, endpoint: &str) -> Result<()> {
         self.update_chain(chain, |c| {
-            if !c.rpcs.contains_key(endpoint) {
-                bail!("chain '{chain}' has no endpoint '{endpoint}'");
-            }
+            c.endpoint(chain, endpoint)?;
             activate(c, endpoint);
             Ok(())
         })
@@ -352,12 +347,10 @@ impl Tx {
         role: EndpointRole,
     ) -> Result<(String, Vec<Moved>)> {
         let secrets = self.secrets()?;
-        let name = self
-            .config()?
-            .chains
-            .get(chain)
-            .ok_or_else(|| anyhow!("chain '{chain}' not found"))?
-            .new_endpoint(chain, &endpoint.url, name, &secrets.vars)?;
+        let name =
+            self.config()?
+                .chain(chain)?
+                .new_endpoint(chain, &endpoint.url, name, &secrets.vars)?;
         let mut endpoints = [(name.clone(), endpoint.clone())];
         let moved = self.extract_secrets(chain, &mut endpoints)?;
         let [(_, endpoint)] = &endpoints;
@@ -373,11 +366,8 @@ impl Tx {
         endpoint: &Endpoint,
     ) -> Result<()> {
         self.update_chain(chain, |c| {
-            let slot = c
-                .rpcs
-                .get_mut(name)
-                .ok_or_else(|| anyhow!("chain '{chain}' has no endpoint '{name}'"))?;
-            *slot = endpoint.clone();
+            c.endpoint(chain, name)?;
+            c.rpcs[name] = endpoint.clone();
             Ok(())
         })
     }
@@ -385,9 +375,8 @@ impl Tx {
     /// Remove an endpoint and its failover entry.
     pub(crate) fn remove_endpoint(&mut self, chain: &str, name: &str) -> Result<()> {
         self.update_chain(chain, |c| {
-            if c.rpcs.shift_remove(name).is_none() {
-                bail!("chain '{chain}' has no endpoint '{name}'");
-            }
+            c.endpoint(chain, name)?;
+            c.rpcs.shift_remove(name);
             c.failover.retain(|f| f != name);
             Ok(())
         })
@@ -399,7 +388,7 @@ impl Tx {
             .config
             .get("chains")
             .and_then(|c| c.get(chain))
-            .ok_or_else(|| anyhow!("chain '{chain}' not found"))?
+            .ok_or_else(|| not_found("chain", chain))?
             .clone();
         let mut out = DocumentMut::new();
         let mut chains = Table::new();
@@ -430,7 +419,7 @@ impl Tx {
             .config
             .get_mut("chains")
             .and_then(|c| c.get_mut(name))
-            .ok_or_else(|| anyhow!("chain '{chain}' not found"))?;
+            .ok_or_else(|| not_found("chain", chain))?;
         *slot = item.clone();
         Ok(())
     }
@@ -460,7 +449,7 @@ impl Tx {
             .and_then(Item::as_table_like_mut)
             .and_then(|s| s.remove(name));
         if removed.is_none() {
-            bail!("signer '{name}' not found");
+            return Err(not_found("signer", name));
         }
         self.set_signer_secret(name, None)?;
         let mut unassigned = Vec::new();
@@ -517,12 +506,7 @@ impl Tx {
 
     /// Set `[explorers.NAME].key`.
     pub(crate) fn set_explorer_key(&mut self, name: &str, key: &str) -> Result<()> {
-        let mut explorer = self
-            .config()?
-            .explorers
-            .get(name)
-            .cloned()
-            .ok_or_else(|| anyhow!("explorer '{name}' not found"))?;
+        let mut explorer = self.config()?.explorer(name)?.clone();
         explorer.key = Some(key.to_string());
         self.set_explorer(name, &explorer)
     }
@@ -555,11 +539,11 @@ impl Tx {
         address: &Address,
         replace: bool,
     ) -> Result<SetAddress> {
-        let name = name.to_ascii_lowercase();
+        let name = crate::names::label_name(name);
         let config = self.config()?;
         names::check_label_name(&name, config.signers.keys().map(String::as_str))?;
-        if scope != ALL_CHAINS && !config.chains.contains_key(scope) {
-            bail!("chain '{scope}' not found");
+        if scope != ALL_CHAINS {
+            config.chain(scope)?;
         }
         let held = Held::of(&config, &name, scope, address);
         if !replace && let Some(conflict) = held.conflict(&name, scope) {
@@ -591,12 +575,12 @@ impl Tx {
         name: &str,
         scope: Option<&str>,
     ) -> Result<Vec<(String, String)>> {
-        let name = name.to_ascii_lowercase();
+        let name = crate::names::label_name(name);
         let config = self.config()?;
         let stored = config
             .addresses
             .get(&name)
-            .ok_or_else(|| anyhow!("label '{name}' not found"))?;
+            .ok_or_else(|| not_found("label", &name))?;
         let removed: Vec<(String, String)> = match scope {
             None => stored.iter().map(|(s, a)| (s.clone(), a.clone())).collect(),
             Some(scope) => match stored.get(scope) {
@@ -608,7 +592,7 @@ impl Tx {
             .config
             .get_mut("addresses")
             .and_then(Item::as_table_like_mut)
-            .ok_or_else(|| anyhow!("label '{name}' not found"))?;
+            .ok_or_else(|| not_found("label", &name))?;
         let emptied = match scope {
             None => true,
             Some(scope) => {
@@ -628,8 +612,17 @@ impl Tx {
 
     // -------------------------------------------------------- variables
 
-    /// Set a variable in `secrets.toml`.
+    /// Set a variable in `secrets.toml`. The value may not be empty: a
+    /// `${NAME}` that expands to nothing is a broken URL or key.
     pub fn set_var(&mut self, name: &str, v: &str) -> Result<()> {
+        if v.is_empty() {
+            bail!("variable value cannot be empty");
+        }
+        self.put_var(name, v)
+    }
+
+    /// Set a variable as given (v1 migration keeps an empty value).
+    pub(crate) fn put_var(&mut self, name: &str, v: &str) -> Result<()> {
         crate::secrets::check_var_name(name)?;
         let vars = implicit_table(&mut self.secrets, "vars")?;
         vars.set_implicit(false);
@@ -637,13 +630,26 @@ impl Tx {
         Ok(())
     }
 
-    /// Remove a variable; returns whether it existed.
-    pub fn remove_var(&mut self, name: &str) -> bool {
+    /// Remove a variable nothing references.
+    pub fn remove_var(&mut self, name: &str) -> Result<()> {
+        let used: Vec<String> = self
+            .config()?
+            .var_uses(name)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        if !used.is_empty() {
+            bail!(
+                "variable '{name}' is used by {}; change those first",
+                used.join(", ")
+            );
+        }
         self.secrets
             .get_mut("vars")
             .and_then(Item::as_table_like_mut)
             .and_then(|v| v.remove(name))
-            .is_some()
+            .map(drop)
+            .ok_or_else(|| anyhow!("variable '{name}' is not set"))
     }
 
     /// Write the variables `vars` created (extracted secrets).

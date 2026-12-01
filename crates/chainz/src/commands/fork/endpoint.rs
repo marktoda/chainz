@@ -44,10 +44,7 @@ pub async fn pin(
     let (name, endpoint, pinned) = match rpc.map(|rpc| chain.rpc_choice(parent, rpc, vars)) {
         None => {
             let name = &chain.rpc;
-            let endpoint = chain
-                .rpcs
-                .get(name)
-                .ok_or_else(|| anyhow!("chain '{parent}' has no endpoint '{name}'"))?;
+            let endpoint = chain.endpoint(parent, name)?;
             (name.clone(), endpoint.clone(), Pinned::endpoint(name))
         }
         Some(choice) => match choice? {

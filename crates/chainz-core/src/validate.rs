@@ -3,6 +3,7 @@
 //! but never echo a URL, header value or secret.
 
 use crate::address::Address;
+use crate::contract::headers;
 use crate::model::{self, Backend, CONFIG_VERSION, Config, Explorer, Need, SIGNER_FIELDS};
 use crate::names;
 use crate::secrets::Secrets;
@@ -90,13 +91,13 @@ pub fn issues(config: &Config, secrets: Option<&Secrets>) -> Vec<String> {
                 }
                 // A line break may not be stored at all; a comma only in a
                 // literal (a template's value is checked when exported).
-                match model::header_value_problem(value) {
-                    Some(problem @ model::HeaderValueProblem::LineBreak) => err(format!(
+                match headers::problem(value) {
+                    Some(problem @ headers::Problem::LineBreak) => err(format!(
                         "chain '{name}' endpoint '{ep_name}' header '{header}' contains {problem}"
                     )),
                     Some(problem) if !template::has_templates(value) => err(format!(
-                        "chain '{name}' endpoint '{ep_name}' header '{header}' contains {problem}, \
-                         which cannot be exported via ETH_RPC_HEADERS"
+                        "chain '{name}' endpoint '{ep_name}' header '{header}' contains {problem}, {}",
+                        headers::UNEXPORTABLE
                     )),
                     _ => {}
                 }

@@ -202,7 +202,7 @@ impl Chainz {
         }
     }
 
-    /// Read a private file, reporting tightened permissions.
+    /// Read a private file, reporting permissions it could not tighten.
     fn read(&self, path: &Path) -> Result<Option<String>> {
         let (text, warning) = files::read(path, self.access)?;
         if let Some(warning) = warning {
@@ -391,12 +391,7 @@ impl Chainz {
             let chain = &snippet.chain;
             let before = tx.config()?.chains[chain].clone();
             tx.replace_chain_snippet(chain, edited)?;
-            let after = tx
-                .config()?
-                .chains
-                .get(chain)
-                .cloned()
-                .ok_or_else(|| anyhow!("chain '{chain}' not found"))?;
+            let after = tx.config()?.chain(chain)?.clone();
             Ok(crate::model::Chain::changes(&before, &after))
         })
     }

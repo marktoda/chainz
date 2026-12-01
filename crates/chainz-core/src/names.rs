@@ -203,6 +203,7 @@ pub fn check_signer_name(name: &str) -> anyhow::Result<()> {
 }
 
 /// The label name a user typed: `usdc` from `usdc`, `@usdc` or `USDC`.
+/// Every label read and write normalizes names through this.
 pub fn label_name(input: &str) -> String {
     input
         .strip_prefix('@')

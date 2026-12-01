@@ -114,13 +114,13 @@ pub fn explorers(current: &OsStr) -> Vec<CompletionCandidate> {
         return Vec::new();
     };
     let mut out = Candidates::new(prefix);
-    for (name, explorer) in &config.explorers {
-        out.push(name, chainz_core::redact::url(&explorer.api));
+    for (name, explorer) in config.explorer_choices() {
+        let help = explorer.map_or_else(
+            || "built in".to_string(),
+            |e| chainz_core::redact::url(&e.api),
+        );
+        out.push(name, help);
     }
-    out.push(
-        chainz_core::model::Explorer::ETHERSCAN,
-        "built in".to_string(),
-    );
     out.done()
 }
 
@@ -419,13 +419,14 @@ fn typed_chain(words: &[String]) -> Option<String> {
     chain
 }
 
-/// The chain ID behind the typed (or `$CHAINZ_CHAIN` / default) chain.
+/// The chain ID whose labels apply to the typed (or `$CHAINZ_CHAIN` /
+/// default) chain.
 fn typed_chain_id(config: &Config, words: &[String]) -> Option<u64> {
     let typed = typed_chain(words);
     let runtime = Runtime::resolve().ok();
     let (target, _) =
         resolve::select(config, runtime.as_ref(), typed.as_deref(), Env::process()).ok()??;
-    target.chain_id(config)
+    target.label_chain(config).ok().map(|(_, id)| id)
 }
 
 /// `config.toml`, parsed but not validated; `None` when absent or broken.

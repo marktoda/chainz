@@ -251,7 +251,7 @@ impl LabelIndex {
     pub fn new(config: &Config) -> Self {
         let mut index = LabelIndex::default();
         for (name, entries) in &config.addresses {
-            let name = name.to_ascii_lowercase();
+            let name = crate::names::label_name(name);
             let mut entry = Entry::default();
             for (scope, address) in entries {
                 let Ok(address) = address.parse::<Address>() else {
@@ -276,7 +276,7 @@ impl LabelIndex {
             index.user.insert(name, entry);
         }
         for (name, signer) in &config.signers {
-            let name = name.to_ascii_lowercase();
+            let name = crate::names::label_name(name);
             index
                 .signers
                 .insert(name.clone(), signer.address.ok_or(signer.backend));
@@ -325,7 +325,7 @@ impl LabelIndex {
 
     /// Resolve `name` (case-insensitive) on `chain_id`.
     pub fn resolve(&self, name: &str, chain_id: u64) -> Result<Label, LabelError> {
-        let name = name.to_ascii_lowercase();
+        let name = crate::names::label_name(name);
         if let Some(entry) = self.user.get(&name) {
             if let Some(address) = entry.per_chain.get(&chain_id) {
                 return Ok(Label {
@@ -373,7 +373,7 @@ impl LabelIndex {
 
     /// Whether any source defines `name` on any chain.
     pub fn contains(&self, name: &str) -> bool {
-        let name = name.to_ascii_lowercase();
+        let name = crate::names::label_name(name);
         self.user.contains_key(&name)
             || self.signers.contains_key(&name)
             || builtin_tokens().iter().any(|t| t.name == name)

@@ -165,14 +165,14 @@ pub(crate) fn parse_config(text: &str, path: &Path) -> Result<Config> {
 /// How a file is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Access {
-    /// Tighten loose permissions to 0600 (and report it).
+    /// Tighten loose permissions to 0600 (reporting only a failure to).
     Own,
     /// Read only: never change the file.
     Peek,
 }
 
 /// Read a private file: its text (`None` when it does not exist) and the
-/// warning when its permissions were loose and got tightened.
+/// warning when its permissions are loose and could not be tightened.
 pub(crate) fn read(
     path: &Path,
     access: Access,

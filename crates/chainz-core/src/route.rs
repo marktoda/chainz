@@ -17,7 +17,7 @@ use crate::model::{Chain, Endpoint, RpcChoice};
 use crate::redact;
 use crate::runtime::{ForkRecord, GatewayState, Runtime, ServeInfo};
 use crate::store::Chainz;
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result};
 use std::fmt;
 
 /// How to route.
@@ -141,11 +141,7 @@ impl Chainz {
     /// Route requests for the configured chain `chain_name` (see the
     /// module docs). Reads the runtime registry once; opens no sockets.
     pub fn route(&self, chain_name: &str, opts: &RouteOpts, runtime: &Runtime) -> Result<Route> {
-        let chain = self
-            .config()
-            .chains
-            .get(chain_name)
-            .ok_or_else(|| anyhow!("chain '{chain_name}' is not configured"))?;
+        let chain = self.config().chain(chain_name)?;
         let chosen;
         let endpoint_name = match opts.endpoint.as_deref() {
             None => chain.rpc.as_str(),
@@ -160,17 +156,7 @@ impl Chainz {
                 }
             },
         };
-        let endpoint = chain.rpcs.get(endpoint_name).ok_or_else(|| {
-            anyhow!(
-                "chain '{chain_name}' has no endpoint '{endpoint_name}' (endpoints: {})",
-                chain
-                    .rpcs
-                    .keys()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })?;
+        let endpoint = chain.endpoint(chain_name, endpoint_name)?;
         if uses_gateway(endpoint.is_websocket(), opts.direct) {
             let state = runtime.gateway().context(
                 "a gateway is running, but its record can't be read (--direct bypasses it)",
