@@ -260,7 +260,7 @@ pub struct ContextArgs {
     pub signer: Option<String>,
     /// Use this endpoint instead of the active one, or a URL for this run
     /// only (not saved)
-    #[arg(long, value_name = "NAME|URL", add = ArgValueCompleter::new(complete::endpoints))]
+    #[arg(long, value_name = "NAME|URL", add = ArgValueCompleter::new(complete::context_endpoints))]
     pub rpc: Option<String>,
     /// Bypass a running gateway
     #[arg(long)]
@@ -537,7 +537,7 @@ pub struct AddArgs {
 #[derive(Debug, Args)]
 pub struct RmArgs {
     /// Exact chain name or ID
-    #[arg(add = ArgValueCompleter::new(complete::configured_chains))]
+    #[arg(add = ArgValueCompleter::new(complete::chain_names))]
     pub chain: String,
     /// Remove without asking (required off a terminal)
     #[arg(long, short)]
