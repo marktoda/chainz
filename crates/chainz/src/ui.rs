@@ -152,7 +152,7 @@ fn is_broken_pipe_panic(message: &str) -> bool {
 /// drawn (chain colours, sparklines, latency bars); piped or redirected
 /// output keeps the plain tables, so scripts read what they always did.
 pub fn rich() -> bool {
-    console::user_attended()
+    Stream::Out.attended()
 }
 
 /// The stream a styled text is printed on. Styling follows that stream:
@@ -170,6 +170,14 @@ pub enum Stream {
 pub const ERR: Stream = Stream::Err;
 
 impl Stream {
+    /// Whether this stream is a terminal (someone is reading it).
+    pub fn attended(self) -> bool {
+        match self {
+            Stream::Out => console::user_attended(),
+            Stream::Err => console::user_attended_stderr(),
+        }
+    }
+
     /// `text`, to style for this stream.
     pub fn style<D>(self, text: D) -> StyledObject<D> {
         match self {
