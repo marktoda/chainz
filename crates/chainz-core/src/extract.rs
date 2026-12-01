@@ -314,7 +314,7 @@ impl SecretPlan {
 /// Plan moving every literal secret in `config` into variables, reusing
 /// `existing` variables (`secrets.toml`'s `[vars]`) that hold the same
 /// value. Used by `doctor --fix`; `add` and `update` extract only
-/// the endpoints they write ([`Tx::add_endpoint_url`](crate::tx::Tx::add_endpoint_url)).
+/// the endpoints they write ([`Tx::edit_chain`](crate::tx::Tx::edit_chain)).
 pub fn plan_secret_extraction(config: &Config, existing: &IndexMap<String, String>) -> SecretPlan {
     let mut vars = VarTable::with_vars(existing);
     let mut endpoints = Vec::new();

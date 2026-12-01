@@ -88,7 +88,8 @@ impl Held {
     }
 }
 
-/// The role of an endpoint added with [`Tx::add_endpoint_url`].
+/// The role of an endpoint a [`ChainEdit`] adds
+/// ([`ChainEdit::added_endpoints`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndpointRole {
     /// Neither active nor in failover.
