@@ -4,7 +4,7 @@
 
 use crate::cli::{UpdateArgs, usage_error};
 use crate::load::open;
-use crate::prompt::{Ask, Esc, SecretInput, StdinTrim, Tty};
+use crate::prompt::{Ask, Esc, SecretInput, StdinTrim, Tty, UrlPick, pick_or_url};
 use crate::select::pick_chain;
 use crate::{ui, view};
 use anyhow::Result;
@@ -177,7 +177,7 @@ pub(super) fn menu(
         let before = edit.clone();
         match pick {
             0 => {
-                let mut options: Vec<String> = chain
+                let options: Vec<String> = chain
                     .rpcs
                     .iter()
                     .map(|(ep, e)| {
@@ -188,25 +188,25 @@ pub(super) fn menu(
                         )
                     })
                     .collect();
-                options.push("Enter a URL…".to_string());
                 let current = match edit.rpc_choice(name, chain, vars) {
                     Ok(Some(RpcChoice::Existing(ep))) => chain.rpcs.get_index_of(&ep),
                     Ok(Some(RpcChoice::New(..))) => Some(chain.rpcs.len()),
                     _ => chain.rpcs.get_index_of(&chain.rpc),
                 };
-                let Some(pick) =
-                    ask.choose("Active RPC", &options, current.unwrap_or(0), Esc::Back)?
+                let Some(picked) =
+                    pick_or_url(ask, "Active RPC", &options, current.unwrap_or(0), Esc::Back)?
                 else {
                     cursor = pick;
                     continue;
                 };
-                edit.rpc = match chain.rpcs.get_index(pick) {
-                    Some((ep, _)) if *ep == chain.rpc => None,
-                    Some((ep, _)) => Some(ep.clone()),
-                    None => match ask.text("RPC URL", None)?.trim() {
-                        "" => edit.rpc.take(),
-                        url => Some(url.to_string()),
-                    },
+                edit.rpc = match picked {
+                    UrlPick::Item(i) => {
+                        let ep = chain.rpcs.get_index(i).expect("picked from the list").0;
+                        (*ep != chain.rpc).then(|| ep.clone())
+                    }
+                    // Nothing typed keeps what was pending.
+                    UrlPick::Url(url) if url.is_empty() => edit.rpc.take(),
+                    UrlPick::Url(url) => Some(url),
                 };
             }
             1 => {

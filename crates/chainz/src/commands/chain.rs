@@ -7,7 +7,7 @@ pub use update::update;
 use crate::cli::{AddArgs, ListArgs, RmArgs, UseArgs};
 use crate::load::{health_store, open};
 use crate::probe::{check, probe_urls, ranked_urls};
-use crate::prompt::{Ask, Removal, Tty};
+use crate::prompt::{self, Ask, Esc, Removal, Tty, UrlPick, pick_or_url};
 use crate::{net, ui, view};
 use anyhow::{Context, Result, anyhow, bail};
 use chainz_core::Chainz;
@@ -370,7 +370,7 @@ fn choose_active<'a>(
     chain: &str,
     ask: &mut dyn Ask,
 ) -> Result<Active<'a>> {
-    let (ranking, mut items) = ranked_urls(probed);
+    let (ranking, items) = ranked_urls(probed);
     let best = ranking.best().filter(|&i| probed[i].1.is_ok());
     let none = if probed.is_empty() {
         format!("chainlist lists no public HTTP RPC for {chain}")
@@ -383,23 +383,20 @@ fn choose_active<'a>(
         };
         return Ok(Active::Listed(&probed[best].0));
     }
-    if best.is_none() {
+    let url = if best.is_none() {
         eprintln!("{}", ui::ERR.warn(&none));
-        return enter_url(ask);
-    }
-    items.push("Enter a URL…".to_string());
-    let pick = ask.select("Active RPC", &items, 0)?;
-    match ranking.order.get(pick) {
-        Some(&i) => Ok(Active::Listed(&probed[i].0)),
-        None => enter_url(ask),
-    }
-}
-
-/// A URL the user types; an empty answer cancels.
-fn enter_url<'a>(ask: &mut dyn Ask) -> Result<Active<'a>> {
-    match ask.text("RPC URL", None)?.trim() {
+        prompt::enter_url(ask)?
+    } else {
+        match pick_or_url(ask, "Active RPC", &items, 0, Esc::Exit)? {
+            None => return Err(ui::cancelled()),
+            Some(UrlPick::Item(pick)) => return Ok(Active::Listed(&probed[ranking.order[pick]].0)),
+            Some(UrlPick::Url(url)) => url,
+        }
+    };
+    // An empty answer cancels.
+    match url.as_str() {
         "" => Err(ui::cancelled()),
-        url => Ok(Active::Entered(url.to_string())),
+        _ => Ok(Active::Entered(url)),
     }
 }
 

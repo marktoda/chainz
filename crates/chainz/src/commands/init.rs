@@ -112,10 +112,10 @@ fn add_chains(chainz: &mut Chainz, ask: &mut dyn Ask, add: &mut AddChain<'_>) ->
 /// `add ID --url URL`, asked for.
 fn add_offline(chainz: &mut Chainz, ask: &mut dyn Ask, add: &mut AddChain<'_>) -> Result<i32> {
     let id = ask.text("Chain ID", None)?;
-    let url = ask.text("RPC URL", None)?;
+    let url = crate::prompt::enter_url(ask)?;
     let args = AddArgs {
         chain: Some(id.trim().to_string()),
-        urls: vec![url.trim().to_string()],
+        urls: vec![url],
         ..AddArgs::default()
     };
     add(chainz, &args, ask)

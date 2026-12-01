@@ -277,6 +277,39 @@ impl Ask for Tty {
     }
 }
 
+/// What a pick from a list ending in "Enter a URL…" gave
+/// ([`pick_or_url`]).
+#[derive(Debug, PartialEq, Eq)]
+pub enum UrlPick {
+    /// One of the items.
+    Item(usize),
+    /// A URL the user typed, trimmed (empty when they typed nothing).
+    Url(String),
+}
+
+/// Pick one of `items` or, by an "Enter a URL…" entry after them, type a
+/// URL. `None` when the user pressed Esc.
+pub fn pick_or_url(
+    ask: &mut dyn Ask,
+    message: &str,
+    items: &[String],
+    default: usize,
+    esc: Esc,
+) -> Result<Option<UrlPick>> {
+    let mut options = items.to_vec();
+    options.push("Enter a URL…".to_string());
+    Ok(match ask.choose(message, &options, default, esc)? {
+        None => None,
+        Some(i) if i < items.len() => Some(UrlPick::Item(i)),
+        Some(_) => Some(UrlPick::Url(enter_url(ask)?)),
+    })
+}
+
+/// An RPC URL the user types, trimmed (empty when they typed nothing).
+pub fn enter_url(ask: &mut dyn Ask) -> Result<String> {
+    Ok(ask.text("RPC URL", None)?.trim().to_string())
+}
+
 /// How a value piped on stdin is normalized before use.
 #[derive(Clone, Copy, Debug)]
 pub enum StdinTrim {
