@@ -230,12 +230,11 @@ fn files(chainz: &Chainz, fix: bool, report: &mut Report) {
             }
         }
     }
-    // Loading tightened config.toml, and reading secrets.toml tightens it,
-    // when they are the user's own: a mode still loose after that is one
-    // chainz could not change (the reason is on stderr).
-    let _ = chainz.secrets();
+    // A loose file the user owns is tightened, as every read of it does: a
+    // mode still loose after that is one chainz cannot change.
     for path in [p.secrets(), p.config()] {
-        if let Some(m) = mode(path).filter(|m| !chainz_os::is_private_mode(*m)) {
+        let tightened = chainz_os::tighten_private(path).ok().flatten();
+        if let Some(m) = tightened.filter(|m| !chainz_os::is_private_mode(*m)) {
             report.problem(&format!(
                 "{} is mode {m:o}, expected {:o}, and could not be tightened",
                 path.display(),

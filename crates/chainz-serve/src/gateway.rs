@@ -11,6 +11,7 @@ use chainz_core::StorePaths;
 use chainz_core::runtime::{
     DEFAULT_PORT, GatewayAddr, GatewayState, LOOPBACK, Published, Runtime, ServeInfo, ServeLock,
 };
+use chainz_os::SocketFile;
 use chainz_rpc::control::{MetricsSnapshot, MetricsTotals, Status, Window};
 use chainz_rpc::error::SERVER_ERROR;
 use chainz_rpc::{HttpUpstream, RpcClient};
@@ -217,7 +218,8 @@ impl ControlState for Shared {
 /// A running gateway. Call [`Gateway::shutdown`] to stop it cleanly.
 pub struct Gateway {
     shared: Arc<Shared>,
-    runtime: Runtime,
+    /// `serve.sock`, removed on shutdown (before the lock goes) or drop.
+    socket_file: Option<SocketFile>,
     stop: watch::Sender<bool>,
     /// The servers and the background loops; each stops on `stop`.
     tasks: Vec<JoinHandle<()>>,
@@ -263,7 +265,7 @@ impl Gateway {
 
         // We hold the lock, so any socket file here is stale.
         let sock = config.runtime.serve_sock_path();
-        let unix = control::bind(&sock)
+        let (unix, socket_file) = control::bind(&sock)
             .with_context(|| format!("can't bind the control socket {}", sock.display()))?;
 
         let (notices, _) = broadcast::channel(64);
@@ -271,7 +273,6 @@ impl Gateway {
             match Inspector::new(config.log.as_deref(), notices.clone()).await {
                 Ok(pair) => pair,
                 Err(error) => {
-                    let _ = std::fs::remove_file(&sock);
                     return Err(error).context("can't open the --log file");
                 }
             };
@@ -297,7 +298,6 @@ impl Gateway {
         let published = match lock.publish(&shared.info) {
             Ok(published) => published,
             Err(error) => {
-                let _ = std::fs::remove_file(&sock);
                 shared.router.close_log();
                 if let Some(writer) = log_writer {
                     let _ = writer.await;
@@ -344,7 +344,7 @@ impl Gateway {
         ];
         Ok(Gateway {
             shared,
-            runtime: config.runtime,
+            socket_file: Some(socket_file),
             stop,
             tasks,
             log_writer,
@@ -421,7 +421,7 @@ impl Gateway {
             writer.abort();
             let _ = writer.await;
         }
-        let _ = std::fs::remove_file(self.runtime.serve_sock_path());
+        drop(self.socket_file.take());
     }
 }
 

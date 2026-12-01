@@ -2,11 +2,12 @@
 //! state, for tests of control clients such as the dashboard.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use chainz_os::SocketFile;
 use chainz_rpc::control::{MetricsSnapshot, RequestRecord, Status};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -54,7 +55,7 @@ impl ControlState for Canned {
 /// Dropping it stops the server, closes every connection and removes the
 /// socket file.
 pub struct ControlServer {
-    path: PathBuf,
+    socket: SocketFile,
     state: Arc<Canned>,
     stop: watch::Sender<bool>,
     task: JoinHandle<()>,
@@ -63,7 +64,7 @@ pub struct ControlServer {
 impl std::fmt::Debug for ControlServer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ControlServer")
-            .field("path", &self.path)
+            .field("path", &self.socket.path())
             .finish_non_exhaustive()
     }
 }
@@ -75,7 +76,7 @@ impl ControlServer {
         status: Status,
         metrics: MetricsSnapshot,
     ) -> io::Result<Self> {
-        let listener = crate::control::bind(socket)?;
+        let (listener, socket) = crate::control::bind(socket)?;
         let state = Arc::new(Canned {
             status: Mutex::new(status),
             metrics: Mutex::new(metrics),
@@ -94,7 +95,7 @@ impl ControlServer {
         };
         let task = tokio::spawn(http::serve(listener, handler, stopped, Duration::ZERO));
         Ok(ControlServer {
-            path: socket.to_path_buf(),
+            socket,
             state,
             stop,
             task,
@@ -124,7 +125,7 @@ impl ControlServer {
 
     /// The socket path.
     pub fn path(&self) -> &Path {
-        &self.path
+        self.socket.path()
     }
 }
 
@@ -132,6 +133,5 @@ impl Drop for ControlServer {
     fn drop(&mut self) {
         let _ = self.stop.send(true);
         self.task.abort();
-        let _ = std::fs::remove_file(&self.path);
     }
 }
