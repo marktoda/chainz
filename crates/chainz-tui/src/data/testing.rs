@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use chainz_core::Address;
 use chainz_core::route::Route;
@@ -15,94 +15,30 @@ use super::{Event, Shared, Tuning};
 use crate::model::Update;
 use crate::plan::{ChainInfo, ChainPlan, EndpointPlan, Plan, SignerPlan, Source, TokenPlan};
 
-/// What the mock answers to one HTTP request.
-pub(crate) enum Reply {
-    /// HTTP 200 with this JSON body.
-    Json(Value),
-    /// A bare HTTP status.
-    Status(u16),
-    /// HTTP 429 with `Retry-After` in seconds.
-    RateLimited(u64),
+pub(crate) use chainz_testkit::{Answer, Mock, Reply};
+
+/// A JSON-RPC server answering each call (alone or in a batch) with `call`:
+/// `Ok(result)` or `Err(json_rpc_error_code)`.
+pub(crate) fn rpc(
+    call: impl Fn(&str, &Value) -> Result<Value, i64> + Send + Sync + 'static,
+) -> Mock {
+    Mock::start(move |c| call(&c.method, &c.params).into())
 }
 
-/// One request the mock received.
-#[derive(Debug, Clone)]
-pub(crate) struct Hit {
-    pub(crate) at: Instant,
-    pub(crate) path: String,
-    pub(crate) body: Value,
+/// A chain whose head never moves: block `head` at time `timestamp`,
+/// and every earlier block `block_time` seconds before the next.
+pub(crate) fn chain_rpc(head: u64, timestamp: u64, block_time: f64) -> Mock {
+    rpc(move |method, params| match method {
+        "eth_getBlockByNumber" => Ok(block(head, timestamp, block_time, &params[0])),
+        "eth_chainId" => Ok(json!("0x1")),
+        "eth_blockNumber" => Ok(json!(format!("{head:#x}"))),
+        _ => Err(-32601),
+    })
 }
 
-impl Hit {
-    /// The JSON-RPC methods in the request (one, or a batch's).
-    pub(crate) fn methods(&self) -> Vec<String> {
-        let method = |v: &Value| v["method"].as_str().unwrap_or_default().to_string();
-        match &self.body {
-            Value::Array(calls) => calls.iter().map(method).collect(),
-            call => vec![method(call)],
-        }
-    }
-}
-
-/// A JSON-RPC server on a loopback port: a [`chainz_testkit::Mock`]
-/// answering whole request bodies.
-pub(crate) struct MockRpc {
-    pub(crate) url: String,
-    mock: chainz_testkit::Mock,
-}
-
-impl MockRpc {
-    /// Serve with `handler`, which sees each request's whole JSON body.
-    pub(crate) async fn start(handler: impl Fn(&Value) -> Reply + Send + Sync + 'static) -> Self {
-        let mock = chainz_testkit::Mock::http(move |_, request| match handler(&request.json()) {
-            Reply::Json(value) => chainz_testkit::Reply::json(value),
-            Reply::Status(code) => chainz_testkit::Reply::status(code),
-            Reply::RateLimited(secs) => {
-                chainz_testkit::Reply::status(429).header("Retry-After", &secs.to_string())
-            }
-        });
-        MockRpc {
-            url: mock.url(),
-            mock,
-        }
-    }
-
-    /// Serve by answering each call (alone or in a batch) with `call`:
-    /// `Ok(result)` or `Err(json_rpc_error_code)`.
-    pub(crate) async fn calls(
-        call: impl Fn(&str, &Value) -> Result<Value, i64> + Send + Sync + 'static,
-    ) -> Self {
-        Self::start(move |body| Reply::Json(answer(body, &call))).await
-    }
-
-    /// A chain whose head never moves: block `head` at time `timestamp`,
-    /// and every earlier block `block_time` seconds before the next.
-    pub(crate) async fn chain(head: u64, timestamp: u64, block_time: f64) -> Self {
-        Self::calls(move |method, params| match method {
-            "eth_getBlockByNumber" => Ok(block(head, timestamp, block_time, &params[0])),
-            "eth_chainId" => Ok(json!("0x1")),
-            "eth_blockNumber" => Ok(json!(format!("{head:#x}"))),
-            _ => Err(-32601),
-        })
-        .await
-    }
-
-    pub(crate) fn hits(&self) -> Vec<Hit> {
-        self.mock
-            .requests()
-            .into_iter()
-            .map(|r| Hit {
-                at: r.at,
-                body: r.json(),
-                path: r.path,
-            })
-            .collect()
-    }
-
-    /// Every method received, in order, batches flattened.
-    pub(crate) fn methods(&self) -> Vec<String> {
-        self.mock.methods()
-    }
+/// A server that answers every request with a bare HTTP `status`.
+pub(crate) fn status(status: u16) -> Mock {
+    Mock::http(move |_, _| Reply::status(status))
 }
 
 /// A block object for `eth_getBlockByNumber(tag)` on a static chain.
@@ -117,28 +53,6 @@ pub(crate) fn block(head: u64, timestamp: u64, block_time: f64, tag: &Value) -> 
         "timestamp": format!("{:#x}", timestamp - behind as u64),
         "baseFeePerGas": "0x186a0",
     })
-}
-
-/// Answer a request body (single or batch) call by call.
-pub(crate) fn answer(body: &Value, call: &dyn Fn(&str, &Value) -> Result<Value, i64>) -> Value {
-    let one = |request: &Value| {
-        let id = request["id"].clone();
-        match call(
-            request["method"].as_str().unwrap_or_default(),
-            &request["params"],
-        ) {
-            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-            Err(code) => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": {"code": code, "message": "mock error"},
-            }),
-        }
-    };
-    match body {
-        Value::Array(requests) => Value::Array(requests.iter().map(one).collect()),
-        request => one(request),
-    }
 }
 
 pub(crate) use chainz_testkit::abi::aggregate3_result;
@@ -290,14 +204,15 @@ pub(crate) async fn wait_for_event<T>(
     events: &Receiver<Event>,
     mut pick: impl FnMut(Event) -> Option<T>,
 ) -> T {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        while let Ok(event) = events.try_recv() {
-            if let Some(found) = pick(event) {
-                return found;
-            }
+    let mut found = None;
+    chainz_testkit::wait_until_async("a matching update", Duration::from_secs(5), || {
+        while found.is_none()
+            && let Ok(event) = events.try_recv()
+        {
+            found = pick(event);
         }
-        assert!(Instant::now() < deadline, "no matching update in 5 s");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+        found.is_some()
+    })
+    .await;
+    found.unwrap()
 }

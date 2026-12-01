@@ -10,17 +10,12 @@ use crate::model::{Fault, Head, Holding, Sheet, State, Update, Via};
 use crate::plan::Plan;
 use crate::ui::tests::{NOW, fixture, with_gateway};
 
-fn golden(name: &str, actual: &str) {
-    chainz_testkit::golden!(name, actual);
-}
-
 /// A plan built by [`Plan::build`] from a real config: registry tokens,
 /// native symbols and URL redaction as the dashboard really derives them.
 fn registry_plan() -> Plan {
     let dir = short_tempdir();
     let paths = StorePaths::in_dir(dir.path().join("config"));
-    std::fs::create_dir_all(paths.dir()).unwrap();
-    std::fs::write(
+    chainz_os::write_private(
         paths.config(),
         r#"version = 2
 default = "base"
@@ -78,13 +73,11 @@ address = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
 
 [signers.cold]
 backend = "keyring"
-"#,
+"#
+        .as_bytes(),
     )
     .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(paths.config(), std::fs::Permissions::from_mode(0o600)).unwrap();
-    std::fs::write(paths.secrets(), "[vars]\nINFURA_KEY = \"s3cr3t\"\n").unwrap();
-    std::fs::set_permissions(paths.secrets(), std::fs::Permissions::from_mode(0o600)).unwrap();
+    chainz_os::write_private(paths.secrets(), b"[vars]\nINFURA_KEY = \"s3cr3t\"\n").unwrap();
     let chainz = Chainz::open_at(paths, LoadMode::Strict).unwrap();
     Plan::build(&chainz, false)
 }
@@ -183,7 +176,7 @@ fn states() -> Vec<(&'static str, State)> {
 #[test]
 fn once_text_matches_the_golden_files() {
     for (name, state) in states() {
-        golden(&format!("once/{name}.txt"), &crate::once::text(&state, NOW));
+        chainz_testkit::golden!(&format!("once/{name}.txt"), &crate::once::text(&state, NOW));
     }
 }
 
@@ -192,7 +185,7 @@ fn once_json_matches_the_golden_files() {
     for (name, state) in states() {
         let snapshot = crate::snapshot::Snapshot::new(&state, NOW);
         let json = serde_json::to_string_pretty(&snapshot).unwrap() + "\n";
-        golden(&format!("once/{name}.json"), &json);
+        chainz_testkit::golden!(&format!("once/{name}.json"), &json);
     }
 }
 

@@ -460,11 +460,7 @@ mod tests {
     }
 
     fn write_config(paths: &StorePaths, text: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::create_dir_all(paths.dir()).unwrap();
-        std::fs::write(paths.config(), text).unwrap();
-        let private = std::fs::Permissions::from_mode(0o600);
-        std::fs::set_permissions(paths.config(), private).unwrap();
+        chainz_os::write_private(paths.config(), text.as_bytes()).unwrap();
     }
 
     #[test]
@@ -530,13 +526,11 @@ mod tests {
             .status()
             .unwrap();
         assert!(sent.success());
-        rt.block_on(async {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while quit.load(Ordering::SeqCst) == 0 {
-                assert!(Instant::now() < deadline, "no SIGHUP seen");
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        });
+        rt.block_on(chainz_testkit::wait_until_async(
+            "SIGHUP seen",
+            Duration::from_secs(10),
+            || quit.load(Ordering::SeqCst) != 0,
+        ));
         assert_eq!(quit.load(Ordering::SeqCst), 1, "SIGHUP");
     }
 }

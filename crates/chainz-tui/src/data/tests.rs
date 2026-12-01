@@ -23,13 +23,9 @@ fn multicall3() -> String {
 
 const NOW: u64 = 1_700_000_000;
 
-fn tuning() -> Tuning {
-    Tuning::default()
-}
-
 #[test]
 fn pace_is_the_block_time_within_three_to_twelve_seconds() {
-    let t = tuning();
+    let t = Tuning::default();
     let secs = |s: f64| pace(Some(s), &t).as_secs_f64();
     assert_eq!(secs(0.25), 3.0); // arbitrum: floor
     assert_eq!(secs(2.0), 3.0); // base: floor
@@ -45,7 +41,7 @@ fn pace_is_the_block_time_within_three_to_twelve_seconds() {
 
 #[test]
 fn hostile_timestamps_cannot_crash_or_skew_the_pacing() {
-    let t = tuning();
+    let t = Tuning::default();
     // Values `Duration::from_secs_f64` would panic on.
     for secs in [1e300, f64::MAX, u64::MAX as f64 * 4.0, f64::INFINITY] {
         assert_eq!(pace(Some(secs), &t), Duration::from_secs(12), "{secs}");
@@ -91,16 +87,15 @@ async fn a_hostile_endpoint_does_not_stop_the_poller() {
     let dir = short_tempdir();
     // Every block claims a timestamp near u64::MAX, except the look-back
     // block, which claims zero.
-    let rpc = MockRpc::calls(|_, params| {
+    let rpc = rpc(|_, params| {
         let latest = params[0] == "latest";
         Ok(json!({
             "number": if latest { "0x3e8" } else { "0x320" },
             "timestamp": if latest { "0xfffffffffffffff0" } else { "0x0" },
             "baseFeePerGas": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
         }))
-    })
-    .await;
-    let plan = chains_only(vec![chain("evil", 1, &[("a", &rpc.url)])]);
+    });
+    let plan = chains_only(vec![chain("evil", 1, &[("a", &rpc.url())])]);
     let (shared, updates) = shared(dir.path(), fast());
     let _engine = Engine::start(&Handle::current(), &shared, &plan);
     // Still polling, no panic.
@@ -115,9 +110,9 @@ async fn a_hostile_endpoint_does_not_stop_the_poller() {
         chain.head.as_ref().unwrap().base_fee,
         Some(crate::view::SATURATED)
     );
-    // Rendering and the snapshot survive it too.
-    let _ = chain.status(state.slow_threshold());
-    let _ = chain.block_age(chainz_os::now_ms());
+    // A block from the far future is no age at all, and the chain is up.
+    assert_eq!(chain.block_age(chainz_os::now_ms()), Some(0));
+    assert_eq!(chain.status(state.slow_threshold()), Status::Ok);
     let snapshot = crate::snapshot::Snapshot::new(&state, chainz_os::now_ms());
     let json = serde_json::to_value(&snapshot).unwrap();
     // A saturated base fee is not printed as if it were exact, on screen
@@ -139,7 +134,7 @@ fn pacing() -> Pacing {
 
 #[test]
 fn a_healthy_chain_waits_its_block_time_or_the_ceiling_when_idle() {
-    let t = tuning();
+    let t = Tuning::default();
     let secs = |p: Pacing| next_delay(p, &t).as_secs_f64();
     assert_eq!(secs(pacing()), 5.0);
     // About to measure the block time: come back at the floor.
@@ -176,7 +171,7 @@ fn a_healthy_chain_waits_its_block_time_or_the_ceiling_when_idle() {
 
 #[test]
 fn a_failing_chain_backs_off_within_the_ceiling_unless_the_server_asks() {
-    let t = tuning();
+    let t = Tuning::default();
     let failing = |failures: u32, retry_after: Option<u64>, idle: bool| {
         let p = Pacing {
             idle,
@@ -206,9 +201,9 @@ fn a_failing_chain_backs_off_within_the_ceiling_unless_the_server_asks() {
 #[tokio::test]
 async fn a_poller_paces_by_the_idle_flag_and_the_last_retry_after() {
     let dir = short_tempdir();
-    let rpc = MockRpc::start(|_| Reply::RateLimited(7)).await;
+    let rpc = Mock::http(|_, _| Reply::status(429).header("Retry-After", "7"));
     let (shared, _updates) = shared(dir.path(), fast());
-    let mut poller = Poller::new(shared.clone(), chain("eth", 1, &[("a", &rpc.url)]), 0, 0);
+    let mut poller = Poller::new(shared.clone(), chain("eth", 1, &[("a", &rpc.url())]), 0, 0);
     assert!(!poller.pacing().idle);
     shared.set_idle(true);
     assert!(poller.pacing().idle);
@@ -307,10 +302,10 @@ fn block_clock_averages_over_what_it_has_seen() {
     assert_eq!(clock.block_time(), Some(12.0));
 }
 
-fn latest_polls(rpc: &MockRpc) -> usize {
-    rpc.hits()
+fn latest_polls(rpc: &Mock) -> usize {
+    rpc.requests()
         .iter()
-        .filter(|h| h.body["params"][0] == "latest")
+        .filter(|h| h.json()["params"][0] == "latest")
         .count()
 }
 
@@ -318,13 +313,13 @@ fn latest_polls(rpc: &MockRpc) -> usize {
 async fn pollers_pace_each_chain_by_its_block_time() {
     let dir = short_tempdir();
     // With the test tuning the pace is clamped to 100–600 ms.
-    let quick = MockRpc::chain(5_000, NOW, 0.01).await; // → 100 ms (floor)
-    let medium = MockRpc::chain(5_000, NOW, 0.25).await; // → 250 ms
-    let slow = MockRpc::chain(5_000, NOW, 30.0).await; // → 600 ms (ceiling)
+    let quick = chain_rpc(5_000, NOW, 0.01); // → 100 ms (floor)
+    let medium = chain_rpc(5_000, NOW, 0.25); // → 250 ms
+    let slow = chain_rpc(5_000, NOW, 30.0); // → 600 ms (ceiling)
     let plan = chains_only(vec![
-        chain("quick", 1, &[("a", &quick.url)]),
-        chain("medium", 2, &[("a", &medium.url)]),
-        chain("slow", 3, &[("a", &slow.url)]),
+        chain("quick", 1, &[("a", &quick.url())]),
+        chain("medium", 2, &[("a", &medium.url())]),
+        chain("slow", 3, &[("a", &slow.url())]),
     ]);
     let (shared, updates) = shared(dir.path(), fast());
     let engine = Engine::start(&Handle::current(), &shared, &plan);
@@ -344,10 +339,14 @@ async fn pollers_pace_each_chain_by_its_block_time() {
 
     // One request per tick, plus one look-back block per chain, ever.
     for rpc in [&quick, &medium, &slow] {
-        let hits = rpc.hits();
+        let hits = rpc.requests();
         assert!(hits.iter().all(|h| h.methods() == ["eth_getBlockByNumber"]));
         assert_eq!(hits.len() - latest_polls(rpc), 1, "one look-back request");
-        assert_eq!(hits[1].body["params"][0], "latest", "not on the first tick");
+        assert_eq!(
+            hits[1].json()["params"][0],
+            "latest",
+            "not on the first tick"
+        );
     }
 
     let mut state = State::new(&plan, &shared.store());
@@ -367,17 +366,14 @@ async fn a_failing_chain_backs_off_and_recovers() {
     let calls = std::sync::Arc::new(AtomicUsize::new(0));
     let seen = calls.clone();
     // Rate limited for the first three requests, then healthy.
-    let rpc = MockRpc::start(move |body| {
+    let rpc = Mock::start(move |call| {
         if seen.fetch_add(1, Ordering::SeqCst) < 3 {
-            Reply::Status(429)
+            Answer::Http(429, None)
         } else {
-            Reply::Json(answer(body, &|_, params| {
-                Ok(block(77, NOW, 2.0, &params[0]))
-            }))
+            Answer::Result(block(77, NOW, 2.0, &call.params[0]))
         }
-    })
-    .await;
-    let plan = chains_only(vec![chain("eth", 1, &[("a", &rpc.url)])]);
+    });
+    let plan = chains_only(vec![chain("eth", 1, &[("a", &rpc.url())])]);
     let (shared, updates) = shared(dir.path(), fast());
     let _engine = Engine::start(&Handle::current(), &shared, &plan);
 
@@ -405,10 +401,8 @@ async fn a_failing_chain_backs_off_and_recovers() {
 
 /// A mock chain that answers balance reads. `multicall` decides what an
 /// `eth_call` to Multicall3 returns.
-async fn balance_rpc(
-    multicall: impl Fn() -> Result<Value, i64> + Send + Sync + 'static,
-) -> MockRpc {
-    MockRpc::calls(move |method, params| match method {
+fn balance_rpc(multicall: impl Fn() -> Result<Value, i64> + Send + Sync + 'static) -> Mock {
+    rpc(move |method, params| match method {
         "eth_call" => {
             let to = params[0]["to"].as_str().unwrap().to_lowercase();
             let data = params[0]["data"].as_str().unwrap();
@@ -432,7 +426,6 @@ async fn balance_rpc(
         }
         _ => Err(-32601),
     })
-    .await
 }
 
 async fn read_sheet(shared: &Arc<Shared>, plan: &Plan) -> Result<Sheet, Fault> {
@@ -459,9 +452,8 @@ async fn balances_come_from_one_multicall_where_it_is_deployed() {
             Some(0),
             Some(5),
         ])))
-    })
-    .await;
-    let plan = plan(vec![chain("eth", 1, &[("a", &rpc.url)])]);
+    });
+    let plan = plan(vec![chain("eth", 1, &[("a", &rpc.url())])]);
     let (shared, _updates) = shared(dir.path(), fast());
 
     let sheet = read_sheet(&shared, &plan).await.unwrap();
@@ -476,9 +468,10 @@ async fn balances_come_from_one_multicall_where_it_is_deployed() {
 
     // Exactly one request: an eth_call of aggregate3 to Multicall3 that
     // reads getEthBalance and balanceOf for both holders.
-    let hits = rpc.hits();
+    let hits = rpc.requests();
     assert_eq!(hits.len(), 1);
-    let call = &hits[0].body["params"][0];
+    let body = hits[0].json();
+    let call = &body["params"][0];
     assert_eq!(call["to"].as_str().unwrap().to_lowercase(), multicall3());
     let data = call["data"].as_str().unwrap();
     assert!(data.starts_with("0x82ad56cb"));
@@ -496,8 +489,8 @@ async fn balances_come_from_one_multicall_where_it_is_deployed() {
 async fn balances_fall_back_to_a_batch_where_multicall3_has_no_code() {
     let dir = short_tempdir();
     // An eth_call to an address without code returns empty data.
-    let rpc = balance_rpc(|| Ok(json!("0x"))).await;
-    let plan = plan(vec![chain("eth", 1, &[("a", &rpc.url)])]);
+    let rpc = balance_rpc(|| Ok(json!("0x")));
+    let plan = plan(vec![chain("eth", 1, &[("a", &rpc.url())])]);
     let (shared, _updates) = shared(dir.path(), fast());
 
     let sheet = read_sheet(&shared, &plan).await.unwrap();
@@ -510,7 +503,7 @@ async fn balances_fall_back_to_a_batch_where_multicall3_has_no_code() {
 
     // The multicall attempt, then one batch: per holder a getBalance and
     // a balanceOf per token.
-    let hits = rpc.hits();
+    let hits = rpc.requests();
     assert_eq!(hits.len(), 2);
     assert_eq!(hits[0].methods(), ["eth_call"]);
     let per_holder = ["eth_getBalance", "eth_call", "eth_call"];
@@ -518,7 +511,7 @@ async fn balances_fall_back_to_a_batch_where_multicall3_has_no_code() {
 
     // The absence is remembered: the next round is the batch alone.
     assert_eq!(read_sheet(&shared, &plan).await.unwrap().via, Via::Batch);
-    let hits = rpc.hits();
+    let hits = rpc.requests();
     assert_eq!(hits.len(), 3);
     assert_eq!(hits[2].methods().len(), 6);
 }
@@ -533,9 +526,8 @@ async fn a_failed_multicall_falls_back_for_that_round_only() {
         0 => Err(3),
         1 => Ok(json!("0xdeadbeef")),
         _ => Ok(json!(aggregate3_result(&[Some(1); 6]))),
-    })
-    .await;
-    let plan = plan(vec![chain("eth", 1, &[("a", &rpc.url)])]);
+    });
+    let plan = plan(vec![chain("eth", 1, &[("a", &rpc.url())])]);
     let (shared, _updates) = shared(dir.path(), fast());
 
     assert_eq!(read_sheet(&shared, &plan).await.unwrap().via, Via::Batch);
@@ -548,26 +540,26 @@ async fn a_failed_multicall_falls_back_for_that_round_only() {
         3,
         "multicall tried every round"
     );
-    assert_eq!(rpc.hits().len(), 5);
+    assert_eq!(rpc.hits(), 5);
 }
 
 #[tokio::test]
 async fn balance_errors_are_reported_without_hammering() {
     let dir = short_tempdir();
     // Rate limited: the batch would be refused too, so it is not sent.
-    let limited = MockRpc::start(|_| Reply::Status(429)).await;
-    let plan_limited = plan(vec![chain("eth", 1, &[("a", &limited.url)])]);
+    let limited = status(429);
+    let plan_limited = plan(vec![chain("eth", 1, &[("a", &limited.url())])]);
     let (shared, _updates) = shared(dir.path(), fast());
     let fault = read_sheet(&shared, &plan_limited).await.unwrap_err();
     assert_eq!(fault.class, FaultClass::Rpc(ErrorClass::RateLimited));
-    assert_eq!(limited.hits().len(), 1);
+    assert_eq!(limited.hits(), 1);
 
     // Nothing works at all: multicall, then the batch, then an error.
-    let broken = MockRpc::calls(|_, _| Err(-32000)).await;
-    let plan_broken = plan(vec![chain("eth", 1, &[("a", &broken.url)])]);
+    let broken = rpc(|_, _| Err(-32000));
+    let plan_broken = plan(vec![chain("eth", 1, &[("a", &broken.url())])]);
     let fault = read_sheet(&shared, &plan_broken).await.unwrap_err();
     assert_eq!(fault.class, FaultClass::Rpc(ErrorClass::Rpc));
-    assert_eq!(broken.hits().len(), 2);
+    assert_eq!(broken.hits(), 2);
 
     // An endpoint whose variables do not resolve never sends anything.
     let mut invalid = chain("eth", 1, &[("a", "http://127.0.0.1:1")]);
@@ -583,8 +575,8 @@ async fn balance_errors_are_reported_without_hammering() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn balances_refresh_on_their_interval_and_on_demand() {
     let dir = short_tempdir();
-    let rpc = balance_rpc(|| Ok(json!(aggregate3_result(&[Some(7); 6])))).await;
-    let plan = plan(vec![chain("eth", 1, &[("a", &rpc.url)])]);
+    let rpc = balance_rpc(|| Ok(json!(aggregate3_result(&[Some(7); 6]))));
+    let plan = plan(vec![chain("eth", 1, &[("a", &rpc.url())])]);
     let mut tuning = fast();
     tuning.balance_every = Duration::from_secs(30);
     let (shared, updates) = shared(dir.path(), tuning);
@@ -610,7 +602,7 @@ async fn endpoints_are_probed_only_while_focused_and_lag_is_classified() {
     // Fresh blocks: nothing here is stale against the wall clock.
     let now = chainz_os::now_ms() / 1_000;
     let probe = |head: u64| {
-        MockRpc::calls(move |method, params| match method {
+        rpc(move |method, params| match method {
             "eth_chainId" => Ok(json!("0x1")),
             "eth_blockNumber" => Ok(json!(format!("{head:#x}"))),
             "eth_getBlockByNumber" => Ok(block(head, now, 2.0, &params[0])),
@@ -618,25 +610,25 @@ async fn endpoints_are_probed_only_while_focused_and_lag_is_classified() {
         })
     };
     // The active endpoint is 25 blocks behind its peers.
-    let behind = probe(975).await;
-    let best = probe(1_000).await;
-    let near = probe(990).await;
-    let wrong = MockRpc::calls(|_, _| Ok(json!("0x5"))).await; // another chain
-    let down = MockRpc::start(|_| Reply::Status(503)).await;
+    let behind = probe(975);
+    let best = probe(1_000);
+    let near = probe(990);
+    let wrong = rpc(|_, _| Ok(json!("0x5"))); // another chain
+    let down = status(503);
     let plan = chains_only(vec![
         chain(
             "eth",
             1,
             &[
-                ("behind", &behind.url),
-                ("best", &best.url),
-                ("near", &near.url),
-                ("wrong", &wrong.url),
-                ("down", &down.url),
+                ("behind", &behind.url()),
+                ("best", &best.url()),
+                ("near", &near.url()),
+                ("wrong", &wrong.url()),
+                ("down", &down.url()),
                 ("socket", "wss://eth.example.org/ws"),
             ],
         ),
-        chain("other", 2, &[("a", &best.url)]),
+        chain("other", 2, &[("a", &best.url())]),
     ]);
     let (shared, updates) = shared(dir.path(), fast());
     let engine = Engine::start(&Handle::current(), &shared, &plan);
@@ -645,11 +637,11 @@ async fn endpoints_are_probed_only_while_focused_and_lag_is_classified() {
     // Unfocused, nothing is probed: peers of the active endpoint are idle.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
-        best.hits()
+        best.requests()
             .iter()
             .all(|h| h.methods() != ["eth_chainId", "eth_blockNumber"])
     );
-    assert!(near.hits().is_empty() && down.hits().is_empty());
+    assert!(near.hits() == 0 && down.hits() == 0);
 
     engine.focus(Some("eth".into()));
     let round = wait_for(&updates, |u| match u {
@@ -706,7 +698,7 @@ async fn endpoints_are_probed_only_while_focused_and_lag_is_classified() {
     assert_eq!(state.chains[1].status(slow_ms), Status::Ok);
 
     // Probes repeat while focused, and stop when unfocused.
-    let rounds = || near.hits().len();
+    let rounds = || near.hits();
     wait_until("a second probe round", || rounds() >= 2).await;
     engine.focus(None);
     // Let a round already under way land, then nothing more for longer
@@ -718,8 +710,9 @@ async fn endpoints_are_probed_only_while_focused_and_lag_is_classified() {
 
     // Probes are written to the health history, as `doctor CHAIN` does.
     let stored = chainz_rpc::HealthStore::load(dir.path()).unwrap();
-    let best_id = chainz_rpc::EndpointId::new(1, "best", &best.url);
-    let down_id = chainz_rpc::EndpointId::new(1, "down", &down.url);
+    let (best_url, down_url) = (best.url(), down.url());
+    let best_id = chainz_rpc::EndpointId::new(1, "best", &best_url);
+    let down_id = chainz_rpc::EndpointId::new(1, "down", &down_url);
     assert_eq!(stored.latest(best_id).unwrap().head, Some(1_000));
     assert_eq!(
         stored.latest(down_id).unwrap().error,
@@ -738,10 +731,10 @@ fn serve_info(port: u16) -> ServeInfo {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reads_go_through_the_gateway_while_one_runs() {
     let dir = short_tempdir();
-    let direct = MockRpc::chain(100, NOW, 2.0).await;
-    let gateway = MockRpc::chain(200, NOW, 2.0).await;
-    let port: u16 = gateway.url.rsplit(':').next().unwrap().parse().unwrap();
-    let plan = chains_only(vec![chain("eth", 1, &[("a", &direct.url)])]);
+    let direct = chain_rpc(100, NOW, 2.0);
+    let gateway = chain_rpc(200, NOW, 2.0);
+    let port: u16 = gateway.url().rsplit(':').next().unwrap().parse().unwrap();
+    let plan = chains_only(vec![chain("eth", 1, &[("a", &direct.url())])]);
     let (shared, updates) = shared(dir.path(), fast());
     let _engine = Engine::start(&Handle::current(), &shared, &plan);
     let head = |u| match u {
@@ -769,7 +762,7 @@ async fn reads_go_through_the_gateway_while_one_runs() {
         (true, 200)
     );
     // The gateway's per-chain URL, by token and chain name.
-    assert_eq!(gateway.hits()[0].path, "/s3cr3t-token/eth");
+    assert_eq!(gateway.requests()[0].path, "/s3cr3t-token/eth");
 
     // It stops: back to the active endpoint.
     drop(lock);
@@ -895,25 +888,24 @@ async fn a_config_change_on_disk_is_announced() {
 #[tokio::test]
 async fn once_collects_every_chain_and_retries_a_rate_limit() {
     let dir = short_tempdir();
-    let healthy = balance_rpc(|| Ok(json!(aggregate3_result(&[Some(3); 6])))).await;
+    let healthy = balance_rpc(|| Ok(json!(aggregate3_result(&[Some(3); 6]))));
     let calls = std::sync::Arc::new(AtomicUsize::new(0));
     let seen = calls.clone();
     // The first request is rate limited; the retry succeeds.
-    let limited = MockRpc::start(move |body| {
+    let limited = Mock::start(move |call| {
         if seen.fetch_add(1, Ordering::SeqCst) == 0 {
-            return Reply::Status(429);
+            return Answer::Http(429, None);
         }
-        Reply::Json(answer(body, &|method, params| match method {
-            "eth_getBlockByNumber" => Ok(block(900, NOW, 12.0, &params[0])),
-            _ => Ok(json!(aggregate3_result(&[Some(4); 6]))),
-        }))
-    })
-    .await;
-    let down = MockRpc::start(|_| Reply::Status(500)).await;
+        Answer::Result(match call.method.as_str() {
+            "eth_getBlockByNumber" => block(900, NOW, 12.0, &call.params[0]),
+            _ => json!(aggregate3_result(&[Some(4); 6])),
+        })
+    });
+    let down = status(500);
     let plan = plan(vec![
-        chain("healthy", 1, &[("a", &healthy.url)]),
-        chain("limited", 2, &[("a", &limited.url)]),
-        chain("down", 3, &[("a", &down.url)]),
+        chain("healthy", 1, &[("a", &healthy.url())]),
+        chain("limited", 2, &[("a", &limited.url())]),
+        chain("down", 3, &[("a", &down.url())]),
     ]);
     let (shared, updates) = shared(dir.path(), fast());
     let mut state = State::new(&plan, &shared.store());
@@ -948,7 +940,7 @@ async fn once_collects_every_chain_and_retries_a_rate_limit() {
         FaultClass::Rpc(ErrorClass::Http)
     );
     // An HTTP 500 is not retried: one head request, a multicall, a batch.
-    assert_eq!(down.hits().len(), 3);
+    assert_eq!(down.hits(), 3);
     // No endpoint was probed.
     assert!(!healthy.methods().contains(&"eth_chainId".to_string()));
 }
@@ -978,11 +970,11 @@ fn chains_on_one_provider_start_a_beat_apart() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refresh_keeps_the_provider_stagger() {
     let dir = short_tempdir();
-    let rpc = MockRpc::chain(5_000, NOW, 12.0).await;
+    let rpc = chain_rpc(5_000, NOW, 12.0);
     // Two chains behind one provider (one host and port): slots 0 and 1.
     let plan = chains_only(vec![
-        chain("one", 1, &[("a", &format!("{}/one", rpc.url))]),
-        chain("two", 2, &[("a", &format!("{}/two", rpc.url))]),
+        chain("one", 1, &[("a", &format!("{}/one", rpc.url()))]),
+        chain("two", 2, &[("a", &format!("{}/two", rpc.url()))]),
     ]);
     assert_eq!(provider_slots(&plan), [0, 1]);
     let stagger = Duration::from_millis(400);
@@ -994,9 +986,9 @@ async fn a_refresh_keeps_the_provider_stagger() {
     let (shared, updates) = shared(dir.path(), tuning);
     let engine = Engine::start(&Handle::current(), &shared, &plan);
     let polls = |path: &str| -> Vec<std::time::Instant> {
-        rpc.hits()
+        rpc.requests()
             .iter()
-            .filter(|h| h.path == path && h.body["params"][0] == "latest")
+            .filter(|h| h.path == path && h.json()["params"][0] == "latest")
             .map(|h| h.at)
             .collect()
     };
@@ -1115,12 +1107,12 @@ async fn once_keeps_every_chain_when_one_task_dies() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_idle_dashboard_does_not_probe() {
     let dir = short_tempdir();
-    let rpc = MockRpc::chain(1_000, NOW, 2.0).await;
-    let spare = MockRpc::chain(1_000, NOW, 2.0).await;
+    let rpc = chain_rpc(1_000, NOW, 2.0);
+    let spare = chain_rpc(1_000, NOW, 2.0);
     let plan = chains_only(vec![chain(
         "eth",
         1,
-        &[("a", &rpc.url), ("spare", &spare.url)],
+        &[("a", &rpc.url()), ("spare", &spare.url())],
     )]);
     let (shared, updates) = shared(dir.path(), fast());
     shared.set_idle(true);
@@ -1128,7 +1120,7 @@ async fn an_idle_dashboard_does_not_probe() {
     engine.focus(Some("eth".into()));
     // Three probe intervals (400 ms each), and not one probe.
     tokio::time::sleep(Duration::from_millis(1_200)).await;
-    assert!(spare.hits().is_empty(), "{:?}", spare.methods());
+    assert!(spare.hits() == 0, "{:?}", spare.methods());
     assert!(
         !updates
             .try_iter()
@@ -1140,36 +1132,35 @@ async fn an_idle_dashboard_does_not_probe() {
         matches!(u, Update::Probes { .. }).then_some(())
     })
     .await;
-    assert!(!spare.hits().is_empty());
+    assert!(spare.hits() > 0);
 }
 
 /// A chain with 12 s blocks that also answers Multicall3 balance reads.
-async fn full_rpc() -> MockRpc {
-    MockRpc::calls(|method, params| match method {
+fn full_rpc() -> Mock {
+    rpc(|method, params| match method {
         "eth_getBlockByNumber" => Ok(block(5_000, NOW, 12.0, &params[0])),
         "eth_call" => Ok(json!(aggregate3_result(&[Some(1); 6]))),
         _ => Err(-32601),
     })
-    .await
 }
 
-fn look_backs(rpc: &MockRpc) -> usize {
-    rpc.hits()
+fn look_backs(rpc: &Mock) -> usize {
+    rpc.requests()
         .iter()
-        .filter(|h| h.methods() == ["eth_getBlockByNumber"] && h.body["params"][0] != "latest")
+        .filter(|h| h.methods() == ["eth_getBlockByNumber"] && h.json()["params"][0] != "latest")
         .count()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_plan_restarts_only_the_chains_it_changed() {
     let dir = short_tempdir();
-    let (eth, base, base_spare) = (full_rpc().await, full_rpc().await, full_rpc().await);
+    let (eth, base, base_spare) = (full_rpc(), full_rpc(), full_rpc());
     let first = plan(vec![
-        chain("eth", 1, &[("a", &eth.url)]),
+        chain("eth", 1, &[("a", &eth.url())]),
         chain(
             "base",
             8453,
-            &[("a", &base.url), ("spare", &base_spare.url)],
+            &[("a", &base.url()), ("spare", &base_spare.url())],
         ),
     ]);
     let mut tuning = fast();
@@ -1194,11 +1185,14 @@ async fn a_new_plan_restarts_only_the_chains_it_changed() {
             _ => false,
         };
     }
-    let settled = |rpc: &MockRpc| latest_polls(rpc) >= 2 && look_backs(rpc) == 1;
-    wait_until("both chains polled twice", || settled(&eth) && settled(&base)).await;
+    let settled = |rpc: &Mock| latest_polls(rpc) >= 2 && look_backs(rpc) == 1;
+    wait_until("both chains polled twice", || {
+        settled(&eth) && settled(&base)
+    })
+    .await;
     // That is all a chain sends at start-up: a head, a look-back, a head
     // and a balance read.
-    let (eth_before, base_before) = (eth.hits().len(), base.hits().len());
+    let (eth_before, base_before) = (eth.hits(), base.hits());
     assert_eq!((eth_before, base_before), (4, 4));
 
     // `s` on base: its active endpoint becomes `spare`; eth is untouched.
@@ -1223,12 +1217,12 @@ async fn a_new_plan_restarts_only_the_chains_it_changed() {
     methods.sort();
     assert_eq!(methods, ["eth_call", "eth_getBlockByNumber"]);
     // Nothing more to eth or to base's old endpoint.
-    assert_eq!(eth.hits().len(), eth_before, "{:?}", eth.methods());
-    assert_eq!(base.hits().len(), base_before);
+    assert_eq!(eth.hits(), eth_before, "{:?}", eth.methods());
+    assert_eq!(base.hits(), base_before);
 
     // The same plan again restarts nothing.
     engine.replan(&second);
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(base_spare.hits().len(), 2);
-    assert_eq!(eth.hits().len(), eth_before);
+    assert_eq!(base_spare.hits(), 2);
+    assert_eq!(eth.hits(), eth_before);
 }
