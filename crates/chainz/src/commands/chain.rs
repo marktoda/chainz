@@ -7,7 +7,7 @@ pub use update::update;
 use crate::cli::{AddArgs, ListArgs, RmArgs, UseArgs};
 use crate::load::{health_store, open};
 use crate::probe::{check, probe_urls, ranked_urls};
-use crate::prompt::{self, Ask, Esc, Removal, Tty, UrlPick, pick_or_url};
+use crate::prompt::{self, Ask, Esc, Removal, UrlPick, pick_or_url};
 use crate::{net, ui, view};
 use anyhow::{Context, Result, anyhow, bail};
 use chainz_core::Chainz;
@@ -210,8 +210,8 @@ fn find_chain(args: &AddArgs, source: ChainSource, ask: &mut dyn Ask) -> Result<
 
 /// `add`: find the chain, pick its endpoints, and insert it with the
 /// default signer and explorer attached (unless `--no-signer`).
-pub fn add(args: &AddArgs) -> Result<i32> {
-    add_to(&mut open()?, args, &mut Tty)
+pub fn add(args: &AddArgs, ask: &mut dyn Ask) -> Result<i32> {
+    add_to(&mut open()?, args, ask)
 }
 
 /// [`add`] to an open store, asking through `ask` (`init`'s chain step).
@@ -397,7 +397,7 @@ fn choose_active<'a>(
     }
 }
 
-pub fn rm(args: &RmArgs) -> Result<i32> {
+pub fn rm(args: &RmArgs, ask: &mut dyn Ask) -> Result<i32> {
     let mut chainz = open()?;
     let name = resolve::configured(chainz.config(), &args.chain, Policy::Exact)?
         .0
@@ -411,7 +411,7 @@ pub fn rm(args: &RmArgs) -> Result<i32> {
         with.push("it is the default chain".to_string());
     }
     crate::prompt::confirm_removal(
-        &mut Tty,
+        ask,
         args.yes,
         &Removal::of(
             &["rm"],

@@ -19,9 +19,10 @@ use anyhow::Result;
 use chainz_core::Chainz;
 use chainz_core::runtime::Runtime;
 
-use super::{command, context_for, expand, explain, exports, quoted, spawn_error};
-use crate::cli::{ContextArgs, ExecArgs, usage_error};
+use super::{build, command, expand, explain, exports, quoted, spawn_error};
+use crate::cli::{ExecArgs, usage_error};
 use crate::ui;
+use chainz_core::resolve;
 
 /// The chains to fan out over, when `args` asks for more than one:
 /// `--all` is every configured chain, in config order; a chain argument
@@ -130,11 +131,8 @@ fn context(
     args: &ExecArgs,
     query: &str,
 ) -> Result<chainz_core::context::Context> {
-    let one = ContextArgs {
-        chain: Some(query.to_string()),
-        ..args.context.clone()
-    };
-    context_for("exec", chainz, runtime, &one, args.expose_key)
+    let target = resolve::resolve(chainz.config(), Some(runtime), query)?;
+    build(chainz, runtime, &target, &args.context, args.expose_key)
 }
 
 fn prepare(chainz: &Chainz, runtime: &Runtime, args: &ExecArgs, query: &str) -> Job {

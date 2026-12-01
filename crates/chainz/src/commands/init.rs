@@ -9,7 +9,7 @@
 use super::{chain, signer};
 use crate::cli::{AddArgs, SignerAddArgs};
 use crate::load::open;
-use crate::prompt::{Ask, AskPrompter, Tty};
+use crate::prompt::{Ask, AskPrompter};
 use crate::{ui, view};
 use anyhow::Result;
 use chainz_core::Chainz;
@@ -31,8 +31,7 @@ pub fn no_command() -> Result<i32> {
 }
 
 /// `chainz init`.
-pub fn run() -> Result<i32> {
-    let ask = &mut Tty;
+pub fn run(ask: &mut dyn Ask) -> Result<i32> {
     if !ask.is_interactive() {
         print!("{}", view::QUICK_START);
         return Ok(0);

@@ -2,7 +2,7 @@
 
 use crate::net;
 use crate::probe::{self, probe_urls};
-use crate::prompt::{Ask, Tty};
+use crate::prompt::Ask;
 use crate::ui;
 use anyhow::Result;
 use chainz_core::Chainz;
@@ -14,7 +14,13 @@ use chainz_rpc::chainlist;
 /// doesn't have, probed and ranked; the ones picked (on a TTY), or every
 /// one that answered (`yes`), are added as spares. Off a TTY without
 /// `yes`, the ranked list and how to add them.
-pub fn run(chainz: &mut Chainz, chain: &str, refresh: bool, yes: bool) -> Result<()> {
+pub fn run(
+    chainz: &mut Chainz,
+    chain: &str,
+    refresh: bool,
+    yes: bool,
+    ask: &mut dyn Ask,
+) -> Result<()> {
     let c = chainz.config().chains[chain].clone();
     println!("{}", ui::section(&format!("discover {chain}")));
     let registry = net::chainlist(refresh)?;
@@ -34,9 +40,9 @@ pub fn run(chainz: &mut Chainz, chain: &str, refresh: bool, yes: bool) -> Result
         .collect();
     let picked = if yes {
         answered
-    } else if Tty.is_interactive() {
+    } else if ask.is_interactive() {
         let defaults: Vec<bool> = (0..order.len()).map(|p| answered.contains(&p)).collect();
-        Tty.multi_select("Endpoints to add", &items, &defaults)?
+        ask.multi_select("Endpoints to add", &items, &defaults)?
     } else {
         for item in &items {
             println!("{item}");

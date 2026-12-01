@@ -15,12 +15,12 @@ use chainz_core::{Address, Chainz};
 use serde::Serialize;
 use zeroize::Zeroizing;
 
-pub fn run(cmd: SignerCommand) -> Result<i32> {
+pub fn run(cmd: SignerCommand, ask: &mut dyn prompt::Ask) -> Result<i32> {
     let backend = SystemKeyBackend;
     match cmd {
         SignerCommand::Add(args) => add(&mut open()?, &backend, &Terminal, &args),
         SignerCommand::Ls(args) => ls(&args),
-        SignerCommand::Rm(args) => rm(&backend, &args),
+        SignerCommand::Rm(args) => rm(&backend, &args, ask),
         SignerCommand::Migrate(args) => migrate(&backend, &args),
     }
 }
@@ -182,12 +182,12 @@ fn ls(args: &JsonArgs) -> Result<i32> {
 /// `signer rm`: one confirmation (or one error off a terminal naming
 /// every flag it needs). On a terminal, accepting also unassigns the
 /// signer from the chains that use it.
-fn rm(backend: &dyn KeyBackend, args: &SignerRmArgs) -> Result<i32> {
+fn rm(backend: &dyn KeyBackend, args: &SignerRmArgs, ask: &mut dyn prompt::Ask) -> Result<i32> {
     let name = args.name.as_str();
     let mut chainz = open()?;
     let record = chainz.config().signer(name)?.clone();
     let users = chainz.config().chains_using_signer(name).join(", ");
-    let unassign = removal_consent(&mut prompt::Tty, name, &record, &users, args)?;
+    let unassign = removal_consent(ask, name, &record, &users, args)?;
     let users = if unassign {
         Users::Unassign
     } else {

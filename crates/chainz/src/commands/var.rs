@@ -2,18 +2,18 @@
 
 use crate::cli::{VarCommand, VarLsArgs, VarRmArgs, VarSetArgs};
 use crate::load::open;
-use crate::prompt::{self, SecretInput, StdinTrim};
+use crate::prompt::{self, Ask, SecretInput, StdinTrim};
 use crate::{ui, view};
 use anyhow::{Result, bail};
 use chainz_core::model::{Config, Record};
 use chainz_core::secrets::check_var_name;
 use serde::Serialize;
 
-pub fn run(cmd: VarCommand) -> Result<i32> {
+pub fn run(cmd: VarCommand, ask: &mut dyn Ask) -> Result<i32> {
     match cmd {
         VarCommand::Set(args) => set(&args),
         VarCommand::Ls(args) => ls(&args),
-        VarCommand::Rm(args) => rm(&args),
+        VarCommand::Rm(args) => rm(&args, ask),
     }
 }
 
@@ -157,13 +157,13 @@ fn ls(args: &VarLsArgs) -> Result<i32> {
     Ok(0)
 }
 
-fn rm(args: &VarRmArgs) -> Result<i32> {
+fn rm(args: &VarRmArgs, ask: &mut dyn Ask) -> Result<i32> {
     let name = args.name.as_str();
     let mut chainz = open()?;
     // Refuse before asking: the same rules run again under the lock.
     chainz.preview(|tx| tx.remove_var(name))?;
     prompt::confirm_removal(
-        &mut prompt::Tty,
+        ask,
         args.yes,
         &prompt::Removal::of(
             &["var", "rm"],

@@ -6,6 +6,7 @@ use crate::cli::{
     LabelAddArgs, LabelArgs, LabelCommand, LabelImportArgs, LabelLsArgs, LabelRmArgs, usage_error,
 };
 use crate::load::open;
+use crate::prompt::Ask;
 use crate::select::{Missing, NAME_A_CHAIN, chosen, select_target};
 use crate::{ui, view};
 use anyhow::{Context, Result};
@@ -28,11 +29,11 @@ fn parse_address(input: &str) -> Result<Address> {
         .with_context(|| format!("address '{input}' is not an address"))
 }
 
-pub fn run(cmd: Option<LabelCommand>, args: LabelArgs) -> Result<i32> {
+pub fn run(cmd: Option<LabelCommand>, args: LabelArgs, ask: &mut dyn Ask) -> Result<i32> {
     match cmd {
-        Some(LabelCommand::Add(args)) => add(&args),
+        Some(LabelCommand::Add(args)) => add(&args, ask),
         Some(LabelCommand::Ls(args)) => ls(&args),
-        Some(LabelCommand::Rm(args)) => rm(&args),
+        Some(LabelCommand::Rm(args)) => rm(&args, ask),
         Some(LabelCommand::Import(args)) => import(&args),
         None => match &args.address {
             Some(address) => find(address, args.json),
@@ -48,7 +49,7 @@ fn scope_label(config: &Config, scope: LabelScope) -> String {
     }
 }
 
-fn add(args: &LabelAddArgs) -> Result<i32> {
+fn add(args: &LabelAddArgs, ask: &mut dyn Ask) -> Result<i32> {
     let mut chainz = open()?;
     let name = names::label_name(&args.name);
     let address = parse_address(&args.address)?;
@@ -66,7 +67,7 @@ fn add(args: &LabelAddArgs) -> Result<i32> {
             &chainz,
             &Runtime::resolve()?,
             args.chain.as_deref(),
-            &mut crate::prompt::Tty,
+            ask,
             &missing,
         )?;
         let (scope, chain_id) = target.label_chain(chainz.config())?;
@@ -201,7 +202,7 @@ fn ls(args: &LabelLsArgs) -> Result<i32> {
     Ok(0)
 }
 
-fn rm(args: &LabelRmArgs) -> Result<i32> {
+fn rm(args: &LabelRmArgs, ask: &mut dyn Ask) -> Result<i32> {
     let mut chainz = open()?;
     let config = chainz.config();
     let name = names::label_name(&args.name);
@@ -232,7 +233,7 @@ fn rm(args: &LabelRmArgs) -> Result<i32> {
         command.push_str(&format!(" --chain {chain}"));
     }
     crate::prompt::confirm_removal(
-        &mut crate::prompt::Tty,
+        ask,
         args.yes,
         &crate::prompt::Removal::of(
             &["label", "rm"],

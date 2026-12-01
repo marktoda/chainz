@@ -5,19 +5,40 @@ mod fanout;
 
 use crate::cli::{ContextArgs, EnvArgs, ExecArgs, ShellKind};
 use crate::load::open;
+use crate::prompt::Ask;
 use crate::select::{Missing, NAME_A_CHAIN, select_target};
 use crate::ui;
 use anyhow::Result;
 use chainz_core::Chainz;
 use chainz_core::context::{self, Context, ExecOptions, ExpandedArg, Exports};
+use chainz_core::resolve::ChainRef;
 use chainz_core::runtime::Runtime;
 use chainz_core::signer::SystemKeyBackend;
 
-/// The resolved context for `command`: `exec` or `env`.
+/// The resolved context for `command`: `exec` or `env`, a picker through
+/// `ask` when nothing names the chain.
 fn context_for(
     command: &str,
     chainz: &Chainz,
     runtime: &Runtime,
+    args: &ContextArgs,
+    expose_key: bool,
+    ask: &mut dyn Ask,
+) -> Result<Context> {
+    let off_tty = format!("pass one, {NAME_A_CHAIN}");
+    let missing = Missing {
+        command: &[command],
+        off_tty: &off_tty,
+    };
+    let target = select_target(chainz, runtime, args.chain.as_deref(), ask, &missing)?;
+    build(chainz, runtime, &target, args, expose_key)
+}
+
+/// The context of `target` under `args`.
+fn build(
+    chainz: &Chainz,
+    runtime: &Runtime,
+    target: &ChainRef,
     args: &ContextArgs,
     expose_key: bool,
 ) -> Result<Context> {
@@ -25,19 +46,7 @@ fn context_for(
         expose_key,
         ..ExecOptions::from(args)
     };
-    let off_tty = format!("pass one, {NAME_A_CHAIN}");
-    let missing = Missing {
-        command: &[command],
-        off_tty: &off_tty,
-    };
-    let target = select_target(
-        chainz,
-        runtime,
-        args.chain.as_deref(),
-        &mut crate::prompt::Tty,
-        &missing,
-    )?;
-    context::build(chainz, runtime, &target, &opts)
+    context::build(chainz, runtime, target, &opts)
 }
 
 fn warn(warnings: &[String]) {
@@ -87,13 +96,20 @@ fn command(
 }
 
 /// `chainz exec`: the command with the context, or with none, a subshell.
-pub fn exec(args: &ExecArgs) -> Result<i32> {
+pub fn exec(args: &ExecArgs, ask: &mut dyn Ask) -> Result<i32> {
     let chainz = open()?;
     let runtime = Runtime::resolve()?;
     if let Some(chains) = fanout::chains(&chainz, args)? {
         return fanout::run(&chainz, &runtime, args, &chains);
     }
-    let mut ctx = context_for("exec", &chainz, &runtime, &args.context, args.expose_key)?;
+    let mut ctx = context_for(
+        "exec",
+        &chainz,
+        &runtime,
+        &args.context,
+        args.expose_key,
+        ask,
+    )?;
     if args.command.is_empty() {
         // A subshell reads its commands from stdin: off a terminal that is
         // the caller's input, which was never meant for a shell.
@@ -244,10 +260,10 @@ fn prompt_tag(shell: &str, chain: &str, chain_id: u64) -> String {
 }
 
 /// `chainz env`: shell exports for `eval`.
-pub fn env(args: &EnvArgs) -> Result<i32> {
+pub fn env(args: &EnvArgs, ask: &mut dyn Ask) -> Result<i32> {
     let chainz = open()?;
     let runtime = Runtime::resolve()?;
-    let ctx = context_for("env", &chainz, &runtime, &args.context, false)?;
+    let ctx = context_for("env", &chainz, &runtime, &args.context, false, ask)?;
     let exports = exports(&ctx)?;
     let kind =
         args.shell.unwrap_or_else(
