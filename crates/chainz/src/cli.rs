@@ -851,6 +851,93 @@ mod tests {
     use super::{HELP_GROUPS, Opt};
     use clap::CommandFactory;
 
+    /// Every `chainz …` hint in a message, in any crate's source, is a
+    /// command line clap accepts: placeholders (`{name}`, `<chain>`,
+    /// `NAME`, `…`) stand for a value, `a|b` and `[…]` for their first
+    /// choice, and a pipe ends the line. A missing required argument is
+    /// fine (`chainz fork` names the command); an unknown subcommand,
+    /// flag or value is a stale hint.
+    #[test]
+    fn hints_name_real_commands() {
+        use clap::error::ErrorKind;
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        fn value(placeholder: &str) -> &'static str {
+            match placeholder {
+                "backend" => "keyring",
+                "shell" => "zsh",
+                _ => "x",
+            }
+        }
+        fn argv(hint: &str) -> Vec<String> {
+            let mut argv = vec!["chainz".to_string()];
+            for word in hint.split_whitespace().skip(1) {
+                if word == "|" {
+                    break;
+                }
+                if word.starts_with("2>") {
+                    continue;
+                }
+                let word = word.trim_matches(['[', ']', '\'', '"']);
+                let word = word.split('|').next().unwrap();
+                let word = match word.strip_prefix(['{', '<']) {
+                    Some(inner) => value(inner.trim_end_matches(['}', '>'])),
+                    None if word == "…" => "x",
+                    None => word,
+                };
+                argv.push(word.to_string());
+            }
+            argv
+        }
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files = Vec::new();
+        for krate in std::fs::read_dir(&crates).unwrap() {
+            let src = krate.unwrap().path().join("src");
+            if src.is_dir() {
+                sources(&src, &mut files);
+            }
+        }
+        let (mut checked, mut stale) = (0, Vec::new());
+        for file in &files {
+            let text = std::fs::read_to_string(file).unwrap();
+            for hint in text.split('`').skip(1).step_by(2) {
+                let Some(rest) = hint.strip_prefix("chainz ") else {
+                    continue;
+                };
+                // Built at run time (`chainz {path} {args}`) or about help
+                // itself: nothing to check.
+                if rest.starts_with(['{', '…'])
+                    || rest.starts_with("COMMAND")
+                    || hint.contains('\n')
+                {
+                    continue;
+                }
+                checked += 1;
+                let argv = argv(hint);
+                if let Err(e) = super::command().try_get_matches_from(&argv)
+                    && !matches!(
+                        e.kind(),
+                        ErrorKind::MissingRequiredArgument
+                            | ErrorKind::MissingSubcommand
+                            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+                    )
+                {
+                    stale.push(format!("{}: `{hint}` ({:?})", file.display(), e.kind()));
+                }
+            }
+        }
+        assert!(checked > 40, "found only {checked} hints");
+        assert!(stale.is_empty(), "stale hints:\n{}", stale.join("\n"));
+    }
+
     /// Hidden flags are for maintainers: the README (for users) never
     /// mentions one.
     #[test]
