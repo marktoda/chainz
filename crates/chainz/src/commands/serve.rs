@@ -18,7 +18,7 @@ use chainz_rpc::control::{
     Backlog, ControlClient, EventsOptions, MetricsRow, MetricsTotals, MetricsWindow, RequestRecord,
     Status, Window,
 };
-use chainz_serve::Event;
+use chainz_serve::{Event, Notice};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
@@ -137,7 +137,8 @@ impl Foreground {
                 // `serve --detach` waits for this: serve.json is out.
                 sys::detached_ready().context("unable to redirect output to the log")?;
             }
-            Event::Notice(notice) => self.say(notice),
+            Event::Notice(Notice::Info(text)) => self.say(text),
+            Event::Notice(Notice::Warning(text)) => self.say(&format!("warning: {text}")),
             Event::Tick(gateway) => {
                 let s = gateway.summary();
                 let status = gateway.status();

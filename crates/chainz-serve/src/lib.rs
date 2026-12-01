@@ -43,13 +43,32 @@ use tokio::signal::unix::{SignalKind, signal};
 pub use gateway::{AlreadyRunning, Gateway, GatewayConfig, SHUTDOWN_BUDGET};
 pub use pinned::{PinnedProxy, Via};
 
+/// Something the gateway reports while it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    /// What happened: a reload, records the request log dropped.
+    Info(String),
+    /// A problem found while running, such as an endpoint a reload made
+    /// unroutable. Startup's are [`Gateway::warnings`].
+    Warning(String),
+}
+
+impl Notice {
+    /// What it says, without a label.
+    pub fn text(&self) -> &str {
+        match self {
+            Notice::Info(text) | Notice::Warning(text) => text,
+        }
+    }
+}
+
 /// What [`run`] reports to its caller, which presents it.
 #[derive(Debug)]
 pub enum Event<'a> {
     /// The gateway serves and `serve.json` is published.
     Started(&'a Gateway),
     /// A notice: a reload, a warning.
-    Notice(&'a str),
+    Notice(&'a Notice),
     /// A second passed (when [`run`] was asked for ticks).
     Tick(&'a Gateway),
     /// A stop signal arrived: in-flight requests get up to `drain`.

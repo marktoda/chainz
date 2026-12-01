@@ -1143,7 +1143,7 @@ async fn a_change_already_reloaded_is_not_reloaded_again_by_the_watch() {
     let mut reloads = || {
         let mut n = 0;
         while let Ok(notice) = notices.try_recv() {
-            n += usize::from(notice.contains("reloaded"));
+            n += usize::from(notice.text().contains("reloaded"));
         }
         n
     };
@@ -1192,7 +1192,7 @@ async fn secrets_and_headers_are_applied_upstream_and_follow_reloads() {
     let mut notices = rig.gateway().notices();
     write_secrets("two");
     tokio::time::timeout(Duration::from_secs(5), async {
-        while !notices.recv().await.unwrap().contains("reloaded") {}
+        while !notices.recv().await.unwrap().text().contains("reloaded") {}
     })
     .await
     .expect("no reload");

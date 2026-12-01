@@ -15,6 +15,12 @@ pub struct Call {
     pub params: Value,
     /// The request ID (`Null` for notifications).
     pub id: Value,
+    /// How the method may be routed: [`METHODS`] first, then by prefix.
+    pub kind: Kind,
+    /// What its params look like ([`Method::params`]).
+    pub shape: Params,
+    /// [`Method::state_block`].
+    state_block: Option<usize>,
 }
 
 /// A parsed request body.
@@ -67,7 +73,11 @@ fn call(value: Value) -> Result<Call, ParseError> {
     let Some(Value::String(method)) = obj.remove("method") else {
         return Err((-32600, "invalid request: missing method"));
     };
+    let known = lookup(&method);
     Ok(Call {
+        kind: known.map_or_else(|| kind_by_prefix(&method), |m| m.kind),
+        shape: known.map_or(Params::Other, |m| m.params),
+        state_block: known.and_then(|m| m.state_block),
         method,
         params: obj.remove("params").unwrap_or(Value::Null),
         id: obj.remove("id").unwrap_or(Value::Null),
@@ -88,7 +98,7 @@ pub enum Kind {
 }
 
 /// What the gateway knows about one JSON-RPC method. Methods not listed
-/// are classified by prefix ([`kind`]).
+/// are classified by prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Method {
     /// The method name.
@@ -193,21 +203,13 @@ pub const METHODS: &[Method] = &[
     method("eth_sendRawTransactionSync", Kind::ActiveOnly, None).with(Params::RawTx),
 ];
 
-/// The [`Params`] of `name`; [`Params::Other`] for a method not listed.
-pub fn params(name: &str) -> Params {
-    lookup(name).map_or(Params::Other, |m| m.params)
-}
-
 /// What the gateway knows about `name`, if it is listed in [`METHODS`].
-pub fn lookup(name: &str) -> Option<&'static Method> {
+fn lookup(name: &str) -> Option<&'static Method> {
     METHODS.iter().find(|m| m.name == name)
 }
 
-/// Classify one method: [`METHODS`] first, then by prefix.
-pub fn kind(method: &str) -> Kind {
-    if let Some(known) = lookup(method) {
-        return known.kind;
-    }
+/// The [`Kind`] of a method not in [`METHODS`].
+fn kind_by_prefix(method: &str) -> Kind {
     match method {
         m if m.starts_with("eth_get") => Kind::Read,
         m if m.starts_with("net_") || m.starts_with("web3_") => Kind::Read,
@@ -244,7 +246,7 @@ fn state_block(call: &Call) -> Option<u64> {
 /// The block parameter whose state a call reads ([`Method::state_block`]),
 /// when its method has one and it was given.
 pub fn state_block_param(call: &Call) -> Option<&Value> {
-    call.params.get(lookup(&call.method)?.state_block?)
+    call.params.get(call.state_block?)
 }
 
 /// The filter ID a [`Kind::FilterUse`] call refers to.
@@ -262,6 +264,10 @@ mod tests {
             Parsed::Single(c) => c,
             Parsed::Batch(_) => panic!("batch"),
         }
+    }
+
+    fn kind(method: &str) -> Kind {
+        single(json!({"method": method})).kind
     }
 
     /// A block-shaped method reads no state at its block: fetching an old

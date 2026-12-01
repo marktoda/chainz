@@ -22,6 +22,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
+use crate::Notice;
 use crate::auth;
 use crate::control::{self, ControlState};
 use crate::events::EventRing;
@@ -118,15 +119,15 @@ struct Shared {
     /// start; the control API's status is built from it.
     info: ServeInfo,
     /// Human-readable notices (reloads, warnings) for the foreground UI.
-    notices: broadcast::Sender<String>,
+    notices: broadcast::Sender<Notice>,
     /// Reloads (SIGHUP, the control API, the file watch) run one at a
     /// time, so an older read of the config can't replace a newer one.
     reloading: tokio::sync::Mutex<()>,
 }
 
 impl Shared {
-    fn notice(&self, text: String) {
-        let _ = self.notices.send(text);
+    fn notice(&self, notice: Notice) {
+        let _ = self.notices.send(notice);
     }
 
     /// The config files and the health store as they are now.
@@ -166,17 +167,17 @@ impl Shared {
                 // Only what this reload newly broke.
                 for warning in &snapshot.warnings {
                     if !previous.warnings.contains(warning) {
-                        self.notice(format!("warning: {warning}"));
+                        self.notice(Notice::Warning(warning.clone()));
                     }
                 }
                 self.router.set_snapshot(snapshot);
-                self.notice(format!("config reloaded ({chains} chains)"));
+                self.notice(Notice::Info(format!("config reloaded ({chains} chains)")));
                 Ok(())
             }
             Err(error) => {
-                self.notice(format!(
+                self.notice(Notice::Info(format!(
                     "config reload failed, keeping the previous config: {error:#}"
-                ));
+                )));
                 Err(error)
             }
         }
@@ -351,7 +352,7 @@ impl Gateway {
     /// Notices as they happen: reloads, and warnings that come up while
     /// running. The warnings of the config the gateway started with are
     /// [`Gateway::warnings`].
-    pub fn notices(&self) -> broadcast::Receiver<String> {
+    pub fn notices(&self) -> broadcast::Receiver<Notice> {
         self.shared.notices.subscribe()
     }
 
@@ -527,9 +528,9 @@ async fn watch_loop(shared: Arc<Shared>, interval: Duration, mut stopped: watch:
                     .await
                     .unwrap_or_else(|e| Err(std::io::Error::other(e)));
             if let Err(error) = refreshed {
-                shared.notice(format!(
-                    "warning: can't refresh capability tags from health.json: {error}"
-                ));
+                shared.notice(Notice::Warning(format!(
+                    "can't refresh capability tags from health.json: {error}"
+                )));
             }
         }
     }

@@ -182,10 +182,7 @@ impl Router {
             }
         };
 
-        let idempotent = parsed
-            .calls()
-            .iter()
-            .all(|c| classify::kind(&c.method) == Kind::Read);
+        let idempotent = parsed.calls().iter().all(|c| c.kind == Kind::Read);
         let series = summary::metrics_key(&parsed);
         let outcome = self
             .attempt(chain, &candidates, idempotent, &series, body)
@@ -235,35 +232,39 @@ impl Router {
         reply
     }
 
-    /// The endpoints this request may use, in order.
+    /// The endpoint this request goes to first, and where it may move on
+    /// to, in order.
     fn candidates(
         &self,
         chain: &ChainState,
         parsed: &Parsed,
         pin: Option<&str>,
-    ) -> Result<Vec<Arc<EndpointState>>, String> {
+    ) -> Result<Candidates, String> {
+        let only = |endpoint| Candidates {
+            first: endpoint,
+            then: Vec::new(),
+        };
         if let Some(pin) = pin {
-            return Ok(vec![chain.endpoint(pin)?]);
+            return Ok(only(chain.endpoint(pin)?));
         }
         match plan(chain, parsed)? {
-            Plan::Sticky(name) => Ok(vec![chain.endpoint(&name)?]),
-            Plan::ActiveOnly => Ok(vec![chain.active()?]),
+            Plan::Sticky(name) => Ok(only(chain.endpoint(&name)?)),
+            Plan::ActiveOnly => Ok(only(chain.active()?)),
             Plan::Read(needs) => {
+                // Tagged endpoints only; the active endpoint also qualifies
+                // while its tags are unknown, and when nothing qualifies.
                 let active = chain.active()?;
-                let mut pool = vec![active.clone()];
-                pool.extend(chain.current_failovers().cloned());
-                if needs.any() {
-                    // Tagged endpoints only; the active endpoint also
-                    // qualifies while its tags are unknown.
-                    pool.retain(|e| match e.supports(needs) {
-                        Some(supported) => supported,
-                        None => Arc::ptr_eq(e, &active),
-                    });
-                    if pool.is_empty() {
-                        pool.push(active);
-                    }
-                }
-                Ok(pool)
+                let mut then: Vec<_> = chain
+                    .current_failovers()
+                    .filter(|e| e.supports(needs) == Some(true))
+                    .cloned()
+                    .collect();
+                let first = if active.supports(needs) != Some(false) || then.is_empty() {
+                    active
+                } else {
+                    then.remove(0)
+                };
+                Ok(Candidates { first, then })
             }
         }
     }
@@ -272,7 +273,7 @@ impl Router {
     async fn attempt(
         &self,
         chain: &ChainState,
-        candidates: &[Arc<EndpointState>],
+        candidates: &Candidates,
         idempotent: bool,
         method: &str,
         body: Bytes,
@@ -283,29 +284,26 @@ impl Router {
             body,
             attempts: 0,
         };
-        let mut outcome = None;
-        for (i, endpoint) in candidates.iter().enumerate() {
-            let has_next = i + 1 < candidates.len();
-            // A read with one candidate and nowhere to go may be retried
-            // there once.
-            let retry_here = idempotent && candidates.len() == 1;
+        // A read with nowhere else to go may be retried there once.
+        let retry_here = idempotent && candidates.then.is_empty();
+        let mut endpoint = &candidates.first;
+        let mut next = candidates.then.iter();
+        loop {
+            let has_next = !next.as_slice().is_empty();
             let (result, shift) = self
                 .try_endpoint(&mut trip, endpoint, has_next, retry_here)
                 .await;
-            outcome = Some(Outcome {
-                result,
-                endpoint: endpoint.name().to_string(),
-                attempts: trip.attempts,
-            });
-            if !shift {
-                break;
+            match next.next() {
+                Some(following) if shift => endpoint = following,
+                _ => {
+                    return Outcome {
+                        result,
+                        endpoint: endpoint.name().to_string(),
+                        attempts: trip.attempts,
+                    };
+                }
             }
         }
-        outcome.unwrap_or_else(|| Outcome {
-            result: Err(RpcError::Unsupported("no endpoint available".into())),
-            endpoint: String::new(),
-            attempts: trip.attempts,
-        })
     }
 
     /// Send to one endpoint, waiting out rate limits up to [`MAX_WAIT`]
@@ -437,11 +435,7 @@ impl Router {
     ) {
         let calls = parsed.calls();
         let interesting = calls.iter().any(|c| {
-            classify::kind(&c.method) == Kind::FilterCreate
-                || matches!(
-                    classify::params(&c.method),
-                    Params::Uninstall | Params::RawTx
-                )
+            c.kind == Kind::FilterCreate || matches!(c.shape, Params::Uninstall | Params::RawTx)
         });
         if !interesting || body.len() > MAX_INSPECTED_BODY {
             return;
@@ -461,8 +455,8 @@ impl Router {
             else {
                 continue;
             };
-            let params = classify::params(&call.method);
-            if classify::kind(&call.method) == Kind::FilterCreate {
+            let params = call.shape;
+            if call.kind == Kind::FilterCreate {
                 if let Some(filter) = result.as_str() {
                     chain.remember_filter(filter, endpoint);
                 }
@@ -497,6 +491,13 @@ struct Trip<'a> {
 }
 
 /// What [`Router::attempt`] ended with.
+/// Where a request may go.
+struct Candidates {
+    first: Arc<EndpointState>,
+    /// Where it may move on to, in order.
+    then: Vec<Arc<EndpointState>>,
+}
+
 struct Outcome {
     /// The upstream's answer, or the last error.
     result: Result<Answer, RpcError>,
@@ -524,7 +525,7 @@ fn plan(chain: &ChainState, parsed: &Parsed) -> Result<Plan, String> {
     let mut active_only = false;
     let mut sticky: Option<String> = None;
     for call in parsed.calls() {
-        match classify::kind(&call.method) {
+        match call.kind {
             Kind::Read => needs = needs.union(classify::needs(call, chain.head())),
             Kind::ActiveOnly | Kind::FilterCreate => active_only = true,
             Kind::FilterUse => {
