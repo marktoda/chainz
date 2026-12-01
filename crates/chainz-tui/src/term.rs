@@ -372,7 +372,7 @@ pub(crate) fn run(
     let code = 'ui: loop {
         let signal = quit.load(Ordering::SeqCst);
         if signal != 0 {
-            break 'ui 128 + signal;
+            break 'ui chainz_os::signal_exit_code(signal);
         }
         if event::poll(POLL)? {
             // Take everything that is already waiting, then draw once.

@@ -48,17 +48,20 @@ fn summary(uses: &[Record<'_>]) -> String {
     let mut parts = Vec::new();
     match chains.as_slice() {
         [] => {}
-        [chain] => parts.push(format!("{} on {chain}", ui::count(endpoints, "endpoint"))),
+        [chain] => parts.push(format!(
+            "{} on {chain}",
+            chainz_core::fmt::count(endpoints, "endpoint")
+        )),
         _ => parts.push(format!(
             "{} on {}",
-            ui::count(endpoints, "endpoint"),
-            ui::count(chains.len(), "chain")
+            chainz_core::fmt::count(endpoints, "endpoint"),
+            chainz_core::fmt::count(chains.len(), "chain")
         )),
     }
     match explorers.as_slice() {
         [] => {}
         [name] => parts.push(format!("explorer {name}")),
-        _ => parts.push(ui::count(explorers.len(), "explorer")),
+        _ => parts.push(chainz_core::fmt::count(explorers.len(), "explorer")),
     }
     if parts.is_empty() {
         "unused".into()

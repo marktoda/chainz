@@ -45,7 +45,7 @@ fn context_for(
 fn exports(ctx: &Context) -> Result<Exports> {
     let exports = ctx.exports()?;
     for warning in &exports.warnings {
-        eprintln!("{}", ui::warn(warning));
+        eprintln!("{}", ui::ERR.warn(warning));
     }
     Ok(exports)
 }
@@ -72,7 +72,7 @@ pub fn exec(args: &ExecArgs) -> Result<i32> {
     let expander = Expander::new(&chainz, &runtime, &ctx, args.context.direct);
     let argv = expander.expand_args(&args.command)?;
     for warning in expander.warnings() {
-        eprintln!("{}", ui::warn(&warning));
+        eprintln!("{}", ui::ERR.warn(&warning));
     }
     if args.explain {
         // RAW_PRIVATE_KEY shows redacted: no reason to unlock.
@@ -138,7 +138,7 @@ fn explain(ctx: &Context, exports: &Exports, argv: &str) -> String {
         Some((name, address, backend)) => writeln!(
             out,
             "signer    {name} {} ({backend})",
-            crate::view::cached_address(address)
+            ui::cached_address(address)
         ),
         None => writeln!(out, "signer    -"),
     };
@@ -174,7 +174,7 @@ fn shell(chainz: &Chainz, mut ctx: Context, explain_only: bool) -> Result<i32> {
     eprintln!(
         "{} {}",
         ui::banner(&ctx.explain()),
-        ui::dim(&format!(
+        ui::ERR.dim(&format!(
             "· entering {} shell — ctrl-d to exit",
             ctx.chain()
         ))
@@ -192,8 +192,8 @@ fn shell(chainz: &Chainz, mut ctx: Context, explain_only: bool) -> Result<i32> {
     let status = command
         .status()
         .map_err(|error| spawn_error(&shell, &error))?;
-    eprintln!("{}", ui::dim(&format!("left {} shell", ctx.chain())));
-    Ok(status.code().unwrap_or(1))
+    eprintln!("{}", ui::ERR.dim(&format!("left {} shell", ctx.chain())));
+    Ok(crate::sys::exit_code(status))
 }
 
 /// The chain's tag before the subshell's prompt: `◆ base` in the chain's
@@ -202,12 +202,17 @@ fn shell(chainz: &Chainz, mut ctx: Context, explain_only: bool) -> Result<i32> {
 /// any other shell. A prompt the shell's own startup files set replaces
 /// it; `CHAINZ_CHAIN` is exported for those.
 fn prompt_tag(shell: &str, chain: &str, chain_id: u64) -> String {
-    let (r, g, b) = chainz_core::brand::chain_rgb(chain_id);
-    let color = std::env::var("COLORTERM").is_ok_and(|v| v == "truecolor" || v == "24bit")
-        && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
-    match shell.rsplit('/').next().unwrap_or_default() {
-        "zsh" if color => format!("%F{{#{r:02x}{g:02x}{b:02x}}}◆ {chain}%f"),
-        "bash" if color => format!("\\[\\e[38;2;{r};{g};{b}m\\]◆ {chain}\\[\\e[0m\\]"),
+    use chainz_core::style::{self, Caps, Colour};
+    let caps = Caps::from_env();
+    let colour = (caps.color && caps.truecolor).then(|| style::chain_colour(chain_id, true));
+    let mark = style::MARK;
+    match (shell.rsplit('/').next().unwrap_or_default(), colour) {
+        ("zsh", Some(Colour::Rgb((r, g, b)))) => {
+            format!("%F{{#{r:02x}{g:02x}{b:02x}}}{mark} {chain}%f")
+        }
+        ("bash", Some(Colour::Rgb((r, g, b)))) => {
+            format!("\\[\\e[38;2;{r};{g};{b}m\\]{mark} {chain}\\[\\e[0m\\]")
+        }
         _ => format!("(⛓ {chain})"),
     }
 }

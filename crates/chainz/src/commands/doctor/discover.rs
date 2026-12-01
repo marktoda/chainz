@@ -68,7 +68,7 @@ pub fn run(chainz: &mut Chainz, chain: &str, refresh: bool, yes: bool) -> Result
     })?;
     println!(
         "Added {} to '{chain}': {}",
-        ui::count(added.len(), "endpoint"),
+        chainz_core::fmt::count(added.len(), "endpoint"),
         added.join(", ")
     );
     ui::report_moved(&moved);

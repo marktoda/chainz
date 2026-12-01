@@ -167,7 +167,7 @@ impl Report {
         if self.problems == 0 {
             return ui::success("no problems found");
         }
-        let problems = ui::count(self.problems, "problem");
+        let problems = chainz_core::fmt::count(self.problems, "problem");
         if fix {
             return ui::fail(&format!("{problems}, {} fixed", self.fixed));
         }
@@ -178,7 +178,7 @@ impl Report {
         ]
         .into_iter()
         .filter(|(n, ..)| *n > 0)
-        .map(|(n, verb, noun)| format!("{verb} {}", ui::count(n, noun)))
+        .map(|(n, verb, noun)| format!("{verb} {}", chainz_core::fmt::count(n, noun)))
         .collect();
         if would.is_empty() {
             ui::fail(&format!("{problems}; `--fix` can't repair these"))

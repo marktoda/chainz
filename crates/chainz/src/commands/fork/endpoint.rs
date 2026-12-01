@@ -102,7 +102,7 @@ pub async fn find_archive(
     for (name, endpoint) in chain.endpoints_by_preference(true) {
         match net::target(chainz, parent, chain.id, name, endpoint) {
             Ok(target) => candidates.push((name.to_string(), target)),
-            Err(e) => eprintln!("{}", ui::warn(&format!("{e:#}"))),
+            Err(e) => eprintln!("{}", ui::ERR.warn(&format!("{e:#}"))),
         }
     }
     let mut store = crate::load::health_store();
@@ -117,9 +117,9 @@ pub async fn find_archive(
 
     eprintln!(
         "{}",
-        ui::dim(&format!(
+        ui::ERR.dim(&format!(
             "--block {block}: probing {} of '{parent}' for archive state…",
-            ui::count(candidates.len(), "endpoint")
+            chainz_core::fmt::count(candidates.len(), "endpoint")
         ))
     );
     let probes = candidates.iter().map(|(_, target)| {
@@ -143,12 +143,12 @@ pub async fn find_archive(
         store.set_capabilities(chain.id, name, capabilities);
     }
     if let Some(warning) = store.save_or_warn() {
-        eprintln!("{}", ui::warn(&warning));
+        eprintln!("{}", ui::ERR.warn(&warning));
     }
     chosen.map(|name| Pinned::endpoint(&name)).ok_or_else(|| {
         anyhow!(
             "--block {block} needs an archive endpoint, and none of the {} of '{parent}' serves historical state; add one with `chainz update {parent} --add-rpc URL`",
-            ui::count(candidates.len(), "HTTP endpoint")
+            chainz_core::fmt::count(candidates.len(), "HTTP endpoint")
         )
     })
 }
@@ -173,7 +173,7 @@ pub fn upstream(
         Err(e) => {
             eprintln!(
                 "{}",
-                ui::warn(&format!("not using the running gateway: {e:#}"))
+                ui::ERR.warn(&format!("not using the running gateway: {e:#}"))
             );
             chainz.route(parent, &pinned(true), runtime)?
         }

@@ -127,7 +127,7 @@ fn print_report(report: &EditReport) {
     println!("{}", ui::updated_chain(&report.chain, &changes));
     ui::report_moved(&report.moved);
     for warning in &report.warnings {
-        eprintln!("{}", ui::warn(warning));
+        eprintln!("{}", ui::ERR.warn(warning));
     }
 }
 
@@ -176,7 +176,7 @@ pub(super) fn menu(
                 || ask.confirm(
                     &format!(
                         "Discard {} ({})?",
-                        ui::count(pending.len(), "pending change"),
+                        chainz_core::fmt::count(pending.len(), "pending change"),
                         pending.join(", ")
                     ),
                     false,

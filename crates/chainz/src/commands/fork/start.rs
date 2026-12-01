@@ -87,7 +87,7 @@ fn plan_funding(
         }
         eprintln!(
             "{}",
-            ui::warn(&format!(
+            ui::ERR.warn(&format!(
                 "chain '{chain_name}' has no signer with a cached address; nothing funded"
             ))
         );
@@ -203,7 +203,7 @@ fn detach(runtime: &Runtime, name: &str) -> Result<i32> {
             print!("{summary}");
             eprintln!(
                 "{}",
-                ui::dim(&format!(
+                ui::ERR.dim(&format!(
                     "detached (pid {}); log {}; stop with `chainz fork stop {name}`",
                     child.pid(),
                     log_path.display()
@@ -274,7 +274,7 @@ async fn supervise(
     loop {
         tokio::select! {
             code = stop.recv() => {
-                ui::err_line(&ui::dim(&format!("stopped {}", job.name)));
+                ui::err_line(&ui::ERR.dim(&format!("stopped {}", job.name)));
                 return Ok(code);
             }
             _ = poll.tick() => {}
@@ -282,7 +282,7 @@ async fn supervise(
         if let Some(anvil) = supervisor.anvil.as_mut()
             && let Some(status) = anvil.try_wait()?
         {
-            ui::err_line(&ui::fail(&format!(
+            ui::err_line(&ui::ERR.fail(&format!(
                 "anvil exited ({status}); {} is gone. Log: {}",
                 job.name,
                 running.log_path.display()
@@ -376,7 +376,7 @@ async fn start_fork(supervisor: &mut Supervisor, job: &Job<'_>) -> Result<Runnin
     } else {
         use std::io::Write;
         let _ = std::io::stdout().flush();
-        ui::err_line(&ui::dim(&format!("{notice}; ctrl-c to stop")));
+        ui::err_line(&ui::ERR.dim(&format!("{notice}; ctrl-c to stop")));
     }
     Ok(Running {
         _proxy: proxy,

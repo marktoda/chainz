@@ -131,7 +131,7 @@ pub fn add(
     if kind == Backend::Plaintext {
         eprintln!(
             "{}",
-            ui::warn(&format!("'{name}' is stored in plaintext in secrets.toml"))
+            ui::ERR.warn(&format!("'{name}' is stored in plaintext in secrets.toml"))
         );
     }
     if first && !args.no_attach {
@@ -150,7 +150,7 @@ fn report_added(name: &str, signer: &Signer) {
     println!(
         "Added signer '{name}' ({}) {}",
         signer.backend,
-        view::cached_address(signer.address)
+        ui::cached_address(signer.address)
     );
 }
 
@@ -230,7 +230,7 @@ fn rm(backend: &dyn KeyBackend, args: &SignerRmArgs) -> Result<i32> {
         let material = record.backend.key_material().unwrap_or("its key material");
         eprintln!(
             "{}",
-            ui::warn(&format!(
+            ui::ERR.warn(&format!(
                 "removed '{name}' from config but {material} remains: {e:#}"
             ))
         );
@@ -326,7 +326,7 @@ fn migrate(backend: &dyn KeyBackend, args: &SignerMigrateArgs) -> Result<i32> {
     let mut failed = Vec::new();
     for name in &names {
         if let Err(e) = migrate_one(backend, &mut chainz, name, target) {
-            eprintln!("{}", ui::fail(&format!("'{name}': {e:#}")));
+            eprintln!("{}", ui::ERR.fail(&format!("'{name}': {e:#}")));
             failed.push(name.as_str());
         }
     }
@@ -366,7 +366,7 @@ fn migrate_one(
     let key = signer::unlock(backend, &Terminal, name, &old, chainz.secrets()?)?;
     let provision = signer::provision(backend, &Terminal, name, &key, target)?;
     if let Some(warning) = chainz.install_signer(backend, name, &provision)? {
-        eprintln!("{}", ui::warn(&warning));
+        eprintln!("{}", ui::ERR.warn(&warning));
     }
     println!("Moved '{name}' from {} to {target}", old.backend);
     Ok(())

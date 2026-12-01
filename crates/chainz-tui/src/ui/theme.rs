@@ -2,7 +2,7 @@
 //! theme) and mid-greys for structure (legible on dark and light
 //! backgrounds). With `NO_COLOR` set, only bold, dim and reverse remain.
 
-use chainz_core::brand;
+use chainz_core::style::{self, Caps, Colour};
 use ratatui::style::{Color, Modifier, Style};
 
 /// Styles for every role on screen.
@@ -23,13 +23,10 @@ impl Theme {
         }
     }
 
-    /// Coloured unless `NO_COLOR` is set to something; 24-bit when
-    /// `COLORTERM` says so.
+    /// What the environment declares ([`Caps`]).
     pub fn from_env() -> Self {
-        Theme {
-            color: std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
-            truecolor: std::env::var("COLORTERM").is_ok_and(|v| v == "truecolor" || v == "24bit"),
-        }
+        let Caps { color, truecolor } = Caps::from_env();
+        Theme { color, truecolor }
     }
 
     /// Whether anything is coloured.
@@ -37,15 +34,13 @@ impl Theme {
         self.color
     }
 
-    /// Chain `id`'s own colour (`chainz_core::brand`): its mark, and its
+    /// Chain `id`'s own colour ([`style::chain_colour`]): its mark, and its
     /// HEAD cell while a new block pulses.
     pub fn chain(self, id: u64) -> Style {
-        let (r, g, b) = brand::chain_rgb(id);
-        if self.truecolor {
-            self.fg(Color::Rgb(r, g, b))
-        } else {
-            self.fg(Color::Indexed(brand::nearest_256((r, g, b))))
-        }
+        self.fg(match style::chain_colour(id, self.truecolor) {
+            Colour::Rgb((r, g, b)) => Color::Rgb(r, g, b),
+            Colour::Indexed(n) => Color::Indexed(n),
+        })
     }
 
     /// The HEAD cell `age_ms` after a new block landed: the chain's
@@ -84,7 +79,7 @@ impl Theme {
     /// Structure: rules, placeholders, separators.
     pub fn faint(self) -> Style {
         if self.color {
-            Style::new().fg(Color::Indexed(240))
+            Style::new().fg(Color::Indexed(style::FAINT))
         } else {
             Style::new().add_modifier(Modifier::DIM)
         }

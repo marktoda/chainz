@@ -34,6 +34,7 @@ pub mod runtime;
 pub mod secrets;
 pub mod signer;
 pub mod store;
+pub mod style;
 pub mod template;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

@@ -169,20 +169,53 @@ impl Detached {
         }
     }
 
-    /// Stop the child: SIGTERM, SIGKILL if it outlives `grace`, then reap
-    /// it.
+    /// Stop the child ([`terminate`]), then reap it.
     fn stop(&mut self, grace: Duration) -> io::Result<()> {
-        signal_process(self.pid(), libc::SIGTERM)?;
-        let deadline = Instant::now() + grace;
-        while Instant::now() < deadline {
-            if self.child.try_wait()?.is_some() {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        self.child.kill()?;
+        let pid = self.pid();
+        let child = &mut self.child;
+        terminate(
+            |sig| signal_process(pid, sig).is_ok(),
+            grace,
+            || matches!(child.try_wait(), Ok(Some(_))),
+        );
         self.child.wait().map(drop)
     }
+}
+
+/// Poll `done` every 25 ms for up to `timeout`; whether it came true.
+pub fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if done() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// How long [`terminate`] waits for a process to go after SIGKILL.
+const KILL_WAIT: Duration = Duration::from_secs(2);
+
+/// Stop a process the way every chainz process is stopped: `send` it
+/// SIGTERM, so it can clean up, wait up to `grace` for it to be `gone`,
+/// then SIGKILL and wait a little more. When SIGTERM can't be delivered
+/// nothing more is sent. Whether it is gone.
+pub fn terminate(
+    mut send: impl FnMut(libc::c_int) -> bool,
+    grace: Duration,
+    mut gone: impl FnMut() -> bool,
+) -> bool {
+    if !send(libc::SIGTERM) {
+        return gone();
+    }
+    if wait_until(grace, &mut gone) {
+        return true;
+    }
+    send(libc::SIGKILL);
+    wait_until(KILL_WAIT, gone)
 }
 
 /// In the background copy, once it is ready: flush stdout and point it at
@@ -198,6 +231,16 @@ pub fn detached_ready() -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// The exit code of a child that ended: its own, or 128 + the signal that
+/// ended it, as a shell reports it.
+pub fn exit_code(status: ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status
+        .code()
+        .or_else(|| status.signal().map(chainz_os::signal_exit_code))
+        .unwrap_or(1)
 }
 
 /// Send `signal` to process `pid` (or, negative, to a process group).
@@ -302,6 +345,13 @@ mod tests {
             stubborn.child.try_wait().unwrap().is_some(),
             "killed and reaped"
         );
+    }
+
+    #[test]
+    fn a_child_ended_by_a_signal_exits_like_a_shell_says() {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(exit_code(ExitStatus::from_raw(3 << 8)), 3);
+        assert_eq!(exit_code(ExitStatus::from_raw(libc::SIGTERM)), 143);
     }
 
     #[test]

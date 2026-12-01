@@ -84,7 +84,7 @@ type AddChain<'a> = dyn FnMut(&mut Chainz, &AddArgs, &mut dyn Ask) -> Result<i32
 fn add_chains(chainz: &mut Chainz, ask: &mut dyn Ask, add: &mut AddChain<'_>) -> Result<()> {
     let have = chainz.config().chains.len();
     if have > 0 {
-        println!("{} configured", ui::count(have, "chain"));
+        println!("{} configured", chainz_core::fmt::count(have, "chain"));
     }
     let mut more = ask.confirm("Add a chain from chainlist?", have == 0)?;
     while more {
@@ -92,7 +92,7 @@ fn add_chains(chainz: &mut Chainz, ask: &mut dyn Ask, add: &mut AddChain<'_>) ->
         if let Err(e) = &result
             && e.downcast_ref::<chain::ChainlistUnavailable>().is_some()
         {
-            eprintln!("{}", ui::fail(&format!("{e:#}")));
+            eprintln!("{}", ui::ERR.fail(&format!("{e:#}")));
             result = match ask.confirm("Add it by chain ID and RPC URL instead?", true)? {
                 true => add_offline(chainz, ask, add),
                 false => Ok(0),
@@ -102,7 +102,7 @@ fn add_chains(chainz: &mut Chainz, ask: &mut dyn Ask, add: &mut AddChain<'_>) ->
             if ui::is_cancelled(&e) {
                 return Err(e);
             }
-            eprintln!("{}", ui::fail(&format!("{e:#}")));
+            eprintln!("{}", ui::ERR.fail(&format!("{e:#}")));
         }
         more = ask.confirm("Add another chain?", false)?;
     }
@@ -152,7 +152,7 @@ fn add_signer(chainz: &mut Chainz, backend: &dyn KeyBackend, ask: &mut dyn Ask) 
             Ok(_) => return Ok(()),
             Err(e) if ui::is_cancelled(&e) => return Err(e),
             Err(e) => {
-                eprintln!("{}", ui::fail(&format!("{e:#}")));
+                eprintln!("{}", ui::ERR.fail(&format!("{e:#}")));
                 if !ask.confirm("Try again?", true)? {
                     return Ok(());
                 }

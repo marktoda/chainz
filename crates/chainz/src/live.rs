@@ -8,8 +8,7 @@ use std::fmt::Write;
 use std::io::IsTerminal;
 use std::time::Duration;
 
-use chainz_rpc::ProbeResult;
-use console::style;
+use chainz_rpc::{Health, ProbeResult};
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressState, ProgressStyle};
 
 use crate::{ui, view};
@@ -46,8 +45,8 @@ impl Race {
                 let _ = write!(
                     out,
                     "{} {}",
-                    ui::latency_bar(ms, view::BAR),
-                    ui::dim(&chainz_core::fmt::latency(ms))
+                    ui::latency_bar(ui::ERR, ms, view::BAR),
+                    ui::ERR.dim(&chainz_core::fmt::latency(ms))
                 );
             });
         let lanes = MultiProgress::with_draw_target(ProgressDrawTarget::stderr());
@@ -82,19 +81,8 @@ impl Lane {
     /// Stop the stopwatch at the endpoint's answer (or failure).
     pub fn finish(&self, result: &ProbeResult) {
         let done = ProgressStyle::with_template("     {prefix}  {msg}").expect("a valid template");
-        let cell = match &result.error {
-            Some(error) => style(format!("✗ {}", error.class().phrase()))
-                .red()
-                .to_string(),
-            None => {
-                let ms = chainz_os::millis(result.latency);
-                format!(
-                    "{} {}",
-                    ui::latency_bar(ms, view::BAR),
-                    ui::Speed::of(ms).paint(&chainz_core::fmt::latency(ms))
-                )
-            }
-        };
+        let health = result.error.as_ref().map(|e| Health::Failing(e.class()));
+        let cell = view::rich_cell(ui::ERR, health, Some(result.latency));
         self.0.set_style(done);
         self.0.finish_with_message(cell);
     }

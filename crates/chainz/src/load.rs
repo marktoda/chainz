@@ -31,7 +31,7 @@ pub fn state_dir() -> Option<std::path::PathBuf> {
         .map_err(|e| {
             eprintln!(
                 "{}",
-                ui::warn(&format!("no endpoint health history: {e:#}"))
+                ui::ERR.warn(&format!("no endpoint health history: {e:#}"))
             );
         })
         .ok()
@@ -47,7 +47,7 @@ pub fn health_store() -> HealthStore {
     HealthStore::load(&dir).unwrap_or_else(|e| {
         eprintln!(
             "{}",
-            ui::warn(&format!("could not read the endpoint health history: {e}"))
+            ui::ERR.warn(&format!("could not read the endpoint health history: {e}"))
         );
         HealthStore::new(&dir)
     })

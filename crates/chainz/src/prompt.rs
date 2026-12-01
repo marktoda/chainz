@@ -314,7 +314,7 @@ fn normalize_stdin(raw: &str, label: &str, trim: StdinTrim) -> Result<Zeroizing<
 pub fn warn_secret_argument(what: &str, instead: &str) {
     eprintln!(
         "{}",
-        ui::warn(&format!(
+        ui::ERR.warn(&format!(
             "{what} given as an argument is visible in shell history and `ps`; prefer {instead}"
         ))
     );

@@ -35,7 +35,7 @@ pub fn run(args: &TopArgs) -> Result<i32> {
     let mode = if args.once {
         Mode::Once {
             json: args.json,
-            warn: Box::new(|text| eprintln!("{}", ui::warn(text))),
+            warn: Box::new(|text| eprintln!("{}", ui::ERR.warn(text))),
         }
     } else {
         Mode::Live {
