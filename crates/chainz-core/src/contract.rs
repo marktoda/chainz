@@ -55,6 +55,72 @@ pub const CONTRACT_VARS: [&str; 12] = [
     RAW_PRIVATE_KEY,
 ];
 
+/// The `ETH_RPC_HEADERS` format: one line of comma-separated
+/// `name: value` pairs, which is what Foundry reads. The gateway sends any
+/// header value; this format can't carry a comma or line break.
+pub(crate) mod headers {
+    use std::fmt;
+
+    /// Why a header value cannot be carried by `ETH_RPC_HEADERS`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Problem {
+        /// `\r` or `\n` (never a valid header value at all).
+        LineBreak,
+        /// `,`.
+        Comma,
+    }
+
+    impl fmt::Display for Problem {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(match self {
+                Problem::LineBreak => "a line break",
+                Problem::Comma => "a comma",
+            })
+        }
+    }
+
+    /// Why `value` cannot be carried, if it cannot.
+    pub(crate) fn problem(value: &str) -> Option<Problem> {
+        if value.contains(['\r', '\n']) {
+            Some(Problem::LineBreak)
+        } else if value.contains(',') {
+            Some(Problem::Comma)
+        } else {
+            None
+        }
+    }
+
+    /// What follows "contains {problem}" in every message about a value
+    /// the format can't carry.
+    pub(crate) const UNEXPORTABLE: &str = "which cannot be exported via ETH_RPC_HEADERS";
+
+    /// The variable's value for expanded `headers`.
+    pub(crate) fn encode(headers: &[(String, String)]) -> anyhow::Result<String> {
+        let mut pairs = Vec::with_capacity(headers.len());
+        for (name, value) in headers {
+            if let Some(problem) = problem(value) {
+                anyhow::bail!(
+                    "RPC header '{name}' expands to a value with {problem}, {UNEXPORTABLE}"
+                );
+            }
+            pairs.push(format!("{name}: {value}"));
+        }
+        Ok(pairs.join(","))
+    }
+
+    /// An encoded value with every header value masked.
+    pub(crate) fn redacted(encoded: &str) -> String {
+        encoded
+            .split(',')
+            .map(|pair| match pair.split_once(':') {
+                Some((name, _)) => format!("{name}: {}", crate::redact::REDACTED),
+                None => crate::redact::REDACTED.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
 /// Where environment variables are read: the process environment, or a
 /// fixed lookup in tests. Reading is lazy: one `getenv` per lookup.
 #[derive(Clone, Copy)]

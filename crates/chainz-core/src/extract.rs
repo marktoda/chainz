@@ -164,7 +164,7 @@ pub(crate) fn header_needs_extraction(value: &str) -> bool {
     !value.is_empty()
         && is_literal(value)
         && (value.len() >= crate::urls::CREDENTIAL_MIN_LEN
-            || crate::model::header_value_problem(value).is_some())
+            || crate::contract::headers::problem(value).is_some())
 }
 
 /// Where an extracted secret was.

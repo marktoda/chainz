@@ -732,7 +732,7 @@ fn migrate_endpoints(
                 ));
                 continue;
             }
-            if crate::model::header_value_problem(&value).is_some() {
+            if crate::contract::headers::problem(&value).is_some() {
                 unexportable.push(at);
             }
             endpoint.headers.insert(header.to_string(), value);

@@ -84,37 +84,6 @@ pub(crate) fn is_header_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
-/// Why a header value cannot be exported via `ETH_RPC_HEADERS` (one line of
-/// comma-separated `name: value` pairs). The gateway sends a comma fine;
-/// a line break is never a valid header value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HeaderValueProblem {
-    /// `\r` or `\n`.
-    LineBreak,
-    /// `,`.
-    Comma,
-}
-
-impl fmt::Display for HeaderValueProblem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            HeaderValueProblem::LineBreak => "a line break",
-            HeaderValueProblem::Comma => "a comma",
-        })
-    }
-}
-
-/// Why `value` cannot be exported via `ETH_RPC_HEADERS`, if it cannot.
-pub(crate) fn header_value_problem(value: &str) -> Option<HeaderValueProblem> {
-    if value.contains(['\r', '\n']) {
-        Some(HeaderValueProblem::LineBreak)
-    } else if value.contains(',') {
-        Some(HeaderValueProblem::Comma)
-    } else {
-        None
-    }
-}
-
 /// A named RPC endpoint: a URL plus optional headers scoped to that URL.
 /// Written as a plain string when it has no headers, else an inline table.
 #[derive(Clone, PartialEq, Eq, Deserialize)]

@@ -160,15 +160,7 @@ impl EnvVar {
         match self.shown {
             Shown::Plain => self.value.clone(),
             Shown::Url => redact::url(&self.value),
-            Shown::Headers => self
-                .value
-                .split(',')
-                .map(|pair| match pair.split_once(':') {
-                    Some((name, _)) => format!("{name}: {}", redact::REDACTED),
-                    None => redact::REDACTED.to_string(),
-                })
-                .collect::<Vec<_>>()
-                .join(","),
+            Shown::Headers => crate::contract::headers::redacted(&self.value),
             Shown::Secret => redact::REDACTED.to_string(),
         }
     }
@@ -436,16 +428,8 @@ impl Context {
         let mut push = |name, value: String, shown| set.push(EnvVar { name, value, shown });
         push(ETH_RPC_URL, self.rpc.url.clone(), Shown::Url);
         if !self.rpc.via_gateway && !self.rpc.headers.is_empty() {
-            let mut pairs = Vec::with_capacity(self.rpc.headers.len());
-            for (name, value) in &self.rpc.headers {
-                if let Some(problem) = crate::model::header_value_problem(value) {
-                    bail!(
-                        "RPC header '{name}' expands to a value with {problem}, which cannot be exported via ETH_RPC_HEADERS"
-                    );
-                }
-                pairs.push(format!("{name}: {value}"));
-            }
-            push(ETH_RPC_HEADERS, pairs.join(","), Shown::Headers);
+            let encoded = crate::contract::headers::encode(&self.rpc.headers)?;
+            push(ETH_RPC_HEADERS, encoded, Shown::Headers);
         }
         push(CHAIN_ID, self.chain_id.to_string(), Shown::Plain);
         push(CHAINZ_CHAIN, self.chain.clone(), Shown::Plain);
