@@ -134,6 +134,18 @@ pub(crate) const CHAIN_VAR: &str = "CHAIN";
 /// Names that always resolve from the chain context.
 pub(crate) const BUILTIN_VARS: [&str; 2] = [CHAIN_ID_VAR, CHAIN_VAR];
 
+/// A name for a new variable built from `base`: cleaned into a valid
+/// name, `_VAR` appended if that is a built-in, then `_2`, `_3`… past
+/// every name `taken` rejects. Extraction and v1 migration both name
+/// variables this way, so neither can pick one [`check_var_name`] refuses.
+pub(crate) fn new_var_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    let mut base = crate::template::clean_name(base);
+    if BUILTIN_VARS.contains(&base.as_str()) {
+        base.push_str("_VAR");
+    }
+    crate::names::unique_with(&base, '_', taken)
+}
+
 /// Why `name` cannot be a variable in `secrets.toml`, if it cannot: it must
 /// be a valid template name and not a built-in.
 pub fn check_var_name(name: &str) -> anyhow::Result<()> {

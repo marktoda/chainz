@@ -248,11 +248,7 @@ fn var_renames(vars: &BTreeMap<String, String>) -> HashMap<String, String> {
     let mut taken: HashSet<String> = vars.keys().filter(|n| keep(n)).cloned().collect();
     let mut renames = HashMap::new();
     for name in vars.keys().filter(|n| !keep(n)) {
-        let mut clean = template::clean_name(name);
-        if BUILTIN_VARS.contains(&clean.as_str()) {
-            clean.push_str("_VAR");
-        }
-        let new = extract::unique_var_name(&clean, |n| taken.contains(n));
+        let new = crate::secrets::new_var_name(name, |n| taken.contains(n));
         taken.insert(new.clone());
         renames.insert(name.clone(), new);
     }

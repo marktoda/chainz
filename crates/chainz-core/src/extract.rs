@@ -59,12 +59,12 @@ impl VarTable {
     }
 
     /// The variable holding `secret`: an existing one, else a new one named
-    /// `base` (or `base_2`, `base_3`… if taken).
+    /// after `base` (see [`new_var_name`](crate::secrets::new_var_name)).
     pub(crate) fn intern(&mut self, base: &str, secret: &str) -> String {
         if let Some(name) = self.by_value.get(secret) {
             return name.clone();
         }
-        let name = unique_var_name(base, |n| self.vars.contains_key(n));
+        let name = crate::secrets::new_var_name(base, |n| self.vars.contains_key(n));
         self.insert(&name, secret);
         self.created.push(name.clone());
         name
@@ -106,11 +106,6 @@ impl fmt::Debug for VarTable {
             .field("created", &self.created)
             .finish()
     }
-}
-
-/// `base`, or `base_2`, `base_3`… — the first name `taken` rejects.
-pub(crate) fn unique_var_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
-    crate::names::unique_with(base, '_', taken)
 }
 
 /// A variable name built from `parts`: uppercased, joined with `_`, then
@@ -461,6 +456,29 @@ plain = "https://mainnet.base.org"
     }
 
     #[test]
+    fn an_extracted_variable_never_takes_a_built_in_name() {
+        // Endpoint `chain`, header `id`: the plain name would be CHAIN_ID,
+        // which always resolves to the chain's ID.
+        let config = "version = 2\n[chains.eth]\nid = 1\nrpc = \"chain\"\n[chains.eth.rpcs]\nchain = { url = \"https://gw.example/rpc\", headers = { id = \"header-secret-0123456\" } }\n";
+        let mut tx = crate::tx::Tx::parse(
+            config,
+            std::path::Path::new("config.toml"),
+            "",
+            std::path::Path::new("secrets.toml"),
+        )
+        .unwrap();
+        let moved = tx.extract_all_secrets().unwrap();
+        assert_eq!(
+            moved[0].to_string(),
+            "chains.eth.rpcs.chain header 'id' → ${CHAIN_ID_VAR}"
+        );
+        let (text, secrets) = tx.texts();
+        let config = Config::parse(&text).unwrap();
+        let secrets = Secrets::parse(&secrets).unwrap();
+        crate::validate::validate(&config, Some(&secrets)).unwrap();
+    }
+
+    #[test]
     fn names_and_literals() {
         assert_eq!(var_base(&["uni-gw", "x-api-key"]), "UNI_GW_X_API_KEY");
         assert_eq!(var_base(&["1rpc", "auth"]), "_1RPC_AUTH");
@@ -473,7 +491,6 @@ plain = "https://mainnet.base.org"
         );
         assert_eq!(explorer_key_var("scan", &etherscan), "ETHERSCAN_API_KEY");
         assert_eq!(explorer_key_var("blockscout", &other), "BLOCKSCOUT_API_KEY");
-        assert_eq!(unique_var_name("K", |n| n == "K" || n == "K_2"), "K_3");
         assert!(is_literal("abc") && is_literal("a${b") && !is_literal("${A}"));
         assert!(header_needs_extraction("Bearer 0123456789abcdef"));
         assert!(header_needs_extraction("a,b"));
