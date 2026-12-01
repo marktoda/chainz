@@ -202,7 +202,7 @@ impl Chainz {
         }
     }
 
-    /// Read a private file, reporting tightened permissions.
+    /// Read a private file, reporting permissions it could not tighten.
     fn read(&self, path: &Path) -> Result<Option<String>> {
         let (text, warning) = files::read(path, self.access)?;
         if let Some(warning) = warning {
