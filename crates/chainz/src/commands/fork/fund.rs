@@ -4,7 +4,8 @@
 
 use anyhow::{Result, anyhow, bail};
 use chainz_core::Address;
-use chainz_core::labels::{self, LabelIndex, NATIVE_DECIMALS};
+use chainz_core::chains::NATIVE_DECIMALS;
+use chainz_core::labels::{self, LabelIndex};
 use chainz_core::model::Config;
 use chainz_core::names;
 use chainz_rpc::abi::{self, units};

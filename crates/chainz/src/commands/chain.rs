@@ -12,9 +12,9 @@ use crate::{net, ui, view};
 use anyhow::{Context, Result, anyhow, bail};
 use chainz_core::Chainz;
 use chainz_core::model::{Chain, Endpoint};
-use chainz_core::names;
 use chainz_core::resolve::{self, Policy};
 use chainz_core::tx::{Attach, ChainEdit, EndpointRole};
+use chainz_core::{chains, names};
 use chainz_rpc::ProbeResult;
 use chainz_rpc::chainlist::{self, ChainlistEntry, ChainlistError, Registry};
 
@@ -101,7 +101,7 @@ fn show(chainz: &Chainz, query: &str, args: &ListArgs) -> Result<i32> {
 /// The chainlist entry `query` names: a built-in short name (`arb`) first,
 /// then [`Registry::lookup`].
 fn find_in_chainlist<'a>(registry: &'a Registry, query: &str) -> Result<&'a ChainlistEntry> {
-    if let Some(entry) = names::builtin_chain_id(query).and_then(|id| registry.find(id).ok()) {
+    if let Some(entry) = chains::by_name(query).and_then(|c| registry.find(c.id).ok()) {
         return Ok(entry);
     }
     registry.lookup(query).map_err(|e| {
@@ -128,7 +128,7 @@ impl ChainSource {
     fn of(args: &AddArgs, ask: &dyn Ask) -> Result<Self> {
         match &args.chain {
             Some(query) if !args.urls.is_empty() => resolve::parse_chain_id(query)
-                .or_else(|| names::builtin_chain_id(query))
+                .or_else(|| chains::by_name(query).map(|c| c.id))
                 .map(|id| ChainSource::Offline { id })
                 .ok_or_else(|| {
                     crate::cli::usage_error(

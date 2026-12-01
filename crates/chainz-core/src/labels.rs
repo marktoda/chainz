@@ -125,16 +125,6 @@ pub fn builtin_token_at(chain_id: u64, address: &Address) -> Option<&'static Bui
         .find(|t| t.chain_id == chain_id && t.address == *address)
 }
 
-/// Decimals of every EVM chain's native token.
-pub const NATIVE_DECIMALS: u8 = 18;
-
-/// The native token's symbol on `chain_id`, for display.
-pub fn native_symbol(chain_id: u64) -> &'static str {
-    crate::chains::known(chain_id)
-        .and_then(|c| c.native)
-        .unwrap_or("ETH")
-}
-
 /// Where a label came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum LabelSource {
@@ -536,7 +526,7 @@ eth = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf"
             let at = format!("{}.{}", t.chain_id, t.name);
             assert!(token_order().contains(&t.name), "{at}: unexpected name");
             assert!(
-                crate::names::short_name(t.chain_id).is_some(),
+                crate::chains::known(t.chain_id).is_some_and(|c| c.short.is_some()),
                 "{at}: unknown chain"
             );
             assert!(t.source.starts_with("https://"), "{at}: source");

@@ -504,7 +504,7 @@ fn migrate_chains(
     // Names (step 2): built-in short names first, so a slug never takes one.
     let mut used: HashSet<String> = HashSet::new();
     for plan in &mut plans {
-        if let Some(short) = names::short_name(plan.id)
+        if let Some(short) = crate::chains::known(plan.id).and_then(|c| c.short)
             && used.insert(short.to_string())
         {
             plan.name = short.to_string();

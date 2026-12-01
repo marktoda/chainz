@@ -9,9 +9,9 @@
 //! exist); a `clap::Error` (a handler's usage error) prints as clap's do
 //! and exits 2. `main` maps them.
 
-use chainz_core::brand::Rgb;
 use chainz_core::fmt::Spark;
 use chainz_core::model::Config;
+use chainz_core::style::Rgb;
 use chainz_core::style::{self, Colour};
 use console::{StyledObject, style};
 

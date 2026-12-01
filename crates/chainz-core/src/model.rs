@@ -627,9 +627,9 @@ impl Config {
     pub fn chain_display(&self, id: u64) -> String {
         match self.chain_by_id(id) {
             Some((name, _)) => name.to_string(),
-            None => {
-                crate::names::short_name(id).map_or_else(|| format!("chain {id}"), str::to_string)
-            }
+            None => crate::chains::known(id)
+                .and_then(|c| c.short)
+                .map_or_else(|| format!("chain {id}"), str::to_string),
         }
     }
 

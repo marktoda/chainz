@@ -72,7 +72,7 @@ impl ForkRecord {
             anvil_pid: 0,
             port,
             parent: parent.to_string(),
-            chain_id: crate::names::builtin_chain_id(parent).unwrap_or(1),
+            chain_id: crate::chains::by_name(parent).map_or(1, |c| c.id),
             fork_block: None,
             started_at: 0,
             ready: true,

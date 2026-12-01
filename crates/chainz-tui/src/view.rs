@@ -3,7 +3,7 @@
 //! text tables and the `--once --json` document all read these, so they
 //! cannot disagree on a status, a median or which endpoint serves.
 
-use chainz_core::labels::NATIVE_DECIMALS;
+use chainz_core::chains::NATIVE_DECIMALS;
 use chainz_rpc::HealthSample;
 use chainz_rpc::control::Window;
 

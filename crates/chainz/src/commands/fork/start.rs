@@ -10,7 +10,6 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use chainz_core::Chainz;
 use chainz_core::fmt::{group, short_address};
 use chainz_core::forks;
-use chainz_core::labels;
 use chainz_core::model::{Chain, Config};
 use chainz_core::resolve::{self, Policy};
 use chainz_core::runtime::{ForkClaim, ForkRecord, LOOPBACK, PortReservation, Runtime};
@@ -96,7 +95,7 @@ fn plan_funding(
     Ok(Some(FundPlan {
         signer,
         address,
-        native_symbol: labels::native_symbol(chain.id),
+        native_symbol: chainz_core::chains::native_symbol(chain.id),
         tokens: fund::plan_tokens(
             config,
             chain_name,

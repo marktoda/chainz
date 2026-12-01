@@ -78,21 +78,11 @@ pub fn context_tokens() -> impl Iterator<Item = &'static str> {
         .map(|(n, _)| *n)
 }
 
-/// The built-in short name for a chain ID ([`crate::chains`]).
-pub fn short_name(chain_id: u64) -> Option<&'static str> {
-    crate::chains::known(chain_id).and_then(|c| c.short)
-}
-
-/// The chain ID of a built-in short or long (chainlist) name
-/// (case-insensitive): what `add NAME --url …` resolves offline.
-pub fn builtin_chain_id(name: &str) -> Option<u64> {
-    crate::chains::by_name(name).map(|c| c.id)
-}
-
 /// The name a new chain gets without `--name`: its built-in short name,
 /// else a slug of its chainlist name (`listed`).
 pub fn default_chain_name(chain_id: u64, listed: Option<&str>) -> Option<String> {
-    short_name(chain_id)
+    crate::chains::known(chain_id)
+        .and_then(|c| c.short)
         .map(str::to_string)
         .or_else(|| listed.map(slugify))
 }
@@ -457,7 +447,6 @@ mod tests {
             unique_name("infura", |n| n == "infura" || n == "infura-2"),
             "infura-3"
         );
-        assert_eq!(short_name(42161), Some("arb"));
     }
 
     #[test]
