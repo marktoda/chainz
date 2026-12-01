@@ -26,6 +26,23 @@ pub fn method_label(parsed: &Parsed) -> String {
     }
 }
 
+/// The metrics series a request's upstream attempts count in: its method,
+/// or `batch` for any batch (one series, whatever its size).
+pub fn metrics_key(parsed: &Parsed) -> String {
+    match parsed {
+        Parsed::Single(call) => clip_method(&call.method),
+        Parsed::Batch(_) => "batch".to_string(),
+    }
+}
+
+/// A batch's methods, in order; empty for a single call.
+pub fn batch_methods(parsed: &Parsed) -> Vec<String> {
+    match parsed {
+        Parsed::Single(_) => Vec::new(),
+        Parsed::Batch(calls) => calls.iter().map(|c| clip_method(&c.method)).collect(),
+    }
+}
+
 /// A method name safe to store: bounded, printable ASCII only.
 pub fn clip_method(method: &str) -> String {
     let clean: String = method

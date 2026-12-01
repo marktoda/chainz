@@ -282,6 +282,7 @@ pub(crate) mod testing {
             at_ms,
             chain: "base".into(),
             method: method.into(),
+            batch: Vec::new(),
             params_summary: summary.into(),
             upstream: "infura".into(),
             attempts: 1,

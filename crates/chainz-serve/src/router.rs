@@ -152,6 +152,7 @@ impl Router {
             Err((code, message)) => return Reply::error(400, &Value::Null, code, message),
         };
         let method = summary::method_label(&parsed);
+        let batch = summary::batch_methods(&parsed);
         let mut params_summary = summary::summarize(&parsed, chain.id(), &snapshot.labels);
         let id = parsed.reply_id();
 
@@ -163,6 +164,7 @@ impl Router {
                     at_ms,
                     chain: chain.name().to_string(),
                     method,
+                    batch,
                     params_summary,
                     upstream: pin.unwrap_or(chain.active_name()).to_string(),
                     attempts: 0,
@@ -181,8 +183,9 @@ impl Router {
             .calls()
             .iter()
             .all(|c| classify::kind(&c.method) == Kind::Read);
+        let series = summary::metrics_key(&parsed);
         let outcome = self
-            .attempt(chain, &candidates, idempotent, &method, body)
+            .attempt(chain, &candidates, idempotent, &series, body)
             .await;
         let (reply, status) = match outcome.result {
             Ok(Answer { body, code }) => {
@@ -223,6 +226,7 @@ impl Router {
             at_ms,
             chain: chain.name().to_string(),
             method,
+            batch,
             params_summary,
             upstream: outcome.endpoint,
             attempts: outcome.attempts,

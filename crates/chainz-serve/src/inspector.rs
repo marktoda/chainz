@@ -163,6 +163,7 @@ mod tests {
             at_ms: n,
             chain: "eth".into(),
             method: "eth_call".into(),
+            batch: Vec::new(),
             params_summary: String::new(),
             upstream: "a".into(),
             attempts: 1,

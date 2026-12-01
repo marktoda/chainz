@@ -761,6 +761,52 @@ async fn a_pinned_url_uses_exactly_that_endpoint() {
     assert_eq!(reply.status, 400);
 }
 
+/// Batches of every size count in one `batch` series, and the inspector
+/// knows what each one called (`serve log --method` filters on it).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn batches_share_one_metrics_series_and_keep_their_methods() {
+    let a = named("a");
+    let b = named("b");
+    let rig = pair(&a, &b).await;
+    let call = |id, method| json!({"jsonrpc":"2.0","id":id,"method":method,"params":[]});
+    let path = rig.path("eth", None);
+    rig.post(&path, &json!([call(1, "eth_chainId"), call(2, "eth_call")]))
+        .await;
+    rig.post(
+        &path,
+        &json!([
+            call(1, "eth_chainId"),
+            call(2, "eth_chainId"),
+            call(3, "eth_gasPrice")
+        ]),
+    )
+    .await;
+
+    let metrics = rig.control().metrics().await.unwrap();
+    let rows = &metrics.window(Window::Short).unwrap().rows;
+    let methods: Vec<(&str, u64)> = rows
+        .iter()
+        .map(|r| (r.method.as_str(), r.requests))
+        .collect();
+    assert_eq!(methods, [("batch", 2)]);
+
+    let mut records = rig
+        .control()
+        .events(EventsOptions {
+            backlog: Backlog::All,
+            after_id: None,
+            follow: false,
+        })
+        .await
+        .unwrap();
+    let first = records.recv().await.unwrap();
+    let second = records.recv().await.unwrap();
+    assert_eq!(first.method, "batch(2)");
+    assert_eq!(first.batch, ["eth_chainId", "eth_call"]);
+    assert!(first.calls("ETH_CALL") && !second.calls("eth_call"));
+    assert!(second.calls("eth_gasPrice") && !second.calls("batch(3)"));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_the_enumerated_errors_fail_over() {
     for (failure, shifts) in [

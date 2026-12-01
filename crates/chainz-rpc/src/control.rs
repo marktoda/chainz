@@ -339,8 +339,11 @@ pub struct RequestRecord {
     pub at_ms: u64,
     /// Chain name.
     pub chain: String,
-    /// JSON-RPC method (or a batch summary).
+    /// JSON-RPC method, or `batch(n)` for a batch.
     pub method: String,
+    /// A batch's methods, in order; empty for a single call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batch: Vec<String>,
     /// Short human-readable parameter summary.
     pub params_summary: String,
     /// Name of the endpoint that served (or last failed) the request.
@@ -353,6 +356,18 @@ pub struct RequestRecord {
     pub status: RecordStatus,
     /// Response size in bytes.
     pub response_bytes: u64,
+}
+
+impl RequestRecord {
+    /// Whether the request called `method` (ignoring case), alone or in a
+    /// batch.
+    pub fn calls(&self, method: &str) -> bool {
+        if self.batch.is_empty() {
+            self.method.eq_ignore_ascii_case(method)
+        } else {
+            self.batch.iter().any(|m| m.eq_ignore_ascii_case(method))
+        }
+    }
 }
 
 /// The outcome of a [`RequestRecord`].

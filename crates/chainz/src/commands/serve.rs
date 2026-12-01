@@ -379,9 +379,7 @@ fn log(args: &ServeLogArgs) -> Result<i32> {
         chain
             .as_ref()
             .is_none_or(|c| record.chain.eq_ignore_ascii_case(c))
-            && method
-                .as_ref()
-                .is_none_or(|m| record.method.eq_ignore_ascii_case(m))
+            && method.as_ref().is_none_or(|m| record.calls(m))
     };
     let client = ControlClient::new(runtime.serve_sock_path());
     net::block_on(async {
@@ -481,6 +479,7 @@ mod tests {
             at_ms: 1_794_423_731_123, // 19:02:11.123 UTC
             chain: "base".into(),
             method: "eth_call".into(),
+            batch: Vec::new(),
             params_summary: "@usdc.balanceOf latest".into(),
             upstream: "infura".into(),
             attempts: 1,

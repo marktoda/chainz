@@ -251,6 +251,7 @@ mod tests {
             at_ms: 1000 + id,
             chain: "base".into(),
             method: "eth_call".into(),
+            batch: Vec::new(),
             params_summary: "@usdc.balanceOf".into(),
             upstream: "infura".into(),
             attempts: 1,
