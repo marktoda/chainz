@@ -113,7 +113,7 @@ async fn write_log(
     let mut report_drops = |notices: &broadcast::Sender<Notice>| {
         let now = dropped.load(Ordering::Relaxed);
         if now > reported {
-            let _ = notices.send(Notice::Info(format!(
+            let _ = notices.send(Notice::Warning(format!(
                 "request log: {} records dropped (the log file can't keep up)",
                 now - reported
             )));
@@ -128,7 +128,7 @@ async fn write_log(
                     match write_line(&record) {
                         Ok(line) => out.write_all(&line).await?,
                         Err(error) => {
-                            let _ = notices.send(Notice::Info(format!(
+                            let _ = notices.send(Notice::Warning(format!(
                                 "request log: record {} skipped: {error}",
                                 record.id
                             )));
@@ -146,7 +146,7 @@ async fn write_log(
     .await;
     report_drops(&notices);
     if let Err(error) = written {
-        let _ = notices.send(Notice::Info(format!(
+        let _ = notices.send(Notice::Warning(format!(
             "request log: write failed, logging stopped: {error}"
         )));
     }
@@ -248,7 +248,10 @@ mod tests {
         writer.unwrap().await.unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 4);
         let notice = heard.recv().await.unwrap();
-        assert!(notice.text().contains("6 records dropped"), "{notice:?}");
+        assert!(
+            matches!(&notice, Notice::Warning(t) if t.contains("6 records dropped")),
+            "{notice:?}"
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -264,6 +267,9 @@ mod tests {
         inspector.close_log();
         writer.unwrap().await.unwrap();
         let notice = heard.recv().await.unwrap();
-        assert!(notice.text().contains("write failed"), "{notice:?}");
+        assert!(
+            matches!(&notice, Notice::Warning(t) if t.contains("write failed")),
+            "{notice:?}"
+        );
     }
 }

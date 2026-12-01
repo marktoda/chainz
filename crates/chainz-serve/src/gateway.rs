@@ -175,7 +175,7 @@ impl Shared {
                 Ok(())
             }
             Err(error) => {
-                self.notice(Notice::Info(format!(
+                self.notice(Notice::Warning(format!(
                     "config reload failed, keeping the previous config: {error:#}"
                 )));
                 Err(error)

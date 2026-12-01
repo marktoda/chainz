@@ -1084,9 +1084,15 @@ async fn inspector_control_api_and_runtime_files() {
     // and the client hears why.
     control.reload().await.unwrap();
     std::fs::write(Rig::paths(rig.dir.path()).config(), "this is not toml [").unwrap();
+    let mut notices = rig.gateway().notices();
     let error = control.reload().await.unwrap_err().to_string();
     assert!(error.contains("HTTP 500: "), "{error}");
     assert!(error.contains("config.toml"), "{error}");
+    let heard = notices.recv().await.unwrap();
+    assert!(
+        matches!(&heard, chainz_serve::Notice::Warning(t) if t.contains("reload failed")),
+        "a failed reload is a warning: {heard:?}"
+    );
     assert_eq!(
         rig.call("eth", "eth_blockNumber", json!([])).await.status,
         200
