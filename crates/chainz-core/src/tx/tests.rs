@@ -354,7 +354,7 @@ fn set_address_rejects_reserved_names_signers_and_unknown_chains() {
         let err = set(&mut tx, name, ALL_CHAINS).unwrap_err();
         assert!(err.to_string().contains("is a signer"), "{name}: {err}");
     }
-    for name in ["", "my router", "a.b", "a/b", "@x", "x:base", "é"] {
+    for name in ["", "my router", "a.b", "a/b", "@", "x:base", "é"] {
         let err = set(&mut tx, name, "eth").unwrap_err();
         assert!(err.to_string().contains("[a-z0-9_-]+"), "{name:?}: {err}");
     }

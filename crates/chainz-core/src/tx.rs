@@ -555,7 +555,7 @@ impl Tx {
         address: &Address,
         replace: bool,
     ) -> Result<SetAddress> {
-        let name = name.to_ascii_lowercase();
+        let name = crate::names::label_name(name);
         let config = self.config()?;
         names::check_label_name(&name, config.signers.keys().map(String::as_str))?;
         if scope != ALL_CHAINS && !config.chains.contains_key(scope) {
@@ -591,7 +591,7 @@ impl Tx {
         name: &str,
         scope: Option<&str>,
     ) -> Result<Vec<(String, String)>> {
-        let name = name.to_ascii_lowercase();
+        let name = crate::names::label_name(name);
         let config = self.config()?;
         let stored = config
             .addresses
