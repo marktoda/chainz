@@ -10,6 +10,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use chainz_rpc::RpcError;
 use chainz_rpc::error::{LIMIT_EXCEEDED, SERVER_ERROR};
+use chainz_rpc::upstream::SAME_ENDPOINT_WAIT;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::header::{ALLOW, CONTENT_TYPE, HOST, HeaderValue, RETRY_AFTER};
@@ -26,9 +27,6 @@ use tokio::task::{JoinHandle, JoinSet};
 use serde_json::{Value, json};
 
 use crate::auth;
-
-/// The `Retry-After` sent with a 429 when the upstream named no wait.
-pub(crate) const DEFAULT_RETRY_AFTER: Duration = chainz_rpc::upstream::SAME_ENDPOINT_WAIT;
 
 /// How long open connections get to finish once the gateway stops.
 pub(crate) const DRAIN: Duration = Duration::from_secs(5);
@@ -103,7 +101,7 @@ impl Reply {
 
     /// The reply for a request no upstream answered, the same from both
     /// proxies: a 429 is `-32005` with a `Retry-After` (the upstream's, or
-    /// [`DEFAULT_RETRY_AFTER`]); an upstream 4xx or 5xx status is passed
+    /// [`SAME_ENDPOINT_WAIT`]); an upstream 4xx or 5xx status is passed
     /// on; a timeout is 504; anything else is 502. Always an HTTP error,
     /// so a client never mistakes it for chain state. The message is
     /// `<who>: <upstream>: <error>`, with `who` [`GATEWAY`] or [`PINNED`];
@@ -124,7 +122,7 @@ impl Reply {
         let message = format!("{who}: {upstream}: {error}");
         let mut reply = Reply::rpc_error(status, id, code, message);
         if let RpcError::RateLimited { retry_after } = error {
-            reply.retry_after = Some(retry_after.unwrap_or(DEFAULT_RETRY_AFTER));
+            reply.retry_after = Some(retry_after.unwrap_or(SAME_ENDPOINT_WAIT));
         }
         reply
     }
@@ -344,7 +342,7 @@ mod tests {
         let reply = |e: RpcError| Reply::failure(&e, &id, PINNED, "upstream");
         let limited = reply(RpcError::RateLimited { retry_after: None });
         assert_eq!(limited.status, 429);
-        assert_eq!(limited.retry_after, Some(DEFAULT_RETRY_AFTER));
+        assert_eq!(limited.retry_after, Some(SAME_ENDPOINT_WAIT));
         let body: Value = serde_json::from_slice(&limited.body).unwrap();
         assert_eq!(
             (body["id"].clone(), body["error"]["code"].clone()),

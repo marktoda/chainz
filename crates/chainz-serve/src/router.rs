@@ -15,7 +15,7 @@
 //! A read moves to the next endpoint only on: a connection error (including
 //! a response cut off mid-body), a timeout, HTTP 502/503/504, JSON-RPC
 //! `-32005`, or a 429 whose wait would take the request past
-//! [`MAX_WAIT`] on that endpoint. Whether a request is sent to the same
+//! [`SAME_ENDPOINT_WAIT`] on that endpoint. Whether a request is sent to the same
 //! endpoint again is [`SameEndpoint`]'s rule, the pinned fork proxy's too.
 //! A pinned request is answered within [`PINNED_DEADLINE`].
 //!
@@ -48,9 +48,6 @@ use crate::state::{ChainState, EndpointState, Snapshot};
 use crate::summary;
 use chainz_os::{now_ms, now_secs};
 
-/// The longest a request waits out rate limits on one endpoint before a
-/// read shifts to the next.
-pub const MAX_WAIT: Duration = SAME_ENDPOINT_WAIT;
 /// The longest a request with nowhere else to go waits for a slot in the
 /// endpoint's bucket.
 pub const MAX_QUEUE: Duration = Duration::from_secs(10);
@@ -311,7 +308,7 @@ impl Router {
     /// Send to one endpoint, sending again as long as `rule` says to, after
     /// a slot in the endpoint's bucket each time (waiting up to
     /// [`MAX_QUEUE`] for one when there is no next endpoint, else
-    /// [`MAX_WAIT`]). Returns the answer and whether the request should
+    /// [`SAME_ENDPOINT_WAIT`]). Returns the answer and whether the request should
     /// move on to the next endpoint (only ever true when `has_next`).
     async fn try_endpoint(
         &self,
@@ -326,7 +323,11 @@ impl Router {
             ref body,
             attempts,
         } = *trip;
-        let allowance = if has_next { MAX_WAIT } else { MAX_QUEUE };
+        let allowance = if has_next {
+            SAME_ENDPOINT_WAIT
+        } else {
+            MAX_QUEUE
+        };
         loop {
             // Every send takes a slot, retries included: requests that
             // waited out the same 429 don't all retry at once.
@@ -387,11 +388,7 @@ impl Router {
             };
             // A rate limit is waited out here (keeping read-your-writes for
             // nonce reads and receipt polling) before a read moves on.
-            let again = match &result {
-                Ok(_) if has_next => None,
-                Err(e) if has_next && !e.is_rate_limited() => None,
-                _ => rule.again(&result),
-            };
+            let again = rule.again(&result);
             let shift = again.is_none() && movable && has_next;
             sample.failover = shift;
             self.metrics
