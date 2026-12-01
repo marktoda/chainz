@@ -28,7 +28,9 @@ use chainz_core::route::Route;
 use chainz_core::runtime::Runtime;
 use chainz_core::{StorePaths, StoreStamp};
 use chainz_rpc::health;
-use chainz_rpc::{Depth, EndpointProbe, ErrorClass, HealthStore, RpcClient, Target, probe_endpoint};
+use chainz_rpc::{
+    Depth, EndpointProbe, ErrorClass, HealthStore, RpcClient, Target, probe_endpoint,
+};
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, mpsc, watch as channel};
 use tokio::task::{JoinHandle, JoinSet};

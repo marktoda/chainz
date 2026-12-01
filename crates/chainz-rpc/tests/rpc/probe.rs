@@ -44,4 +44,3 @@ async fn probe_ok_and_chain_mismatch() {
     assert_eq!(r.head, None);
     assert_redacted(&r, "");
 }
-

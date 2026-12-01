@@ -371,10 +371,22 @@ mod tests {
         let mut rule = SameEndpoint::new(true, true);
         assert_eq!(rule.again(&Err(RpcError::Connect)), Some(RETRY_PAUSE));
         assert_eq!(rule.again(&Err(RpcError::Connect)), None, "once");
-        assert_eq!(SameEndpoint::new(true, true).again(&Err(RpcError::Timeout)), None);
-        assert_eq!(SameEndpoint::new(false, true).again(&Err(RpcError::Connect)), None);
-        assert_eq!(SameEndpoint::new(true, false).again(&Err(RpcError::Connect)), None);
-        assert_eq!(SameEndpoint::new(true, true).again(&Err(RpcError::Http(400))), None);
+        assert_eq!(
+            SameEndpoint::new(true, true).again(&Err(RpcError::Timeout)),
+            None
+        );
+        assert_eq!(
+            SameEndpoint::new(false, true).again(&Err(RpcError::Connect)),
+            None
+        );
+        assert_eq!(
+            SameEndpoint::new(true, false).again(&Err(RpcError::Connect)),
+            None
+        );
+        assert_eq!(
+            SameEndpoint::new(true, true).again(&Err(RpcError::Http(400))),
+            None
+        );
     }
 
     #[test]

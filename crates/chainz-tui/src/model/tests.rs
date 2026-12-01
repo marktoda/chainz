@@ -356,7 +356,10 @@ fn a_reloaded_plan_keeps_what_is_still_true() {
 #[test]
 fn an_endpoint_whose_url_changed_starts_a_new_history() {
     let mut state = state();
-    state.apply(probes(&[("a", Some(1_000), None), ("b", Some(1_000), None)]));
+    state.apply(probes(&[
+        ("a", Some(1_000), None),
+        ("b", Some(1_000), None),
+    ]));
     let round_before = probes(&[("b", Some(1_001), None)]);
 
     // b now points at another node.
