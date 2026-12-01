@@ -20,7 +20,6 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The fields of a block chainz reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockHeader {
-    /// Block number.
     pub number: u64,
     /// Unix seconds, when the node sent one.
     pub timestamp: Option<u64>,
@@ -59,7 +58,6 @@ pub enum BlockId {
     Latest,
     /// `"finalized"`.
     Finalized,
-    /// A specific block number.
     Number(u64),
 }
 

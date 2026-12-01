@@ -16,8 +16,6 @@
 //! `Debug` output produced by this crate contains an endpoint URL or a header
 //! value; header *names* may appear.
 
-#![warn(missing_docs)]
-
 pub mod abi;
 pub mod capabilities;
 pub mod chainlist;

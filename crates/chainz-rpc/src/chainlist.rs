@@ -9,7 +9,6 @@ use std::time::{Duration, SystemTime};
 
 use crate::target::Target;
 
-/// The registry URL.
 const CHAINLIST_URL: &str = "https://chainid.network/chains.json";
 /// How long a cached copy is considered fresh.
 const CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -19,9 +18,7 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 /// One chain in the registry.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct ChainlistEntry {
-    /// Human-readable name.
     pub name: String,
-    /// Chain ID.
     #[serde(rename = "chainId")]
     pub chain_id: u64,
     /// Short name (e.g. `eth`, `base`).
@@ -70,7 +67,6 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// The entry for `chain_id`.
     pub fn find(&self, chain_id: u64) -> Result<&ChainlistEntry, ChainlistError> {
         self.entries
             .iter()

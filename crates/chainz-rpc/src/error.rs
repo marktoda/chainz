@@ -36,7 +36,6 @@ pub enum RpcError {
     /// The endpoint returned a JSON-RPC error object.
     #[error("RPC error {code}: {message}")]
     Rpc {
-        /// The JSON-RPC error code.
         code: i64,
         /// The JSON-RPC error message, as sent by the server.
         message: String,
@@ -142,22 +141,15 @@ impl RpcError {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorClass {
-    /// See [`RpcError::Timeout`].
     Timeout,
-    /// See [`RpcError::Connect`].
     Connect,
-    /// See [`RpcError::RateLimited`].
     RateLimited,
-    /// See [`RpcError::Http`].
     Http,
-    /// See [`RpcError::Rpc`].
     Rpc,
-    /// See [`RpcError::ChainMismatch`].
     ChainMismatch,
     /// [`RpcError::InvalidResponse`], [`RpcError::BodyRead`] or
     /// [`RpcError::InvalidEndpoint`].
     Invalid,
-    /// See [`RpcError::Unsupported`].
     Unsupported,
 }
 

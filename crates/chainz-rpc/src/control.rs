@@ -51,7 +51,6 @@ pub enum ControlRoute {
 }
 
 impl ControlRoute {
-    /// Every route.
     pub const ALL: [ControlRoute; 4] = [
         ControlRoute::Status,
         ControlRoute::Metrics,
@@ -59,7 +58,6 @@ impl ControlRoute {
         ControlRoute::Reload,
     ];
 
-    /// The request path.
     pub fn path(self) -> &'static str {
         match self {
             ControlRoute::Status => "/_chainz/status",
@@ -69,7 +67,6 @@ impl ControlRoute {
         }
     }
 
-    /// The HTTP method it takes.
     pub fn method(self) -> &'static str {
         match self {
             ControlRoute::Reload => "POST",
@@ -202,12 +199,10 @@ const MAX_LINE: usize = 1024 * 1024;
 /// Most of an error body the client quotes.
 const MAX_ERROR_BODY: usize = 4096;
 
-/// Gateway status.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Status {
     /// Gateway (chainz) version.
     pub version: String,
-    /// Gateway process ID.
     pub pid: u32,
     /// TCP port the gateway listens on.
     pub port: u16,
@@ -217,14 +212,10 @@ pub struct Status {
     pub chains: Vec<ChainStatus>,
 }
 
-/// Status of one served chain.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChainStatus {
-    /// Chain name.
     pub chain: String,
-    /// Chain ID.
     pub chain_id: u64,
-    /// Name of the active endpoint.
     pub active: String,
     /// Names of the failover endpoints, in order.
     pub failover: Vec<String>,
@@ -242,7 +233,6 @@ pub enum Window {
 }
 
 impl Window {
-    /// The window's length in seconds.
     pub const fn secs(self) -> u64 {
         match self {
             Window::Short => 60,
@@ -270,7 +260,6 @@ impl MetricsSnapshot {
 /// Metrics over one sliding window.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MetricsWindow {
-    /// Window length in seconds.
     pub window_secs: u64,
     /// One row per (chain, endpoint, method).
     pub rows: Vec<MetricsRow>,
@@ -283,26 +272,19 @@ pub struct MetricsWindow {
 /// Metrics for one (chain, endpoint, method) within a window.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MetricsRow {
-    /// Chain name.
     pub chain: String,
-    /// Endpoint name.
     pub endpoint: String,
-    /// JSON-RPC method.
     pub method: String,
     /// Upstream attempts sent.
     pub requests: u64,
-    /// Errors by class.
     pub errors: BTreeMap<ErrorClass, u64>,
-    /// Median latency in milliseconds.
     pub p50_ms: u32,
-    /// 95th percentile latency in milliseconds.
     pub p95_ms: u32,
     /// HTTP 429 responses, plus requests the gateway's own rate limiter
     /// turned away without sending (those are not counted in `requests`).
     pub rate_limited: u64,
     /// Requests that failed over to another endpoint.
     pub failovers: u64,
-    /// Response bytes.
     pub bytes: u64,
 }
 
@@ -322,11 +304,8 @@ pub struct MetricsTotals {
     pub rate_limited: u64,
     /// Requests that failed over to another endpoint.
     pub failovers: u64,
-    /// Median latency in milliseconds.
     pub p50_ms: u32,
-    /// 95th percentile latency in milliseconds.
     pub p95_ms: u32,
-    /// Response bytes.
     pub bytes: u64,
 }
 
@@ -337,7 +316,6 @@ pub struct RequestRecord {
     pub id: u64,
     /// When the request arrived, in unix milliseconds.
     pub at_ms: u64,
-    /// Chain name.
     pub chain: String,
     /// JSON-RPC method, or `batch(n)` for a batch.
     pub method: String,
@@ -352,9 +330,7 @@ pub struct RequestRecord {
     pub attempts: u32,
     /// Total latency in milliseconds.
     pub latency_ms: u32,
-    /// Outcome.
     pub status: RecordStatus,
-    /// Response size in bytes.
     pub response_bytes: u64,
 }
 
@@ -376,9 +352,7 @@ impl RequestRecord {
 pub enum RecordStatus {
     /// Answered successfully.
     Ok,
-    /// Failed.
     Error {
-        /// The error class.
         class: ErrorClass,
         /// The JSON-RPC error code, for RPC errors.
         code: Option<i64>,

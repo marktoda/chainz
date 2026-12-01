@@ -87,7 +87,6 @@ impl Target {
         &self.headers
     }
 
-    /// Whether the URL scheme is `ws://` or `wss://`.
     pub fn is_websocket(&self) -> bool {
         Self::WS_SCHEMES.contains(&self.url.scheme())
     }

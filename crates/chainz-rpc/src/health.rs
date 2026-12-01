@@ -219,7 +219,6 @@ impl Ranking {
 /// One endpoint's latest recorded sample, judged against its peers'.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Judged {
-    /// Its health.
     pub health: Health,
     /// Blocks behind the best head among its peers, when it reported one.
     pub behind: Option<u64>,
@@ -259,11 +258,9 @@ pub fn judge_latest(latest: &[Option<&HealthSample>]) -> Vec<Option<Judged>> {
 pub struct EndpointProbe {
     /// The chain ID the endpoint was probed for.
     pub chain_id: u64,
-    /// The endpoint's name.
     pub endpoint: String,
     /// The endpoint's configured URL ([`EndpointId::url`]).
     pub url: String,
-    /// The probe.
     pub result: ProbeResult,
     /// When it came in, unix milliseconds.
     pub at_ms: u64,

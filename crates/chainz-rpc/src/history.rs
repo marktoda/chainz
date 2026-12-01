@@ -50,9 +50,7 @@ impl HealthSample {
 /// and capabilities say nothing about the new node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EndpointId<'a> {
-    /// The chain ID.
     pub chain_id: u64,
-    /// The endpoint's name.
     pub name: &'a str,
     /// The endpoint's configured URL.
     pub url: &'a str,

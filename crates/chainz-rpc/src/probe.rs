@@ -24,7 +24,6 @@ pub struct ProbeResult {
 }
 
 impl ProbeResult {
-    /// Whether the probe succeeded.
     pub fn is_ok(&self) -> bool {
         self.error.is_none()
     }
