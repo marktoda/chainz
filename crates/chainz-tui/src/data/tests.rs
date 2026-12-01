@@ -245,8 +245,8 @@ fn faults_keep_the_retry_after() {
 
 #[test]
 fn one_bogus_head_does_not_freeze_the_block_clock() {
-    // A head at u64::MAX: honest heads after it used to be "older" and
-    // were ignored until restart.
+    // A head at u64::MAX must not make every honest head after it look
+    // "older" and be ignored until restart.
     let mut clock = BlockClock::default();
     clock.observe(1_000, NOW);
     clock.anchor(800, NOW - 400);

@@ -30,11 +30,8 @@ use theme::Theme;
 /// What every tab renderer gets.
 #[derive(Clone, Copy)]
 pub struct Ctx<'a> {
-    /// UI state.
     pub app: &'a App,
-    /// Data.
     pub state: &'a State,
-    /// The palette.
     pub theme: Theme,
     /// The frame's time, unix milliseconds.
     pub now_ms: u64,
@@ -67,7 +64,6 @@ pub fn screen_height(rows: usize) -> u16 {
 const MIN_WIDTH: u16 = 28;
 const MIN_HEIGHT: u16 = 5;
 
-/// Draw one frame.
 pub fn draw(frame: &mut Frame, ctx: Ctx) {
     render(frame.area(), frame.buffer_mut(), ctx);
 }
@@ -97,7 +93,6 @@ pub fn render(area: Rect, buf: &mut Buffer, ctx: Ctx) {
 pub struct Body {
     /// The one-line summary (`a · b · c`), if the tab has one.
     pub context: Option<Vec<Vec<Span<'static>>>>,
-    /// The rest.
     pub content: Content,
 }
 
@@ -105,9 +100,7 @@ pub struct Body {
 pub enum Content {
     /// A centred message: nothing to show, and why.
     Message(Vec<Line<'static>>),
-    /// A table.
     Table {
-        /// The rows.
         grid: Grid,
         /// The highlighted row.
         selected: Option<usize>,

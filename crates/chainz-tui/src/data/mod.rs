@@ -68,9 +68,7 @@ pub struct Tuning {
     pub block_span: u64,
     /// Endpoint probe interval for the chain on screen.
     pub probe_every: Duration,
-    /// Balance refresh interval.
     pub balance_every: Duration,
-    /// Gateway metrics poll interval.
     pub traffic_every: Duration,
     /// How often to look for a gateway and a changed config.
     pub watch_every: Duration,

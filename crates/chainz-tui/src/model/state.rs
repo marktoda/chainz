@@ -28,7 +28,6 @@ pub struct EndpointState {
     /// `s` replaces; not necessarily the one serving, see
     /// [`State::serving`]).
     pub active: bool,
-    /// Cached capability tags.
     pub tags: Vec<String>,
     /// Probe history, oldest first: the health store's plus this session's.
     pub samples: VecDeque<HealthSample>,
@@ -39,7 +38,6 @@ pub struct EndpointState {
 }
 
 impl EndpointState {
-    /// The most recent probe.
     pub fn latest(&self) -> Option<&HealthSample> {
         self.samples.back()
     }
@@ -188,7 +186,6 @@ pub struct State {
     /// Token label names, the Balances tab's columns: the plan's
     /// [`Plan::token_names`], taken when the state is built.
     pub token_names: Vec<String>,
-    /// The running gateway, if any.
     pub gateway: Option<GatewayInfo>,
     /// The gateway's latest status and metrics.
     pub traffic: Option<TrafficSnapshot>,

@@ -28,8 +28,6 @@
 // - `fmt`: number, time and text formatting for both outputs; `golden`
 //   pins the `--once` output.
 
-#![warn(missing_docs)]
-
 pub(crate) mod app;
 pub(crate) mod data;
 pub(crate) mod fmt;
@@ -56,13 +54,11 @@ pub use term::ShellFn;
 pub struct Options {
     /// Show and copy raw endpoint URLs instead of redacted ones.
     pub reveal: bool,
-    /// Live or one snapshot.
     pub mode: Mode,
 }
 
 /// The dashboard, or one snapshot.
 pub enum Mode {
-    /// The interactive dashboard.
     Live {
         /// How to open a shell for a chain (`e`).
         shell: ShellFn,

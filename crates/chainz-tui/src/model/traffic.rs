@@ -9,7 +9,6 @@ pub const FEED_CAP: usize = 500;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GatewayChain {
     pub chain: String,
-    /// Active endpoint.
     pub active: String,
     /// Head high-water mark.
     pub head: Option<u64>,
@@ -46,7 +45,6 @@ pub struct TrafficTotals {
     pub failovers: u64,
     pub p50_ms: u32,
     pub p95_ms: u32,
-    /// Response bytes.
     pub bytes: u64,
 }
 

@@ -52,9 +52,7 @@ pub struct Problem {
 pub struct Chain {
     /// Short name.
     pub name: String,
-    /// Chain ID.
     pub id: u64,
-    /// Aliases.
     pub aliases: Vec<String>,
     /// The endpoint serving the chain: the one the gateway reports
     /// serving it from when the head was read through the gateway (it may
@@ -93,7 +91,6 @@ pub struct Chain {
 /// `--once` does not probe).
 #[derive(Debug, Serialize)]
 pub struct Endpoint {
-    /// Endpoint name.
     pub name: String,
     /// URL, redacted unless `--reveal`.
     pub url: String,
@@ -103,7 +100,6 @@ pub struct Endpoint {
     pub websocket: bool,
     /// `ok`, `lagging`, `failing`, `websocket`, `invalid` or `unknown`.
     pub status: &'static str,
-    /// Capability tags.
     pub tags: Vec<String>,
     /// Latency of the last probe.
     pub latency_ms: Option<u32>,
@@ -122,7 +118,6 @@ pub struct Endpoint {
 /// One signer's balances across chains.
 #[derive(Debug, Serialize)]
 pub struct SignerBalances {
-    /// Signer name.
     pub signer: String,
     /// Its cached address.
     pub address: String,
@@ -133,9 +128,7 @@ pub struct SignerBalances {
 /// One signer's balances on one chain.
 #[derive(Debug, Serialize)]
 pub struct ChainBalances {
-    /// Chain name.
     pub chain: String,
-    /// Chain ID.
     pub id: u64,
     /// `multicall3` or `batch`.
     pub via: Option<&'static str>,
@@ -150,9 +143,7 @@ pub struct ChainBalances {
 /// An amount in raw units and formatted with its decimals.
 #[derive(Debug, Serialize)]
 pub struct Amount {
-    /// Currency symbol.
     pub symbol: String,
-    /// Decimals.
     pub decimals: u8,
     /// Raw units, as a decimal string; `null` when saturated.
     pub raw: Option<String>,
@@ -167,7 +158,6 @@ pub struct Amount {
 pub struct TokenBalance {
     /// Label name (`usdc`).
     pub name: String,
-    /// Contract address.
     pub address: String,
     /// The balance; `null` when the call failed.
     pub balance: Option<Amount>,

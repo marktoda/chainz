@@ -198,7 +198,6 @@ impl Default for Learned {
     }
 }
 
-/// The poller for one chain.
 pub(super) struct Poller {
     shared: Arc<Shared>,
     chain: ChainPlan,
@@ -276,7 +275,6 @@ impl Poller {
         }
     }
 
-    /// One poll.
     pub(super) async fn step(&mut self) -> Update {
         let (target, via_gateway) = self.shared.route(&self.chain);
         let deadline = self.shared.tuning.request_timeout;

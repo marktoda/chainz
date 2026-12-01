@@ -29,7 +29,6 @@ impl std::fmt::Display for FaultClass {
 /// A failed request: its class and a message that is safe to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fault {
-    /// Coarse class.
     pub class: FaultClass,
     /// Human-readable text; never a URL or a header value.
     pub message: String,
@@ -80,7 +79,6 @@ impl From<&RpcError> for Fault {
 /// One successful head poll.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Head {
-    /// Block number.
     pub number: u64,
     /// Block timestamp, unix seconds.
     pub timestamp: Option<u64>,
@@ -112,7 +110,6 @@ impl Via {
 /// One signer's balances on one chain.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Holding {
-    /// Signer name.
     pub signer: String,
     /// Native balance in wei.
     pub native: Option<u128>,
@@ -123,7 +120,6 @@ pub struct Holding {
 /// Every signer's balances on one chain.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sheet {
-    /// How it was read.
     pub via: Via,
     /// One entry per signer with a cached address.
     pub holders: Vec<Holding>,
@@ -132,7 +128,6 @@ pub struct Sheet {
 /// What the header shows about a running gateway.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatewayInfo {
-    /// Loopback port.
     pub port: u16,
 }
 
@@ -145,7 +140,6 @@ impl From<&ServeInfo> for GatewayInfo {
 /// One endpoint's result in a probe round.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Probed {
-    /// The endpoint's name.
     pub endpoint: String,
     /// Its URL as configured when probed: an endpoint whose URL has
     /// changed since is another node, and the result is not its.
@@ -161,7 +155,6 @@ pub struct Probed {
 pub enum Update {
     /// A chain's head poll finished.
     Head {
-        /// Chain name.
         chain: String,
         /// The source it was read from.
         source: Source,
@@ -169,14 +162,12 @@ pub enum Update {
         at_ms: u64,
         /// Whether the request went through the gateway.
         via_gateway: bool,
-        /// The outcome.
         result: Result<Head, Fault>,
         /// The current average block time estimate, seconds.
         block_time: Option<f64>,
     },
     /// A probe round over a chain's endpoints finished.
     Probes {
-        /// Chain name.
         chain: String,
         /// The plan's source for the chain when the round started.
         source: Source,
@@ -187,13 +178,11 @@ pub enum Update {
     },
     /// A chain's balances were read.
     Balances {
-        /// Chain name.
         chain: String,
         /// The source they were read from.
         source: Source,
         /// When, unix milliseconds.
         at_ms: u64,
-        /// The outcome.
         result: Result<Sheet, Fault>,
     },
     /// The gateway started or stopped.

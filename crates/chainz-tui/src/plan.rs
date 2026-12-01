@@ -67,7 +67,6 @@ impl Source {
 pub struct ChainInfo {
     /// Short name.
     pub name: String,
-    /// Chain ID.
     pub id: u64,
     /// Aliases (matched by the filter).
     pub aliases: Vec<String>,
@@ -131,7 +130,6 @@ pub struct EndpointPlan {
 /// What the dashboard shows about an endpoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndpointInfo {
-    /// Endpoint name.
     pub name: String,
     /// The URL as it may be shown and copied: redacted unless `--reveal`,
     /// in which case it is the raw config value (templates unexpanded).
@@ -183,7 +181,6 @@ pub fn target(route: &Route) -> Result<Target, String> {
 /// One signer; only its cached address is ever used.
 #[derive(Debug, Clone)]
 pub struct SignerPlan {
-    /// Signer name.
     pub name: String,
     /// Cached address, when the config has one.
     pub address: Option<Address>,
@@ -196,9 +193,7 @@ pub struct TokenPlan {
     pub name: String,
     /// On-chain symbol.
     pub symbol: String,
-    /// Decimals.
     pub decimals: u8,
-    /// Contract address.
     pub address: Address,
 }
 

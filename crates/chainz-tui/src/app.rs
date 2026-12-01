@@ -25,7 +25,6 @@ impl Tab {
     /// Every tab, in key order.
     pub const ALL: [Tab; 4] = [Tab::Chains, Tab::Endpoints, Tab::Balances, Tab::Traffic];
 
-    /// The tab's title.
     pub fn title(self) -> &'static str {
         match self {
             Tab::Chains => "Chains",
@@ -216,7 +215,6 @@ pub enum ScrollSlot {
 /// A transient line in the footer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
-    /// The text.
     pub text: String,
     /// Whether it reports a failure.
     pub error: bool,
@@ -234,17 +232,11 @@ pub enum Action {
     /// Wake a worker.
     Refresh(Refresh),
     /// Make `endpoint` the active RPC of `chain`.
-    SetActive {
-        /// Chain name.
-        chain: String,
-        /// Endpoint name.
-        endpoint: String,
-    },
+    SetActive { chain: String, endpoint: String },
     /// Suspend the dashboard and open a shell for this chain.
     Shell(String),
     /// Put `text` on the clipboard; `what` names it in the footer.
     Copy {
-        /// The clipboard contents.
         text: String,
         /// A short description that is safe to show.
         what: String,
@@ -259,7 +251,6 @@ const REFRESH_GAP_MS: u64 = 1_000;
 /// The UI state.
 #[derive(Debug)]
 pub struct App {
-    /// The tab on screen.
     pub tab: Tab,
     /// The selected chain, by name; `None` selects the first visible one.
     pub chain: Option<String>,
@@ -267,11 +258,9 @@ pub struct App {
     pub endpoint: usize,
     /// The signer shown in the Balances tab.
     pub signer: usize,
-    /// The chain filter.
     pub filter: String,
     /// Whether keys currently edit the filter.
     pub filtering: bool,
-    /// The footer notice.
     pub notice: Option<Notice>,
     /// First visible row of each [`ScrollSlot`], kept by the renderer.
     scroll: [Cell<usize>; 2],
@@ -327,7 +316,6 @@ impl App {
             .unwrap_or(0)
     }
 
-    /// The selected chain.
     pub fn selected<'a>(&self, state: &'a State) -> Option<&'a ChainState> {
         self.visible(state).get(self.chain_index(state)).copied()
     }
@@ -415,7 +403,6 @@ impl App {
         self.tab = tab;
     }
 
-    /// Apply one key press.
     pub fn on_key(&mut self, key: KeyEvent, state: &State, now_ms: u64) -> Action {
         if key.kind == KeyEventKind::Release {
             return Action::None;

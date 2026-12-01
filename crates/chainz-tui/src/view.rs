@@ -15,9 +15,7 @@ use crate::plan::{SignerPlan, TokenPlan};
 /// One chain in the Chains tab.
 #[derive(Debug, Clone, Copy)]
 pub struct ChainRow<'a> {
-    /// The chain.
     pub chain: &'a ChainState,
-    /// Its status.
     pub status: Status,
     /// The endpoint serving it ([`State::serving`]).
     pub rpc: &'a str,
@@ -65,11 +63,9 @@ pub fn chain_rows<'a>(
 /// One endpoint in the Endpoints tab.
 #[derive(Debug, Clone, Copy)]
 pub struct EndpointRow<'a> {
-    /// The endpoint.
     pub endpoint: &'a EndpointState,
     /// Whether it serves the chain ([`State::serving`]).
     pub serving: bool,
-    /// Its status.
     pub status: EndpointStatus,
     /// Blocks behind the best endpoint, when both reported a head.
     pub lag: Option<u64>,
@@ -117,9 +113,7 @@ pub fn exact(raw: u128) -> Option<u128> {
 pub struct Amount<'a> {
     /// Raw units; [`SATURATED`] when the read saturated (see [`exact`]).
     pub raw: u128,
-    /// Decimals.
     pub decimals: u8,
-    /// Currency symbol.
     pub symbol: &'a str,
 }
 
@@ -132,7 +126,6 @@ pub enum Balance<'a> {
     Unread,
     /// Read, but this one call failed.
     Failed,
-    /// Read.
     Read(Amount<'a>),
 }
 
@@ -149,9 +142,7 @@ impl<'a> Balance<'a> {
 /// One signer's balances on one chain.
 #[derive(Debug, Clone)]
 pub struct BalanceRow<'a> {
-    /// The chain.
     pub chain: &'a ChainState,
-    /// The native balance.
     pub native: Balance<'a>,
     /// Every built-in token on the chain, in the chain's order.
     pub tokens: Vec<(&'a TokenPlan, Balance<'a>)>,

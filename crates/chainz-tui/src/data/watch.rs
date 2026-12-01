@@ -36,7 +36,6 @@ impl GatewayWatch {
         self.current.borrow().clone()
     }
 
-    /// The control socket's path.
     pub(super) fn socket(&self) -> PathBuf {
         self.runtime.serve_sock_path()
     }

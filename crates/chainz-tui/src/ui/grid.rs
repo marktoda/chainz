@@ -20,7 +20,6 @@ const MARGIN: u16 = 1;
 /// One column.
 #[derive(Debug, Clone)]
 pub struct Col {
-    /// Header text.
     pub title: String,
     /// Right-align (numbers).
     pub right: bool,
@@ -41,7 +40,6 @@ impl Col {
         }
     }
 
-    /// Right-align it.
     pub fn right(mut self) -> Self {
         self.right = true;
         self
@@ -53,7 +51,6 @@ impl Col {
         self
     }
 
-    /// Cap its width.
     pub fn max(mut self, max: u16) -> Self {
         self.max = max;
         self
@@ -67,7 +64,6 @@ pub struct Cell {
 }
 
 impl Cell {
-    /// An empty cell.
     pub fn empty() -> Self {
         Cell::default()
     }
@@ -112,7 +108,6 @@ impl Cell {
 /// A table: columns plus rows of cells.
 #[derive(Debug, Clone, Default)]
 pub struct Grid {
-    /// The columns.
     pub cols: Vec<Col>,
     /// The rows; each has one cell per column.
     pub rows: Vec<Vec<Cell>>,
