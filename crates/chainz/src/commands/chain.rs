@@ -242,22 +242,28 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
         Found::Listed(entry) if args.urls.is_empty() => {
             // Websockets are added too, but not probed.
             let http = chainlist::public_http_rpcs(entry);
-            if http.is_empty() {
-                bail!(
-                    "chainlist lists no public HTTP RPC for {}; pass --url URL",
-                    entry.name
+            let probed = if http.is_empty() {
+                Vec::new()
+            } else {
+                eprintln!(
+                    "{}",
+                    ui::dim(&format!(
+                        "probing {}…",
+                        chainz_core::fmt::count(http.len(), "public RPC")
+                    ))
                 );
+                probe_urls(id, &http)
+            };
+            match choose_active(&probed, &entry.name, ask)? {
+                Active::Listed(url) => push(&mut urls, url),
+                Active::Entered(url) => {
+                    Endpoint::check_url(&url)?;
+                    if !args.no_check {
+                        check_active(chainz, &short, id, &url)?;
+                    }
+                    push(&mut urls, &url);
+                }
             }
-            eprintln!(
-                "{}",
-                ui::dim(&format!(
-                    "probing {}…",
-                    chainz_core::fmt::count(http.len(), "public RPC")
-                ))
-            );
-            let probed = probe_urls(id, &http);
-            let chosen = choose_active(&probed, &entry.name, ask)?;
-            push(&mut urls, chosen);
             for url in &chainlist::public_rpcs(entry) {
                 push(&mut urls, url);
             }
@@ -267,15 +273,8 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
                 Endpoint::check_url(url)?;
                 push(&mut urls, url);
             }
-            let endpoint = Endpoint::new(urls[0].as_str());
-            if !args.no_check && !endpoint.is_websocket() {
-                check(
-                    chainz,
-                    &short,
-                    id,
-                    &names::endpoint_name_for_url(&urls[0]),
-                    &endpoint,
-                )?;
+            if !args.no_check {
+                check_active(chainz, &short, id, &urls[0])?;
             }
         }
     }
@@ -340,21 +339,69 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
     Ok(0)
 }
 
-/// The probed URL to make active: the fastest healthy one, or the user's
-/// pick from the ranked list on a TTY.
+/// Check that `url`, the new chain's active endpoint, answers with chain
+/// ID `id` (a websocket is not checked).
+fn check_active(chainz: &Chainz, short: &str, id: u64, url: &str) -> Result<()> {
+    let endpoint = Endpoint::new(url);
+    if endpoint.is_websocket() {
+        return Ok(());
+    }
+    check(
+        chainz,
+        short,
+        id,
+        &names::endpoint_name_for_url(url),
+        &endpoint,
+    )
+}
+
+/// The new chain's active RPC: one of the probed public URLs, or one the
+/// user typed.
+#[derive(Debug, PartialEq)]
+enum Active<'a> {
+    Listed(&'a str),
+    Entered(String),
+}
+
+/// The probed URL to make active: the fastest healthy one, or on a TTY the
+/// user's pick from the ranked list or a URL of their own. On a TTY, when
+/// no public RPC is listed or none answered, the user is asked for a URL.
 fn choose_active<'a>(
     probed: &'a [(String, ProbeResult)],
     chain: &str,
     ask: &mut dyn Ask,
-) -> Result<&'a str> {
-    let (ranking, items) = ranked_urls(probed);
-    let Some(best) = ranking.best().filter(|&i| probed[i].1.is_ok()) else {
-        bail!("no public RPC for {chain} answered; pass --url URL");
+) -> Result<Active<'a>> {
+    let (ranking, mut items) = ranked_urls(probed);
+    let best = ranking.best().filter(|&i| probed[i].1.is_ok());
+    let none = if probed.is_empty() {
+        format!("chainlist lists no public HTTP RPC for {chain}")
+    } else {
+        format!("no public RPC for {chain} answered")
     };
     if !ask.is_interactive() {
-        return Ok(&probed[best].0);
+        let Some(best) = best else {
+            bail!("{none}; pass --url URL");
+        };
+        return Ok(Active::Listed(&probed[best].0));
     }
-    Ok(&probed[ranking.order[ask.select("Active RPC", &items, 0)?]].0)
+    if best.is_none() {
+        eprintln!("{}", ui::warn(&none));
+        return enter_url(ask);
+    }
+    items.push("Enter a URL…".to_string());
+    let pick = ask.select("Active RPC", &items, 0)?;
+    match ranking.order.get(pick) {
+        Some(&i) => Ok(Active::Listed(&probed[i].0)),
+        None => enter_url(ask),
+    }
+}
+
+/// A URL the user types; an empty answer cancels.
+fn enter_url<'a>(ask: &mut dyn Ask) -> Result<Active<'a>> {
+    match ask.text("RPC URL", None)?.trim() {
+        "" => Err(ui::cancelled()),
+        url => Ok(Active::Entered(url.to_string())),
+    }
 }
 
 pub fn rm(args: &RmArgs) -> Result<i32> {
@@ -397,4 +444,75 @@ fn at_labels(labels: &[String]) -> String {
         .map(|l| format!("@{l}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prompt::script::{Answer, Script};
+    use chainz_rpc::RpcError;
+    use std::time::Duration;
+
+    fn probed(answered: bool) -> Vec<(String, ProbeResult)> {
+        let result = |ms, ok: bool| ProbeResult {
+            latency: Duration::from_millis(ms),
+            head: ok.then_some(1),
+            error: (!ok).then_some(RpcError::Connect),
+        };
+        vec![
+            ("https://slow.example".to_string(), result(90, answered)),
+            ("https://fast.example".to_string(), result(10, answered)),
+        ]
+    }
+
+    #[test]
+    fn the_picker_ranks_the_public_rpcs_and_offers_a_url_of_your_own() {
+        let probed = probed(true);
+        let mut script = Script::new([Answer::Enter]);
+        assert_eq!(
+            choose_active(&probed, "Ethereum", &mut script).unwrap(),
+            Active::Listed("https://fast.example")
+        );
+        let mut script = Script::new([Answer::Pick(2), Answer::Text(" https://my.rpc/key ")]);
+        assert_eq!(
+            choose_active(&probed, "Ethereum", &mut script).unwrap(),
+            Active::Entered("https://my.rpc/key".to_string())
+        );
+        assert_eq!(script.asked, ["Active RPC", "RPC URL"]);
+    }
+
+    #[test]
+    fn with_no_public_rpc_to_pick_a_terminal_asks_for_a_url() {
+        for probed in [probed(false), Vec::new()] {
+            let mut script = Script::new([Answer::Text("https://my.rpc")]);
+            assert_eq!(
+                choose_active(&probed, "Ethereum", &mut script).unwrap(),
+                Active::Entered("https://my.rpc".to_string())
+            );
+            assert_eq!(script.asked, ["RPC URL"]);
+        }
+        let mut script = Script::new([Answer::Text("  ")]);
+        let err = choose_active(&probed(false), "Ethereum", &mut script).unwrap_err();
+        assert!(ui::is_cancelled(&err));
+    }
+
+    #[test]
+    fn off_a_terminal_the_fastest_answer_wins_or_it_says_to_pass_url() {
+        let probed = probed(true);
+        assert_eq!(
+            choose_active(&probed, "Ethereum", &mut Script::off_tty()).unwrap(),
+            Active::Listed("https://fast.example")
+        );
+        let err = choose_active(&self::probed(false), "Ethereum", &mut Script::off_tty())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "no public RPC for Ethereum answered; pass --url URL");
+        let err = choose_active(&[], "Ethereum", &mut Script::off_tty())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            err,
+            "chainlist lists no public HTTP RPC for Ethereum; pass --url URL"
+        );
+    }
 }
