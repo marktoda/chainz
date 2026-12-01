@@ -233,6 +233,16 @@ pub struct Exports {
 }
 
 impl Exports {
+    /// What `chainz env` unsets in the user's own shell: [`Self::unset`]
+    /// but `RAW_PRIVATE_KEY`, since a key the user exported there is
+    /// theirs. A child `exec` starts never inherits one.
+    pub fn shell_unset(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.unset
+            .iter()
+            .copied()
+            .filter(|name| *name != RAW_PRIVATE_KEY)
+    }
+
     /// Remove every contract variable from `command`, then set these.
     fn apply(&self, command: &mut std::process::Command) {
         for name in CONTRACT_VARS {

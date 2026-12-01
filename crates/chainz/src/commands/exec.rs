@@ -10,7 +10,6 @@ use crate::ui;
 use anyhow::Result;
 use chainz_core::Chainz;
 use chainz_core::context::{self, Context, ExecOptions, ExpandedArg, Exports};
-use chainz_core::contract::RAW_PRIVATE_KEY;
 use chainz_core::runtime::Runtime;
 use chainz_core::signer::SystemKeyBackend;
 
@@ -259,8 +258,7 @@ pub fn env(args: &EnvArgs) -> Result<i32> {
             },
         );
     let mut out = String::new();
-    // A key the user exported themselves is theirs: `env` never unsets it.
-    for name in exports.unset.iter().filter(|n| **n != RAW_PRIVATE_KEY) {
+    for name in exports.shell_unset() {
         out.push_str(&match kind {
             ShellKind::Fish => format!("set -e {name};\n"),
             _ => format!("unset {name};\n"),
