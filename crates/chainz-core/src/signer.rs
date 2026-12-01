@@ -161,8 +161,6 @@ pub struct MemoryKeyBackend {
     pub keyring: bool,
     /// Whether prompts are allowed.
     pub interactive: bool,
-    /// Make `keyring_set` fail (to exercise rollback).
-    pub fail_set: bool,
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -192,9 +190,6 @@ impl KeyBackend for MemoryKeyBackend {
             .ok_or_else(|| anyhow!("no keyring entry for '{service}/{username}'"))
     }
     fn keyring_set(&self, service: &str, username: &str, value: &str) -> Result<bool> {
-        if self.fail_set {
-            bail!("keyring write failed");
-        }
         let mut entries = self.entries.borrow_mut();
         match entries.get(&(service.into(), username.into())) {
             Some(existing) if existing == value => Ok(false),

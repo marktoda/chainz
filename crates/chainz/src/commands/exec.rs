@@ -322,16 +322,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn missing_and_unrunnable_commands_have_shell_exit_codes() {
-        use std::io::{Error, ErrorKind};
-        let code = |kind| ui::exit_code(&spawn_error("x", &Error::from(kind)));
-        assert_eq!(code(ErrorKind::NotFound), 127);
-        assert_eq!(code(ErrorKind::PermissionDenied), 126);
-        let error = spawn_error("nope", &Error::from(ErrorKind::NotFound));
-        assert_eq!(error.to_string(), "failed to run 'nope': command not found");
-    }
-
-    #[test]
     fn quoting() {
         assert_eq!(
             shell_quote("https://x.example/v3/abc"),

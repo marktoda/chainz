@@ -200,12 +200,6 @@ impl EnvVar {
         &self.value
     }
 
-    /// Whether the value may hold a secret (shown redacted).
-    #[cfg(test)]
-    pub(crate) fn is_secret(&self) -> bool {
-        self.shown != Shown::Plain
-    }
-
     /// The value as `--explain` prints it.
     pub fn display(&self) -> String {
         match self.shown {

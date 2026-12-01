@@ -349,16 +349,7 @@ mod tests {
             assert_eq!(ui::exit_code(&err), 2, "a usage error");
             err.to_string().lines().next().unwrap().to_string()
         };
-        let both = err(&args(false, false), "base, op");
-        assert!(
-            both.ends_with("; pass --unassign --yes to confirm"),
-            "{both}"
-        );
-        assert!(
-            both.contains("unassigns it from base, op and deletes its key in secrets.toml"),
-            "{both}"
-        );
-        assert!(err(&args(true, false), "base").ends_with("; pass --yes to confirm"));
+        // Neither flag, and --unassign alone: the e2e signer rm test.
         assert!(err(&args(false, true), "base").ends_with("; pass --unassign to confirm"));
         assert!(err(&args(false, false), "").ends_with("; pass --yes to confirm"));
         let ok = |args: &SignerRmArgs, users: &str| {

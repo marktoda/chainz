@@ -11,7 +11,7 @@ api = "https://api.etherscan.io/v2/api?chainid=${CHAIN_ID}"
 key = "${CTX_TEST_ETHERSCAN}"
 
 [explorers.blockscout]
-api = "https://explorer.example/api"
+api = "https://explorer.example/api?apikey=v3rifier"
 key = "bs-literal"
 
 [explorers.unset]
@@ -104,7 +104,10 @@ fn etherscan_chain_env_table() {
 fn non_etherscan_explorer_and_keystore() {
     let f = fixture();
     let env = env_map(&ctx(&f, "celo", &ExecOptions::default()).unwrap());
-    assert_eq!(env["VERIFIER_URL"], "https://explorer.example/api");
+    assert_eq!(
+        env["VERIFIER_URL"],
+        "https://explorer.example/api?apikey=v3rifier"
+    );
     assert_eq!(env["VERIFIER_API_KEY"], "bs-literal");
     assert_eq!(env["ETHERSCAN_API_KEY"], "bs-literal");
     assert_eq!(env["ETH_KEYSTORE"], "/keys/deployer");
@@ -391,7 +394,7 @@ fn qualified_tokens_build_only_what_they_use() {
         out,
         [
             "https://celo.example",
-            "https://explorer.example/api",
+            "https://explorer.example/api?apikey=v3rifier",
             "bs-literal"
         ]
     );
@@ -452,7 +455,7 @@ fn env_var_debug_redacts_urls() {
         .unwrap()
         .set;
     let verifier = env.iter().find(|e| e.name == "VERIFIER_URL").unwrap();
-    assert!(verifier.is_secret());
+    assert!(!verifier.display().contains("v3rifier"), "{verifier:?}");
 }
 
 #[test]

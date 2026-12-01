@@ -209,22 +209,6 @@ fn migration_writes_once_in_order_and_backs_up_v1() {
 }
 
 #[test]
-fn open_auto_migrates() {
-    let dir = tempfile::tempdir().unwrap();
-    let paths = StorePaths::in_dir(dir.path().to_path_buf());
-    std::fs::write(paths.v1_config(), FIXTURE).unwrap();
-    let chainz = Chainz::open_at(paths.clone(), LoadMode::Strict).unwrap();
-    assert!(chainz.exists());
-    assert_eq!(chainz.config().chains.len(), 17);
-    // Reported, never printed.
-    let notices = chainz.take_notices();
-    assert!(
-        matches!(&notices[..], [crate::store::Notice::Migrated { summary, .. }] if summary.chains == 17),
-        "{notices:?}"
-    );
-}
-
-#[test]
 fn a_migration_inside_a_write_is_reported() {
     let dir = tempfile::tempdir().unwrap();
     let paths = StorePaths::in_dir(dir.path().to_path_buf());

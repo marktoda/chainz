@@ -3,8 +3,10 @@
 
 use crate::common::*;
 
+/// The first run's summary and files are pinned in `golden.rs`; the backup
+/// and the write-once rule in chainz-core's migrate tests.
 #[test]
-fn a_v1_config_is_migrated_once_and_backed_up() {
+fn a_v1_config_is_migrated_only_once() {
     let sb = Sandbox::new();
     fs::create_dir_all(sb.dir()).unwrap();
     fs::write(sb.dir().join("config.json"), v1_fixture()).unwrap();
@@ -13,9 +15,6 @@ fn a_v1_config_is_migrated_once_and_backed_up() {
         .assert()
         .success()
         .stderr(predicate::str::contains("migrated 17 chains"));
-    assert!(sb.config_path().exists());
-    assert!(sb.dir().join("config.v1.json.bak").exists());
-    assert!(!sb.dir().join("config.json").exists());
     // Second run: nothing to migrate, no notice.
     sb.cmd()
         .arg("ls")

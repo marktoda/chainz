@@ -56,21 +56,15 @@ async fn forwards_only_tokened_loopback_json_posts() {
     .await;
     assert_eq!(ok.status, 200);
 
+    // The full matrix is the gateway's auth test (both share one guard);
+    // here, that this proxy has its own token and is guarded at all.
     let wrong = format!("/{}", "0".repeat(64));
     type Case<'a> = (&'a str, &'a str, Vec<(&'a str, &'a str)>, u16);
     let cases: Vec<Case> = vec![
         ("POST", &wrong, vec![("Host", &host), json_type], 403),
-        ("POST", "/", vec![("Host", &host), json_type], 403),
         ("POST", path, vec![("Host", "evil.example"), json_type], 403),
         ("POST", path, vec![("Host", "[::1]"), json_type], 403),
-        ("POST", path, vec![json_type], 403),
         ("GET", path, vec![("Host", &host)], 405),
-        (
-            "POST",
-            path,
-            vec![("Host", &host), ("Content-Type", "text/plain")],
-            415,
-        ),
     ];
     for (method, path, headers, expected) in &cases {
         let reply = http(addr.port, method, path, headers, BODY).await;
