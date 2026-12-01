@@ -8,7 +8,7 @@ use crate::cli::{
 use crate::load::open;
 use crate::select::{Missing, NAME_A_CHAIN, chosen, select_target};
 use crate::{ui, view};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use chainz_core::addrbook::{self, Labeler};
 use chainz_core::broadcast::{self, Action, Planned};
 use chainz_core::labels::{
@@ -50,13 +50,6 @@ fn scope_label(config: &Config, scope: LabelScope) -> String {
     }
 }
 
-/// The chain ID labels resolve on for a chain reference.
-fn chain_id(config: &Config, target: &ChainRef) -> Result<u64> {
-    target
-        .chain_id(config)
-        .ok_or_else(|| anyhow!("chain '{}' is not configured", target.name()))
-}
-
 fn add(args: &LabelAddArgs) -> Result<i32> {
     let mut chainz = open()?;
     let name = names::label_name(&args.name);
@@ -71,29 +64,21 @@ fn add(args: &LabelAddArgs) -> Result<i32> {
             command: &["label", "add"],
             off_tty: &off_tty,
         };
-        match select_target(
+        let target = select_target(
             &chainz,
             &Runtime::resolve()?,
             args.chain.as_deref(),
             &mut crate::prompt::Tty,
             &missing,
-        )? {
-            ChainRef::Configured(name) => name,
-            // A fork has no config entry; its labels are its parent's.
-            ChainRef::Fork(fork) => {
-                if !chainz.config().chains.contains_key(&fork.parent) {
-                    bail!(
-                        "fork '{}' has no configured parent chain to label",
-                        fork.name
-                    );
-                }
-                eprintln!(
-                    "chainz: labelling '{}', the parent of fork '{}'",
-                    fork.parent, fork.name
-                );
-                fork.parent
-            }
+        )?;
+        let (scope, _) = target.label_chain(chainz.config())?;
+        if let ChainRef::Fork(fork) = &target {
+            eprintln!(
+                "chainz: labelling '{scope}', the parent of fork '{}'",
+                fork.name
+            );
         }
+        scope.to_string()
     };
     let on = scope_phrase(&scope);
     // Core refuses a label that holds another address here, under the
@@ -164,7 +149,7 @@ fn ls(args: &LabelLsArgs) -> Result<i32> {
         Some(query) => {
             let target = resolve::resolve(config, Some(&Runtime::resolve()?), query)?;
             index
-                .labels_on(chain_id(config, &target)?)
+                .labels_on(target.label_chain(config)?.1)
                 .into_iter()
                 .filter(|l| builtin || l.source != LabelSource::Token)
                 .map(|l| Row::new(config, l, false))
@@ -512,7 +497,7 @@ fn filter(args: &LabelArgs) -> Result<i32> {
     let config = chainz.config();
     let runtime = Runtime::resolve()?;
     let labeler = match chosen(&chainz, &runtime, args.chain.as_deref())? {
-        Some(target) => Labeler::for_chain(config, chain_id(config, &target)?),
+        Some(target) => Labeler::for_chain(config, target.label_chain(config)?.1),
         None => Labeler::any_chain(config),
     };
     // A reader that went away (`… | chainz label | head`) is not an

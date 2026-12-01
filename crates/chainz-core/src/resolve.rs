@@ -28,12 +28,30 @@ pub enum ChainRef {
 }
 
 impl ChainRef {
-    /// The chain ID labels and tools use: the fork's, or the configured
-    /// chain's (`None` if `config` no longer has it).
-    pub fn chain_id(&self, config: &Config) -> Option<u64> {
+    /// The configured chain behind the reference: itself, or a fork's
+    /// parent.
+    pub fn configured_name(&self) -> &str {
         match self {
-            ChainRef::Configured(name) => config.chains.get(name).map(|c| c.id),
-            ChainRef::Fork(fork) => Some(fork.chain_id),
+            ChainRef::Configured(name) => name,
+            ChainRef::Fork(fork) => &fork.parent,
+        }
+    }
+
+    /// The configured chain whose labels apply, by name and chain ID: the
+    /// chain itself, or a fork's parent, since a fork runs its parent's
+    /// state (even under its own `--chain-id`). An error when `config` no
+    /// longer has it.
+    pub fn label_chain<'c>(&self, config: &'c Config) -> Result<(&'c str, u64)> {
+        let name = self.configured_name();
+        match config.chains.get_key_value(name) {
+            Some((name, chain)) => Ok((name, chain.id)),
+            None => match self {
+                ChainRef::Configured(_) => bail!("chain '{name}' is not configured"),
+                ChainRef::Fork(fork) => bail!(
+                    "fork '{}' has no configured parent chain ('{name}')",
+                    fork.name
+                ),
+            },
         }
     }
 

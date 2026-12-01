@@ -94,6 +94,9 @@ pub struct Context {
     /// `CHAINZ_CHAIN`: short name, or fork name.
     chain: String,
     chain_id: u64,
+    /// The chain ID `@label`s resolve on: the configured chain's, also for
+    /// a fork (see [`ChainRef::label_chain`]).
+    labels_on: u64,
     /// The fork, when the chain is a live fork.
     fork: Option<ForkRecord>,
     /// Where the RPC requests go (a fork's anvil, the gateway or the
@@ -272,6 +275,7 @@ pub fn build(
     Ok(Context {
         chain: name.to_string(),
         chain_id: fork.as_ref().map_or(chain.id, |f| f.chain_id),
+        labels_on: chain.id,
         fork,
         rpc,
         signer,
@@ -535,6 +539,7 @@ struct Other {
     target: ChainRef,
     chain: String,
     chain_id: u64,
+    labels_on: u64,
     signer: Option<SignerContext>,
     rpc: OnceCell<Route>,
     explorer: OnceCell<Option<ExplorerContext>>,
@@ -561,6 +566,13 @@ impl<'s> Scope<'s> {
         match self {
             Scope::Own(ctx) => ctx.chain_id,
             Scope::Other(other) => other.chain_id,
+        }
+    }
+
+    fn labels_on(self) -> u64 {
+        match self {
+            Scope::Own(ctx) => ctx.labels_on,
+            Scope::Other(other) => other.labels_on,
         }
     }
 
@@ -697,6 +709,7 @@ impl<'a> Expander<'a> {
         let other = Rc::new(Other {
             chain: key.clone(),
             chain_id: fork.as_ref().map_or(chain.id, |f| f.chain_id),
+            labels_on: chain.id,
             signer: signer_context(config, chain.signer.as_deref())?,
             rpc: OnceCell::new(),
             explorer: OnceCell::new(),
@@ -791,7 +804,7 @@ impl<'a> Expander<'a> {
     }
 
     fn label_value(&self, scope: Scope<'_>, name: &str) -> Result<ExpandedArg> {
-        let (chain, chain_id) = (scope.chain(), scope.chain_id());
+        let (chain, chain_id) = (scope.chain(), scope.labels_on());
         match self.labels().resolve(name, chain_id) {
             Ok(label) => Ok(ExpandedArg::public(label.address.to_string())),
             Err(LabelError::NotOnChain { name, .. }) => {

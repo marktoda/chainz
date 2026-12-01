@@ -268,6 +268,22 @@ fn expand(f: &TempStore, chain: &str, args: &[&str]) -> Result<Vec<String>> {
 }
 
 #[test]
+fn a_fork_with_its_own_chain_id_uses_its_parents_labels() {
+    let f = fixture();
+    let claim = f.runtime.claim_fork("celo-dev").unwrap().unwrap();
+    let mut record = ForkRecord::sample("celo-dev", "celo", 8603);
+    record.chain_id = 31337;
+    claim.register(&record).unwrap();
+    let out = expand(&f, "celo-dev", &["@myrouter", "@chainid"]).unwrap();
+    assert_eq!(out, ["0x6813Eb9362372EEF6200f3b1dbC3f819671cBA69", "31337"]);
+    let target = resolve::resolve(f.chainz.config(), Some(&f.runtime), "celo-dev").unwrap();
+    assert_eq!(
+        target.label_chain(f.chainz.config()).unwrap(),
+        ("celo", 42220)
+    );
+}
+
+#[test]
 fn tokens_expand_with_qualifiers_labels_and_signers() {
     let f = fixture();
     let out = expand(
