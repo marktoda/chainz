@@ -54,6 +54,10 @@ pub struct TrafficTotals {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct TrafficWindow {
     pub window_secs: u64,
+    /// Whether it is the gateway's short window, the one the Traffic tab
+    /// shows.
+    #[serde(skip)]
+    pub short: bool,
     /// The gateway's totals for the window. The rows can't stand in for
     /// them: they miss requests the rate limiter turned away.
     #[serde(flatten)]

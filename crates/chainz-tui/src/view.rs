@@ -5,7 +5,6 @@
 
 use chainz_core::labels::NATIVE_DECIMALS;
 use chainz_rpc::HealthSample;
-use chainz_rpc::control::Window;
 
 use crate::model::{
     ChainState, EndpointState, EndpointStatus, Holding, State, Status, TrafficSnapshot,
@@ -222,8 +221,5 @@ pub fn balance_rows<'a>(
 
 /// The window the Traffic tab shows: the gateway's short one.
 pub fn traffic_window(traffic: &TrafficSnapshot) -> Option<&TrafficWindow> {
-    traffic
-        .windows
-        .iter()
-        .find(|w| w.window_secs == Window::Short.secs())
+    traffic.windows.iter().find(|w| w.short)
 }

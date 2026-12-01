@@ -80,7 +80,11 @@ fn probe(
 ) -> Probed {
     let plan = fixture_plan();
     let planned = plan.chain(chain).unwrap().endpoints.iter();
-    let url = &planned.into_iter().find(|e| e.info.name == endpoint).unwrap().config_url;
+    let url = &planned
+        .into_iter()
+        .find(|e| e.info.name == endpoint)
+        .unwrap()
+        .config_url;
     Probed {
         endpoint: endpoint.into(),
         url: url.clone(),
@@ -126,7 +130,13 @@ pub(crate) fn fixture() -> State {
                     None,
                     Some((ErrorClass::RateLimited, "rate limited (retry after 30s)")),
                 ),
-                probe(("eth", "quiknode"), NOW - 3_000, 1_240, Some(23_481_219), None),
+                probe(
+                    ("eth", "quiknode"),
+                    NOW - 3_000,
+                    1_240,
+                    Some(23_481_219),
+                    None,
+                ),
             ],
         },
         head("eth", 23_481_220, 4, 12.0, 410_000_000, 48),
@@ -141,7 +151,13 @@ pub(crate) fn fixture() -> State {
             chain: "uni".into(),
             source: Source::named("uni"),
             at_ms: NOW - 9_000,
-            results: vec![probe(("uni", "infura"), NOW - 9_000, 55, Some(31_770_016), None)],
+            results: vec![probe(
+                ("uni", "infura"),
+                NOW - 9_000,
+                55,
+                Some(31_770_016),
+                None,
+            )],
         },
         head("uni", 31_770_013, 0, 1.0, 400, 55),
         // zora: answering, slowly.
@@ -726,6 +742,10 @@ fn colours_carry_meaning_and_no_color_removes_them() {
     assert_eq!(at(6, "slow").fg, Color::Yellow);
     assert_eq!(at(7, "down timeout").fg, Color::Red);
     assert_eq!(at(7, "×").fg, Color::Red);
+    // A status is the same colour in the tally as in its cell.
+    assert_eq!(at(1, "2 ok").fg, at(3, "ok").fg);
+    let status = (0..110).rev().find(|&x| buf[(x, 8)].symbol() == "…").unwrap();
+    assert_eq!(at(1, "1 pending").fg, buf[(status, 8)].fg);
     // The selected row is highlighted across its whole width.
     assert_eq!(at(3, "▸").fg, Color::Cyan);
     assert!((0..110).all(|x| buf[(x, 3)].bg == Color::Indexed(237)));

@@ -13,15 +13,26 @@ use crate::fmt;
 use crate::model::{Status, StatusKind};
 use crate::view::{self, ChainRow};
 
+/// The colour of a status, in its cell and in the tally.
+fn kind_style(kind: StatusKind, t: Theme) -> Style {
+    match kind {
+        StatusKind::Ok => t.ok(),
+        StatusKind::Lag => t.lag(),
+        StatusKind::Slow => t.warn(),
+        StatusKind::Down => t.bad(),
+        StatusKind::Pending => t.faint(),
+    }
+}
+
 pub(super) fn status_cell(status: Status, t: Theme) -> Cell {
     let word = status.word();
-    match status {
-        Status::Pending => Cell::new("…", t.faint()),
-        Status::Ok => Cell::new(word, t.ok()),
-        Status::Lag(n) => Cell::new(format!("{word} {}", core_fmt::group(n)), t.lag()),
-        Status::Slow => Cell::new(word, t.warn()),
-        Status::Down(class) => Cell::new(format!("{word} {class}"), t.bad()),
-    }
+    let text = match status {
+        Status::Pending => "…".to_string(),
+        Status::Lag(n) => format!("{word} {}", core_fmt::group(n)),
+        Status::Down(class) => format!("{word} {class}"),
+        Status::Ok | Status::Slow => word.to_string(),
+    };
+    Cell::new(text, kind_style(status.kind(), t))
 }
 
 fn spark_cell(samples: &[Option<u32>], t: Theme) -> Cell {
@@ -115,16 +126,10 @@ pub(crate) fn body(ctx: Ctx) -> Body {
         t.dim(),
     )]];
     for kind in StatusKind::ALL {
-        let style = match kind {
-            StatusKind::Ok => t.ok(),
-            StatusKind::Lag => t.lag(),
-            StatusKind::Slow => t.warn(),
-            StatusKind::Down => t.bad(),
-            StatusKind::Pending => t.dim(),
-        };
         let n = rows.iter().filter(|r| r.status.kind() == kind).count();
         if n > 0 {
-            parts.push(vec![Span::styled(format!("{n} {}", kind.word()), style)]);
+            let tally = format!("{n} {}", kind.word());
+            parts.push(vec![Span::styled(tally, kind_style(kind, t))]);
         }
     }
     if !ctx.app.filter.is_empty() {

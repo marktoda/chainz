@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use chainz_rpc::control::{
     Backlog, ControlClient, EventsOptions, MetricsRow, MetricsSnapshot, MetricsTotals,
-    MetricsWindow, RecordStatus, RequestRecord, Status,
+    MetricsWindow, RecordStatus, RequestRecord, Status, Window,
 };
 use tokio::sync::mpsc;
 
@@ -151,6 +151,7 @@ fn totals(t: MetricsTotals) -> TrafficTotals {
 fn window(w: MetricsWindow) -> TrafficWindow {
     let mut out = TrafficWindow {
         window_secs: w.window_secs,
+        short: w.window_secs == Window::Short.secs(),
         totals: totals(w.totals),
         ..TrafficWindow::default()
     };
