@@ -50,12 +50,7 @@ pub(super) fn chains(chainz: &Chainz, args: &ExecArgs) -> Result<Option<Vec<Stri
     if !query.contains(',') {
         return Ok(None);
     }
-    let is_alias = config
-        .chains
-        .values()
-        .flat_map(|c| &c.aliases)
-        .any(|alias| alias.eq_ignore_ascii_case(query));
-    if is_alias {
+    if chainz_core::resolve::named(config, query).is_some() {
         return Ok(None);
     }
     let names: Vec<String> = query

@@ -127,9 +127,7 @@ enum ChainSource {
 impl ChainSource {
     fn of(args: &AddArgs, ask: &dyn Ask) -> Result<Self> {
         match &args.chain {
-            Some(query) if !args.urls.is_empty() => query
-                .parse()
-                .ok()
+            Some(query) if !args.urls.is_empty() => resolve::parse_chain_id(query)
                 .or_else(|| names::builtin_chain_id(query))
                 .map(|id| ChainSource::Offline { id })
                 .ok_or_else(|| {
@@ -223,8 +221,7 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
     let short = args
         .name
         .clone()
-        .or_else(|| names::short_name(id).map(str::to_string))
-        .or_else(|| found.entry().map(|e| names::slugify(&e.name)))
+        .or_else(|| names::default_chain_name(id, found.entry().map(|e| e.name.as_str())))
         .ok_or_else(|| anyhow!("chain {id} has no built-in short name; pass --name"))?;
     chainz
         .config()
