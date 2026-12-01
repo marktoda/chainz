@@ -175,14 +175,8 @@ impl Endpoint {
     /// doesn't hold compares as written. The one URL-identity rule:
     /// [`Chain::endpoint_at`] and every write go by it.
     pub fn same_url(a: &str, b: &str, vars: &crate::secrets::Vars) -> bool {
-        let expanded = |url: &str| -> String {
-            crate::template::expand(url, |name| {
-                Ok::<_, crate::template::TemplateError>(Some(match vars.get(name) {
-                    Some(value) => std::borrow::Cow::Borrowed(value.as_str()),
-                    None => std::borrow::Cow::Owned(format!("${{{name}}}")),
-                }))
-            })
-            .map_or_else(|_| url.to_string(), std::borrow::Cow::into_owned)
+        let expanded = |url: &str| {
+            crate::template::expand_known(url, |name| vars.get(name).map(|v| v.as_str().into()))
         };
         let (a, b) = (expanded(a), expanded(b));
         a.trim_end_matches('/') == b.trim_end_matches('/')
@@ -252,13 +246,15 @@ impl Explorer {
     pub fn etherscan() -> Self {
         let mut explorer = Self {
             api: format!(
-                "https://api.etherscan.io/v2/api?chainid=${{{}}}",
-                crate::secrets::CHAIN_ID_VAR
+                "https://api.etherscan.io/v2/api?chainid={}",
+                crate::template::reference(crate::secrets::CHAIN_ID_VAR)
             ),
             key: None,
             url: None,
         };
-        explorer.key = Some(format!("${{{}}}", explorer.key_var(Self::ETHERSCAN)));
+        explorer.key = Some(crate::template::reference(
+            &explorer.key_var(Self::ETHERSCAN),
+        ));
         explorer
     }
 
@@ -650,14 +646,7 @@ impl Config {
             chain_id: Some(c.id),
             chain: Some(chain),
         };
-        let base = crate::template::expand(base, |name| {
-            Ok::<_, crate::template::TemplateError>(Some(
-                builtins
-                    .value(name)
-                    .unwrap_or_else(|| format!("${{{name}}}").into()),
-            ))
-        })
-        .map_or_else(|_| base.to_string(), std::borrow::Cow::into_owned);
+        let base = crate::template::expand_known(base, |name| builtins.value(name));
         Some(format!("{}/address/{address}", base.trim_end_matches('/')))
     }
 

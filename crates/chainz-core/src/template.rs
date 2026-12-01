@@ -147,6 +147,24 @@ where
     Ok(Cow::Owned(out))
 }
 
+/// `${name}`: how a value refers to variable `name`.
+pub(crate) fn reference(name: &str) -> String {
+    format!("${{{name}}}")
+}
+
+/// Expand the `${NAME}`s `lookup` knows and leave every other reference as
+/// written; malformed text comes back unchanged. For comparing and showing
+/// values, never for what is sent.
+pub(crate) fn expand_known<'v>(
+    input: &str,
+    mut lookup: impl FnMut(&str) -> Option<Cow<'v, str>>,
+) -> String {
+    expand(input, |name| {
+        Ok::<_, TemplateError>(Some(lookup(name).unwrap_or_else(|| reference(name).into())))
+    })
+    .map_or_else(|_| input.to_string(), Cow::into_owned)
+}
+
 /// Rename variable references in one pass: every `${OLD}` whose name is a
 /// key of `renames` becomes `${NEW}`; a new name is never renamed again.
 /// Everything else, malformed templates included, is copied unchanged.

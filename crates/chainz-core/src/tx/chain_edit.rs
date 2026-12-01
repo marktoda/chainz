@@ -582,7 +582,7 @@ impl Tx {
         let var = explorer.key_var(&explorer_name);
         let held = self.secrets()?.vars.get(&var).map(|v| v == key);
         self.set_var(&var, key)?;
-        let reference = format!("${{{var}}}");
+        let reference = crate::template::reference(&var);
         let referenced = explorer.key.as_deref() == Some(&reference);
         if !referenced {
             explorer.key = Some(reference);

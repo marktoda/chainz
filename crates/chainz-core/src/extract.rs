@@ -211,7 +211,7 @@ pub(crate) fn extract_endpoint(
     let mut moved = Vec::new();
     if let Some((before, after, base, key)) = crate::urls::known_key(&endpoint.url) {
         let var = vars.intern(base, key);
-        endpoint.url = format!("{before}${{{var}}}{after}");
+        endpoint.url = format!("{before}{}{after}", crate::template::reference(&var));
         moved.push(Moved {
             location: Location::Url {
                 chain: chain.to_string(),
@@ -226,7 +226,7 @@ pub(crate) fn extract_endpoint(
         }
         let var = vars.intern(&var_base(&[endpoint_name, header]), value);
         value.zeroize();
-        *value = format!("${{{var}}}");
+        *value = crate::template::reference(&var);
         moved.push(Moved {
             location: Location::Header {
                 chain: chain.to_string(),
@@ -254,7 +254,7 @@ pub(crate) fn extract_explorer_key(
     let var = vars.intern(&explorer.key_var(name), explorer.key.as_deref()?);
     if let Some(key) = explorer.key.as_mut() {
         key.zeroize();
-        *key = format!("${{{var}}}");
+        *key = crate::template::reference(&var);
     }
     Some(var)
 }

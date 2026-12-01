@@ -215,9 +215,9 @@ fn normalize_explorer_api(url: &str, chain_id: u64) -> String {
     match url.find(&needle) {
         Some(i) if !url[i + needle.len()..].starts_with(|c: char| c.is_ascii_digit()) => {
             format!(
-                "{}chainid=${{{}}}{}",
+                "{}chainid={}{}",
                 &url[..i],
-                crate::secrets::CHAIN_ID_VAR,
+                crate::template::reference(crate::secrets::CHAIN_ID_VAR),
                 &url[i + needle.len()..]
             )
         }
@@ -718,7 +718,7 @@ fn migrate_endpoints(
                 summary.attention.push(format!(
                     "{at} had a malformed ${{…}}; its whole value moved to ${{{var}}}"
                 ));
-                value = format!("${{{var}}}");
+                value = crate::template::reference(&var);
             }
             if !extract::is_literal(&value) && value.contains(['\r', '\n']) {
                 summary.attention.push(format!(
