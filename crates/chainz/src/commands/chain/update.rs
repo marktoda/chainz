@@ -4,7 +4,7 @@
 
 use crate::cli::{UpdateArgs, usage_error};
 use crate::load::open;
-use crate::prompt::{Ask, Esc, SecretInput, StdinTrim, Tty, UrlPick, pick_or_url};
+use crate::prompt::{Ask, Esc, SecretInput, StdinTrim, UrlPick, pick_or_url};
 use crate::select::pick_chain;
 use crate::{ui, view};
 use anyhow::Result;
@@ -15,7 +15,7 @@ use chainz_core::tx::{ChainEdit, EditReport};
 use zeroize::Zeroizing;
 
 /// `update`.
-pub fn update(args: &UpdateArgs) -> Result<i32> {
+pub fn update(args: &UpdateArgs, ask: &mut dyn Ask) -> Result<i32> {
     let command: &[&str] = &["update"];
     let mut chainz = open()?;
     // Usage and the chain first: stdin is read only for a valid command.
@@ -26,7 +26,7 @@ pub fn update(args: &UpdateArgs) -> Result<i32> {
         .collect::<Result<_>>()?;
     let mut flags = build_edit(args, headers);
     let menu_wanted = flags.is_empty() && !args.api_key_stdin && args.api_key.is_none();
-    if !Tty.is_interactive() && (args.chain.is_none() || menu_wanted) {
+    if !ask.is_interactive() && (args.chain.is_none() || menu_wanted) {
         return Err(usage_error(
             command,
             "off a terminal, name a chain and at least one change (on a terminal, no flags open a menu)",
@@ -36,11 +36,11 @@ pub fn update(args: &UpdateArgs) -> Result<i32> {
         Some(query) => resolve::configured(chainz.config(), query, Policy::Prefix)?
             .0
             .to_string(),
-        None => pick_chain(&chainz, &mut Tty, "Chain to change")?,
+        None => pick_chain(&chainz, ask, "Chain to change")?,
     };
     flags.api_key = api_key(args)?;
     let edit = if menu_wanted {
-        menu(&mut Tty, chainz.config(), &chainz.secrets()?.vars, &name)?
+        menu(ask, chainz.config(), &chainz.secrets()?.vars, &name)?
     } else {
         flags
     };

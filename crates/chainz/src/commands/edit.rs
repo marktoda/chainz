@@ -3,12 +3,12 @@
 
 use crate::cli::EditArgs;
 use crate::load::open_lenient;
-use crate::prompt::{Ask, Tty};
+use crate::prompt::Ask;
 use crate::ui;
 use anyhow::{Context, Result, bail};
 use chainz_core::resolve::{self, Policy};
 
-pub fn run(args: &EditArgs) -> Result<i32> {
+pub fn run(args: &EditArgs, ask: &mut dyn Ask) -> Result<i32> {
     if args.path {
         println!("{}", chainz_core::StorePaths::resolve()?.config().display());
         return Ok(0);
@@ -19,8 +19,10 @@ pub fn run(args: &EditArgs) -> Result<i32> {
     let saved = match &args.chain {
         None => {
             let original = chainz.config_text()?;
-            edit_until_saved(&original, |edited| chainz.replace_text(&original, edited))?
-                .then(|| format!("Saved {}", chainz.paths().config().display()))
+            edit_until_saved(ask, &original, |edited| {
+                chainz.replace_text(&original, edited)
+            })?
+            .then(|| format!("Saved {}", chainz.paths().config().display()))
         }
         Some(query) => {
             let name = resolve::configured(chainz.config(), query, Policy::Prefix)?
@@ -28,7 +30,7 @@ pub fn run(args: &EditArgs) -> Result<i32> {
                 .to_string();
             let snippet = chainz.chain_snippet(&name)?;
             let mut changes = Vec::new();
-            edit_until_saved(&snippet.text, |edited| {
+            edit_until_saved(ask, &snippet.text, |edited| {
                 changes = chainz.replace_chain_snippet(&snippet, edited)?;
                 Ok(())
             })?
@@ -70,7 +72,11 @@ fn edit_text(text: &str, suffix: &str) -> Result<String> {
 /// Edit `text` as TOML in `$EDITOR` until `save` accepts it. On a TTY a
 /// rejected edit is shown and the user may edit again (from their edit);
 /// off a TTY the error is returned. `Ok(false)` when nothing changed.
-fn edit_until_saved(text: &str, mut save: impl FnMut(&str) -> Result<()>) -> Result<bool> {
+fn edit_until_saved(
+    ask: &mut dyn Ask,
+    text: &str,
+    mut save: impl FnMut(&str) -> Result<()>,
+) -> Result<bool> {
     let mut current = text.to_string();
     loop {
         let edited = edit_text(&current, ".toml")?;
@@ -79,9 +85,9 @@ fn edit_until_saved(text: &str, mut save: impl FnMut(&str) -> Result<()>) -> Res
         }
         match save(&edited) {
             Ok(()) => return Ok(true),
-            Err(e) if Tty.is_interactive() => {
+            Err(e) if ask.is_interactive() => {
                 eprintln!("{}", ui::ERR.fail(&format!("{e:#}")));
-                if !Tty.confirm("Edit again?", true)? {
+                if !ask.confirm("Edit again?", true)? {
                     return Err(ui::cancelled());
                 }
                 current = edited;
