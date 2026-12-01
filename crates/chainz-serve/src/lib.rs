@@ -58,6 +58,10 @@ impl Notice {
             Notice::Info(text) | Notice::Warning(text) => text,
         }
     }
+    /// Whether it says what happened rather than a problem.
+    pub fn is_info(&self) -> bool {
+        matches!(self, Notice::Info(_))
+    }
 }
 
 /// What [`run`] reports to its caller, which presents it.

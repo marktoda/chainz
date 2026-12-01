@@ -161,13 +161,10 @@ impl Shared {
         match loaded {
             Ok(snapshot) => {
                 let chains = snapshot.chains.len();
-                for report in &snapshot.reports {
-                    self.notice(Notice::Info(report.clone()));
-                }
-                // Only what this reload newly broke.
-                for warning in &snapshot.warnings {
-                    if !previous.warnings.contains(warning) {
-                        self.notice(Notice::Warning(warning.clone()));
+                // Every report, but only the warnings this reload newly broke.
+                for notice in &snapshot.notices {
+                    if notice.is_info() || !previous.notices.contains(notice) {
+                        self.notice(notice.clone());
                     }
                 }
                 self.router.set_snapshot(snapshot);
@@ -360,9 +357,10 @@ impl Gateway {
     /// migration, unroutable endpoints and other problems.
     pub fn load_notices(&self) -> Vec<Notice> {
         let snapshot = self.shared.router.snapshot();
-        let reports = snapshot.reports.iter().cloned().map(Notice::Info);
-        let warnings = snapshot.warnings.iter().cloned().map(Notice::Warning);
-        reports.chain(warnings).collect()
+        let (mut notices, warnings): (Vec<_>, Vec<_>) =
+            snapshot.notices.iter().cloned().partition(Notice::is_info);
+        notices.extend(warnings);
+        notices
     }
 
     /// Re-read the config now. On error the previous config stays.

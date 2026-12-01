@@ -21,6 +21,7 @@ use chainz_rpc::control::ChainStatus;
 use chainz_rpc::health::FAILOVER_LAG;
 use chainz_rpc::{Capabilities, EndpointId, HealthStore, Target};
 
+use crate::Notice;
 use crate::limiter::AimdLimiter;
 
 /// Probe rounds the high-water mark is taken over. Long enough that one
@@ -330,12 +331,11 @@ pub struct Snapshot {
     index: HashMap<String, usize>,
     /// Reverse labels for the inspector.
     pub labels: LabelIndex,
-    /// Endpoints that can't be routed, as `chain.endpoint: reason`
+    /// What loading had to say: a v1 config's migration (info);
+    /// endpoints that can't be routed, as `chain.endpoint: reason`
     /// (websockets excluded: those are expected), and an unreadable health
-    /// store.
-    pub warnings: Vec<String>,
-    /// What loading did that is worth saying: a v1 config's migration.
-    pub reports: Vec<String>,
+    /// store (warnings).
+    pub notices: Vec<Notice>,
     /// The files as they were just before they were read; the health
     /// stamp moves on when capability tags are re-read.
     stamps: Mutex<Stamps>,
@@ -346,8 +346,7 @@ impl std::fmt::Debug for Snapshot {
         f.debug_struct("Snapshot")
             .field("chains", &self.chains)
             .field("labels", &self.labels)
-            .field("warnings", &self.warnings)
-            .field("reports", &self.reports)
+            .field("notices", &self.notices)
             .field("stamps", &self.stamps())
             .finish_non_exhaustive()
     }
@@ -366,16 +365,19 @@ impl Snapshot {
         let stamps = Stamps::take(paths, state_dir);
         let chainz = Chainz::open_at(paths.clone(), LoadMode::Strict)?;
         let config = chainz.config();
-        let (mut warnings, mut reports) = (Vec::new(), Vec::new());
-        for notice in chainz.take_notices() {
-            match notice.is_warning() {
-                true => warnings.push(notice.to_string()),
-                false => reports.push(notice.to_string()),
-            }
-        }
+        let mut notices: Vec<Notice> = chainz
+            .take_notices()
+            .into_iter()
+            .map(|notice| match notice.is_warning() {
+                true => Notice::Warning(notice.to_string()),
+                false => Notice::Info(notice.to_string()),
+            })
+            .collect();
         let health = state_dir.and_then(|dir| {
             HealthStore::load(dir)
-                .map_err(|e| warnings.push(format!("capability tags unavailable: {e}")))
+                .map_err(|e| {
+                    notices.push(Notice::Warning(format!("capability tags unavailable: {e}")))
+                })
                 .ok()
         });
         let mut chains = Vec::with_capacity(config.chains.len());
@@ -415,7 +417,8 @@ impl Snapshot {
                         })
                         .map_err(|e| {
                             let reason = format!("{e:#}");
-                            warnings.push(format!("{name}.{endpoint_name}: {reason}"));
+                            notices
+                                .push(Notice::Warning(format!("{name}.{endpoint_name}: {reason}")));
                             reason
                         })
                 };
@@ -450,8 +453,7 @@ impl Snapshot {
             index,
             labels: LabelIndex::new(config),
             config: config.clone(),
-            warnings,
-            reports,
+            notices,
             stamps: Mutex::new(stamps),
         })
     }
@@ -539,14 +541,11 @@ rpcs.sock = "ws://127.0.0.1:3"
         let v1 = r#"{"chains": [{"name": "Ethereum", "chain_id": 1, "rpc_urls": ["https://rpc1.example"], "selected_rpc": "https://rpc1.example"}]}"#;
         chainz_os::write_private(&dir.path().join("config.json"), v1.as_bytes()).unwrap();
         let snap = Snapshot::load(&paths, None, None).unwrap();
-        assert!(snap.warnings.is_empty(), "{:?}", snap.warnings);
-        assert_eq!(snap.reports.len(), 1, "{:?}", snap.reports);
-        assert!(snap.reports[0].contains("igrated"), "{:?}", snap.reports);
-        assert!(
-            !snap.reports[0].starts_with("warning"),
-            "{:?}",
-            snap.reports
-        );
+        let [Notice::Info(report)] = snap.notices.as_slice() else {
+            panic!("{:?}", snap.notices);
+        };
+        assert!(report.contains("igrated"), "{report}");
+        assert!(!report.starts_with("warning"), "{report}");
     }
 
     #[test]
@@ -573,7 +572,11 @@ rpcs.sock = "ws://127.0.0.1:3"
         );
         let broken = eth.endpoints["broken"].as_ref().unwrap_err();
         assert!(broken.contains("GATEWAY_TEST_MISSING"), "{broken}");
-        assert_eq!(snap.warnings.len(), 1, "{:?}", snap.warnings);
+        assert!(
+            matches!(snap.notices.as_slice(), [Notice::Warning(_)]),
+            "{:?}",
+            snap.notices
+        );
         let ws = snap.chain("ws-only").unwrap();
         assert!(ws.active.is_err() && ws.pool().is_empty());
         assert!(!format!("{snap:?}").contains("sekrit-key"));
