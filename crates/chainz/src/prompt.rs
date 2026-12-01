@@ -51,7 +51,7 @@ fn theme() -> ColorfulTheme {
     ColorfulTheme {
         defaults_style: plain.clone().dim(),
         prompt_style: plain.clone().bold(),
-        prompt_prefix: mark("◆").cyan(),
+        prompt_prefix: mark(chainz_core::style::MARK).cyan(),
         prompt_suffix: mark("›").dim(),
         success_prefix: mark("✓").green(),
         success_suffix: mark("·").dim(),

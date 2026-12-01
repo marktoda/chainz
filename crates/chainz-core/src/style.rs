@@ -104,7 +104,10 @@ fn nearest_256((r, g, b): Rgb) -> u8 {
 pub const MARK: &str = "◆";
 
 /// A failed sample in a sparkline.
-pub const FAILED: &str = "×";
+pub const FAILED: char = '×';
+
+/// A sparkline cell with no sample yet.
+pub const UNSEEN: char = '·';
 
 /// The grey of structure that should recede: rules, bar tracks, empty
 /// cells (xterm 256).
