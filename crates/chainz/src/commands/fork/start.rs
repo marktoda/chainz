@@ -185,6 +185,13 @@ fn already_running(name: &str) -> anyhow::Error {
     )
 }
 
+/// Whether the supervisor `pid` registered fork `name`. A record that can't
+/// be read is an error: "not registered" would wait for a supervisor that
+/// is still running.
+fn registered(runtime: &Runtime, name: &str, pid: u32) -> Result<bool> {
+    Ok(runtime.fork(name)?.is_some_and(|record| record.pid == pid))
+}
+
 /// `--detach`: run this command again as a background supervisor and
 /// return once it is ready: it prints the summary, then closes the pipe.
 /// Its stderr, and later its stdout, is the log.
@@ -193,11 +200,7 @@ fn detach(runtime: &Runtime, name: &str) -> Result<i32> {
     let mut child = sys::launch_detached(&log_path, LogMode::Truncate)
         .context("unable to start the background supervisor")?;
     let started = child.wait_started(DETACH_TIMEOUT, process::SUPERVISOR_GRACE, |pid| {
-        Ok(runtime
-            .fork(name)
-            .ok()
-            .flatten()
-            .is_some_and(|record| record.pid == pid))
+        registered(runtime, name, pid)
     })?;
     let why = match started {
         Started::Up(summary) => {
@@ -531,6 +534,18 @@ fn log_contains(path: &Path, from: u64, needle: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unreadable_fork_record_is_an_error_not_a_failed_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = Runtime::at(dir.path());
+        let record = ForkRecord::sample("f", "eth", 8601);
+        let _claim = chainz_core::testing::live_fork(&runtime, &record);
+        assert!(registered(&runtime, "f", record.pid).unwrap());
+        assert!(!registered(&runtime, "f", record.pid + 1).unwrap());
+        std::fs::write(runtime.forks_dir().join("f.json"), "{").unwrap();
+        assert!(registered(&runtime, "f", record.pid).is_err());
+    }
 
     fn config() -> Config {
         Config::parse(
