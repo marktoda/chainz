@@ -5,7 +5,7 @@
 use crate::cli::{UpdateArgs, usage_error};
 use crate::load::open;
 use crate::probe::check;
-use crate::prompt::{self, Ask, Esc, StdinTrim, Tty, read_stdin_secret};
+use crate::prompt::{Ask, Esc, SecretInput, StdinTrim, Tty};
 use crate::select::pick_chain;
 use crate::{ui, view};
 use anyhow::Result;
@@ -59,14 +59,13 @@ pub fn update(args: &UpdateArgs) -> Result<i32> {
 
 /// The API key the flags give: read from stdin for `--api-key-stdin`.
 fn api_key(args: &UpdateArgs) -> Result<Option<Zeroizing<String>>> {
-    Ok(if args.api_key_stdin {
-        Some(read_stdin_secret("API key", StdinTrim::Whitespace)?)
-    } else if let Some(key) = &args.api_key {
-        prompt::warn_secret_argument("an API key", "--api-key-stdin");
-        Some(Zeroizing::new(key.clone()))
-    } else {
-        None
-    })
+    SecretInput {
+        what: "an API key",
+        instead: "--api-key-stdin",
+        stdin_label: "API key",
+        trim: StdinTrim::Whitespace,
+    }
+    .given(args.api_key.as_deref(), args.api_key_stdin)
 }
 
 /// The patch the flags ask for (empty when there are none), once the

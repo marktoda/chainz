@@ -68,8 +68,9 @@ pub trait KeyBackend {
 pub trait Prompter {
     /// Whether a hidden prompt can be shown.
     fn is_interactive(&self) -> bool;
-    /// Prompt for a hidden value.
-    fn secret(&self, prompt: &str) -> Result<Zeroizing<String>>;
+    /// Ask for a hidden value; `label` names it (`Decryption password for
+    /// x`), and the prompter adds its own punctuation.
+    fn secret(&self, label: &str) -> Result<Zeroizing<String>>;
 }
 
 /// The real OS keyring and `op` CLI.
@@ -314,8 +315,8 @@ pub(crate) fn provision(
                     "encrypted storage needs an interactive password prompt; use --backend plaintext --stdin only if plaintext storage is intentional"
                 );
             }
-            let password = prompter.secret(&format!("Encryption password for {name}: "))?;
-            let confirm = prompter.secret("Confirm encryption password: ")?;
+            let password = prompter.secret(&format!("Encryption password for {name}"))?;
+            let confirm = prompter.secret("Confirm encryption password")?;
             if password.as_str() != confirm.as_str() {
                 bail!("encryption passwords do not match");
             }
@@ -558,7 +559,7 @@ pub(crate) fn unlock(
             if !prompter.is_interactive() {
                 bail!("signer '{name}' is encrypted and needs an interactive password prompt");
             }
-            let password = prompter.secret(&format!("Decryption password for {name}: "))?;
+            let password = prompter.secret(&format!("Decryption password for {name}"))?;
             crate::envelope::open(secret, &password)
                 .with_context(|| format!("failed to decrypt signer '{name}'"))?
         }

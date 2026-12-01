@@ -269,7 +269,7 @@ impl Ask for Tty {
     }
 
     fn secret(&mut self, message: &str) -> Result<Zeroizing<String>> {
-        chainz_core::signer::Prompter::secret(&Terminal, &format!("{message}: "))
+        chainz_core::signer::Prompter::secret(&Terminal, message)
     }
 
     fn confirm(&mut self, message: &str, default: bool) -> Result<bool> {
@@ -287,9 +287,56 @@ pub enum StdinTrim {
     TrailingNewlines,
 }
 
+/// A secret a command takes as an argument, from stdin, or (where the
+/// command asks for it) at a hidden prompt.
+pub struct SecretInput<'a> {
+    /// What it is, for the warning about an argument: `a private key`.
+    pub what: &'a str,
+    /// What to use instead of an argument: `--stdin or the prompt`.
+    pub instead: &'a str,
+    /// Its name in the error for an empty stdin: `private key`.
+    pub stdin_label: &'a str,
+    pub trim: StdinTrim,
+}
+
+impl SecretInput<'_> {
+    /// The secret from the argument (with a warning that it shows in
+    /// history and `ps`) or stdin, if either was given.
+    pub fn given(&self, arg: Option<&str>, stdin: bool) -> Result<Option<Zeroizing<String>>> {
+        if let Some(arg) = arg {
+            warn_secret_argument(self.what, self.instead);
+            return Ok(Some(Zeroizing::new(arg.to_string())));
+        }
+        if stdin {
+            return read_stdin_secret(self.stdin_label, self.trim).map(Some);
+        }
+        Ok(None)
+    }
+
+    /// [`given`](Self::given), else asked at a hidden prompt as `label`;
+    /// off a terminal that is a usage error of `command`: `missing`.
+    pub fn given_or_asked(
+        &self,
+        arg: Option<&str>,
+        stdin: bool,
+        terminal: &dyn chainz_core::signer::Prompter,
+        label: &str,
+        command: &[&str],
+        missing: &str,
+    ) -> Result<Zeroizing<String>> {
+        if let Some(secret) = self.given(arg, stdin)? {
+            return Ok(secret);
+        }
+        if !terminal.is_interactive() {
+            return Err(crate::cli::usage_error(command, missing));
+        }
+        terminal.secret(label)
+    }
+}
+
 /// Read a secret from stdin for non-interactive use. The raw buffer is
 /// zeroized; an empty result is an error naming `label`.
-pub fn read_stdin_secret(label: &str, trim: StdinTrim) -> Result<Zeroizing<String>> {
+fn read_stdin_secret(label: &str, trim: StdinTrim) -> Result<Zeroizing<String>> {
     use std::io::Read;
     let mut raw = Zeroizing::new(String::new());
     std::io::stdin()
@@ -311,7 +358,7 @@ fn normalize_stdin(raw: &str, label: &str, trim: StdinTrim) -> Result<Zeroizing<
 
 /// A secret given as a command-line argument lands in shell history and is
 /// visible to other local users in `ps`: say so.
-pub fn warn_secret_argument(what: &str, instead: &str) {
+fn warn_secret_argument(what: &str, instead: &str) {
     eprintln!(
         "{}",
         ui::ERR.warn(&format!(
@@ -329,16 +376,16 @@ impl chainz_core::signer::Prompter for Terminal {
         can_prompt_hidden()
     }
 
-    fn secret(&self, prompt: &str) -> Result<Zeroizing<String>> {
+    fn secret(&self, label: &str) -> Result<Zeroizing<String>> {
         Ok(Zeroizing::new(
-            rpassword::prompt_password(prompt).context("failed to read the password")?,
+            rpassword::prompt_password(format!("{label}: "))
+                .context("failed to read the password")?,
         ))
     }
 }
 
 /// Core's hidden prompts through an [`Ask`] (a flow that asks everything
-/// else there, `init` say). The prompt's trailing `": "` is dropped:
-/// [`Ask::secret`] adds its own.
+/// else there, `init` say).
 pub struct AskPrompter<'a>(std::cell::RefCell<&'a mut dyn Ask>);
 
 impl<'a> AskPrompter<'a> {
@@ -352,9 +399,8 @@ impl chainz_core::signer::Prompter for AskPrompter<'_> {
         self.0.borrow().is_interactive()
     }
 
-    fn secret(&self, prompt: &str) -> Result<Zeroizing<String>> {
-        let message = prompt.trim_end().trim_end_matches(':');
-        self.0.borrow_mut().secret(message)
+    fn secret(&self, label: &str) -> Result<Zeroizing<String>> {
+        self.0.borrow_mut().secret(label)
     }
 }
 

@@ -1,15 +1,13 @@
 //! `var …`: variables referenced as `${NAME}`; values live in secrets.toml.
 
-use crate::cli::{VarCommand, VarLsArgs, VarRmArgs, VarSetArgs, usage_error};
+use crate::cli::{VarCommand, VarLsArgs, VarRmArgs, VarSetArgs};
 use crate::load::open;
-use crate::prompt::{self, StdinTrim, read_stdin_secret};
+use crate::prompt::{self, SecretInput, StdinTrim};
 use crate::{ui, view};
 use anyhow::{Result, bail};
 use chainz_core::model::{Config, Record};
 use chainz_core::secrets::check_var_name;
-use chainz_core::signer::Prompter;
 use serde::Serialize;
-use zeroize::Zeroizing;
 
 pub fn run(cmd: VarCommand) -> Result<i32> {
     match cmd {
@@ -73,23 +71,20 @@ fn summary(uses: &[Record<'_>]) -> String {
 fn set(args: &VarSetArgs) -> Result<i32> {
     let name = args.name.as_str();
     check_var_name(name)?;
-    let value = match &args.value {
-        Some(v) => {
-            prompt::warn_secret_argument("a variable value", "--stdin or the prompt");
-            Zeroizing::new(v.clone())
-        }
-        None if args.stdin => read_stdin_secret("value", StdinTrim::TrailingNewlines)?,
-        None => {
-            let terminal = prompt::Terminal;
-            if !terminal.is_interactive() {
-                return Err(usage_error(
-                    &["var", "set"],
-                    "no value given: pipe it with --stdin",
-                ));
-            }
-            terminal.secret(&format!("Value for {name}: "))?
-        }
-    };
+    let value = SecretInput {
+        what: "a variable value",
+        instead: "--stdin or the prompt",
+        stdin_label: "value",
+        trim: StdinTrim::TrailingNewlines,
+    }
+    .given_or_asked(
+        args.value.as_deref(),
+        args.stdin,
+        &prompt::Terminal,
+        &format!("Value for {name}"),
+        &["var", "set"],
+        "no value given: pipe it with --stdin",
+    )?;
     let mut chainz = open()?;
     let existed = chainz.secrets()?.vars.contains_key(name);
     chainz.transact(|tx| tx.set_var(name, &value))?;
