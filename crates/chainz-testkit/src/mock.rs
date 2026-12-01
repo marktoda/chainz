@@ -19,11 +19,9 @@ use crate::http;
 pub struct Request {
     /// Its place among the requests the mock recorded, from 0.
     pub index: usize,
-    /// When it arrived.
     pub at: Instant,
     /// The request line and headers, lowercased.
     pub head: String,
-    /// The request path.
     pub path: String,
     pub body: Vec<u8>,
 }

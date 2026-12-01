@@ -7,7 +7,6 @@ use std::io::{BufRead, Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
-/// A response.
 #[derive(Debug, Clone)]
 pub struct Response {
     pub status: u16,
