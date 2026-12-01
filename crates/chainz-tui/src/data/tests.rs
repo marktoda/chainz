@@ -1177,15 +1177,25 @@ async fn a_new_plan_restarts_only_the_chains_it_changed() {
     // round 60 s. Anything sent after that is the new plan's doing.
     tuning.max_pace = Duration::from_secs(60);
     tuning.balance_every = Duration::from_secs(60);
-    let (shared, _updates) = shared(dir.path(), tuning);
+    let (shared, updates) = shared(dir.path(), tuning);
     let mut engine = Engine::start(&Handle::current(), &shared, &first);
-    let settled = |rpc: &MockRpc| {
-        latest_polls(rpc) >= 2 && look_backs(rpc) == 1 && rpc.methods().contains(&"eth_call".into())
-    };
-    wait_until("both chains measured and read", || {
-        settled(&eth) && settled(&base)
-    })
-    .await;
+    // Settled once the engine itself has measured both block times and read
+    // both sheets: what the servers saw can run ahead of what it learned.
+    let (mut measured, mut read) = (HashSet::new(), HashSet::new());
+    while measured.len() < 2 || read.len() < 2 {
+        let event = wait_for(&updates, Some).await;
+        match event {
+            Update::Head {
+                chain,
+                block_time: Some(_),
+                ..
+            } => measured.insert(chain),
+            Update::Balances { chain, .. } => read.insert(chain),
+            _ => false,
+        };
+    }
+    let settled = |rpc: &MockRpc| latest_polls(rpc) >= 2 && look_backs(rpc) == 1;
+    wait_until("both chains polled twice", || settled(&eth) && settled(&base)).await;
     // That is all a chain sends at start-up: a head, a look-back, a head
     // and a balance read.
     let (eth_before, base_before) = (eth.hits().len(), base.hits().len());
@@ -1195,12 +1205,16 @@ async fn a_new_plan_restarts_only_the_chains_it_changed() {
     let mut moved = first.chains[1].clone();
     moved.info.active = "spare".into();
     moved.source = Source::fresh();
+    let moved_source = moved.source;
     let second = plan(vec![first.chains[0].clone(), moved]);
     engine.replan(&second);
-    wait_until("base read from spare", || {
-        latest_polls(&base_spare) == 1 && base_spare.methods().contains(&"eth_call".into())
-    })
-    .await;
+    let from_spare = |u: Update| match u {
+        Update::Balances { chain, source, .. } if chain == "base" && source == moved_source => {
+            Some(())
+        }
+        _ => None,
+    };
+    wait_for(&updates, from_spare).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     // The new endpoint: one head poll and one balance read, and no
