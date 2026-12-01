@@ -620,7 +620,10 @@ pub(crate) fn keystore_address(path: &std::path::Path) -> Result<Option<Address>
 /// `--address`): the keystore's own, which `given` must match, else
 /// `given`. A keystore with no address field and no `--address` is an
 /// error that says how to get it; chainz never decrypts a keystore.
-pub(crate) fn keystore_signer_address(path: &std::path::Path, given: Option<Address>) -> Result<Address> {
+pub(crate) fn keystore_signer_address(
+    path: &std::path::Path,
+    given: Option<Address>,
+) -> Result<Address> {
     match (keystore_address(path)?, given) {
         (Some(found), Some(given)) if found != given => {
             bail!("--address does not match the keystore's address {found}")

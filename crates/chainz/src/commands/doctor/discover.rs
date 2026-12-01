@@ -6,6 +6,7 @@ use crate::prompt::{Ask, Tty};
 use crate::ui;
 use anyhow::Result;
 use chainz_core::Chainz;
+use chainz_core::model::Endpoint;
 use chainz_core::tx::ChainEdit;
 use chainz_rpc::chainlist;
 
@@ -19,10 +20,8 @@ pub fn run(chainz: &mut Chainz, chain: &str, refresh: bool, yes: bool) -> Result
     let registry = net::chainlist(refresh)?;
     let entry = registry.find(c.id)?;
     let vars = &chainz.secrets()?.vars;
-    let fresh: Vec<String> = chainlist::public_http_rpcs(entry)
-        .into_iter()
-        .filter(|u| c.endpoint_at(u, vars).is_none())
-        .collect();
+    let listed = chainlist::public_http_rpcs(entry);
+    let fresh = Endpoint::new_urls(listed.iter().map(String::as_str), Some(&c), vars);
     if fresh.is_empty() {
         println!("Every public chainlist RPC for '{chain}' is already configured");
         return Ok(());

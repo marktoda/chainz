@@ -227,15 +227,9 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
         .config()
         .check_new_chain(&short, id, args.signer.as_deref())?;
 
-    // The URLs, active first; a URL listed twice is added once. The
-    // active one is checked unless it answered the ranking probe.
+    // The URLs, active first. The active one is checked unless it
+    // answered the ranking probe.
     let mut urls: Vec<String> = Vec::new();
-    let vars = &chainz.secrets()?.vars;
-    let push = |urls: &mut Vec<String>, url: &str| {
-        if !urls.iter().any(|u| Endpoint::same_url(u, url, vars)) {
-            urls.push(url.to_string());
-        }
-    };
     let check_active = match &found {
         Found::Listed(entry) if args.urls.is_empty() => {
             // Websockets are added too, but not probed.
@@ -254,28 +248,31 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
             };
             let entered = match choose_active(&probed, &entry.name, ask)? {
                 Active::Listed(url) => {
-                    push(&mut urls, url);
+                    urls.push(url.to_string());
                     false
                 }
                 Active::Entered(url) => {
                     Endpoint::check_url(&url)?;
-                    push(&mut urls, &url);
+                    urls.push(url);
                     true
                 }
             };
-            for url in &chainlist::public_rpcs(entry) {
-                push(&mut urls, url);
-            }
+            urls.extend(chainlist::public_rpcs(entry));
             entered
         }
         _ => {
             for url in &args.urls {
                 Endpoint::check_url(url)?;
-                push(&mut urls, url);
+                urls.push(url.clone());
             }
             true
         }
     };
+    let urls = Endpoint::new_urls(
+        urls.iter().map(String::as_str),
+        None,
+        &chainz.secrets()?.vars,
+    );
     let endpoints = ChainEdit {
         rpc: Some(urls[0].clone()),
         add_rpcs: urls[1..].iter().map(|url| (None, url.clone())).collect(),
