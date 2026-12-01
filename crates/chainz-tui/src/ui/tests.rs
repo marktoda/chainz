@@ -445,12 +445,14 @@ fn endpoints_tab_marks_cached_health_as_cached() {
         head: Some(head),
         error: None,
     };
-    store.record(1, "infura", sample(40, 23_000_000));
-    store.record(1, "infura", sample(60, 23_000_050));
-    store.record(1, "llama", sample(120, 23_000_050));
+    let infura =
+        chainz_rpc::EndpointId::new(1, "infura", "https://mainnet.infura.io/v3/0123456789abcdef");
+    let llama = chainz_rpc::EndpointId::new(1, "llama", "https://eth.llamarpc.com");
+    store.record(infura, sample(40, 23_000_000));
+    store.record(infura, sample(60, 23_000_050));
+    store.record(llama, sample(120, 23_000_050));
     store.set_capabilities(
-        1,
-        "llama",
+        llama,
         chainz_rpc::Capabilities {
             archive: Some(true),
             debug_trace: Some(true),

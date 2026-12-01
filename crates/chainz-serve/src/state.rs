@@ -16,11 +16,11 @@ use chainz_core::labels::LabelIndex;
 use chainz_core::model::{Chain, Config, Endpoint};
 use chainz_core::{Chainz, LoadMode, StorePaths, StoreStamp, resolve};
 use chainz_os::FileStamp;
+use chainz_rpc::capabilities::Needs;
 use chainz_rpc::control::ChainStatus;
 use chainz_rpc::health::FAILOVER_LAG;
-use chainz_rpc::{Capabilities, HealthStore, Target};
+use chainz_rpc::{Capabilities, EndpointId, HealthStore, Target};
 
-use crate::classify::Needs;
 use crate::limiter::AimdLimiter;
 
 /// Probe rounds the high-water mark is taken over. Long enough that one
@@ -33,9 +33,12 @@ const MAX_FILTERS: usize = 4096;
 /// One routable (HTTP) endpoint.
 pub struct EndpointState {
     name: String,
+    /// The URL as configured, `${VAR}`s unexpanded: its health history's.
+    url: String,
     /// Expanded URL and headers.
     target: Target,
-    /// URL and headers, to detect changes on reload. Secret: never printed.
+    /// Configured and expanded URL and headers, to detect changes on
+    /// reload. Secret: never printed.
     fingerprint: String,
     limiter: AimdLimiter,
     /// Last probed head; 0 = unknown or the last probe failed.
@@ -93,29 +96,16 @@ impl EndpointState {
         self.head.store(head.unwrap_or(0), Ordering::Relaxed);
     }
 
-    /// Whether the endpoint is tagged for everything in `needs`:
-    /// `Some(false)` if any needed capability is known missing, `None` if
-    /// none is known missing but at least one is unknown.
+    /// Whether the endpoint is tagged for everything in `needs`
+    /// ([`Needs::met_by`]).
     pub fn supports(&self, needs: Needs) -> Option<bool> {
-        let caps = self.caps.lock().unwrap_or_else(|e| e.into_inner());
-        let caps = caps.as_ref();
-        let wanted = [
-            (needs.archive, caps.and_then(|c| c.archive)),
-            (needs.debug, caps.and_then(|c| c.debug_trace)),
-            (needs.trace, caps.and_then(|c| c.trace_block)),
-        ];
-        let mut unknown = false;
-        for (needed, tag) in wanted {
-            match (needed, tag) {
-                (false, _) | (true, Some(true)) => {}
-                (true, Some(false)) => return Some(false),
-                (true, None) => unknown = true,
-            }
-        }
-        if unknown { None } else { Some(true) }
+        needs.met_by(self.caps.lock().unwrap_or_else(|e| e.into_inner()).as_ref())
     }
 
-    fn set_caps(&self, caps: Option<Capabilities>) {
+    /// Take the capability tags `health` holds for this endpoint.
+    fn read_caps(&self, health: Option<&HealthStore>) {
+        let id = EndpointId::new(self.target.chain_id(), &self.name, &self.url);
+        let caps = health.and_then(|h| h.capabilities(id)).cloned();
         *self.caps.lock().unwrap_or_else(|e| e.into_inner()) = caps;
     }
 }
@@ -417,6 +407,7 @@ impl Snapshot {
                             reused.unwrap_or_else(|| {
                                 Arc::new(EndpointState {
                                     name: endpoint_name.clone(),
+                                    url: endpoint.url.clone(),
                                     target,
                                     fingerprint,
                                     limiter: AimdLimiter::new(Instant::now()),
@@ -432,12 +423,7 @@ impl Snapshot {
                         })
                 };
                 if let Ok(state) = &built {
-                    state.set_caps(
-                        health
-                            .as_ref()
-                            .and_then(|h| h.capabilities(chain.id, endpoint_name))
-                            .cloned(),
-                    );
+                    state.read_caps(health.as_ref());
                 }
                 endpoints.insert(endpoint_name.clone(), built);
             }
@@ -493,10 +479,8 @@ impl Snapshot {
         self.stamps.lock().unwrap_or_else(|e| e.into_inner()).health = stamp;
         let health = HealthStore::load(state_dir)?;
         for chain in &self.chains {
-            for (name, endpoint) in &chain.endpoints {
-                if let Ok(endpoint) = endpoint {
-                    endpoint.set_caps(health.capabilities(chain.id, name).cloned());
-                }
+            for endpoint in chain.endpoints.values().flatten() {
+                endpoint.read_caps(Some(&health));
             }
         }
         Ok(())
@@ -513,7 +497,7 @@ fn build_target(
     endpoint: &Endpoint,
 ) -> Result<(Target, String)> {
     let route = chainz.direct_route(chain_name, chain.id, endpoint_name, endpoint)?;
-    let mut fingerprint = format!("{}\n{}", route.chain_id, route.url);
+    let mut fingerprint = format!("{}\n{}\n{}", route.chain_id, endpoint.url, route.url);
     for (name, value) in &route.headers {
         fingerprint.push_str(&format!("\n{name}: {value}"));
     }
@@ -671,40 +655,5 @@ rpcs.sock = "ws://127.0.0.1:3"
         // A lower best head than earlier rounds doesn't drop the mark.
         eth.record_round(Some(90));
         assert_eq!(eth.head(), Some(102));
-    }
-
-    #[test]
-    fn capability_tags() {
-        let endpoint = EndpointState {
-            name: "a".into(),
-            target: Target::new(1, "a", "http://127.0.0.1:1", &[]).unwrap(),
-            fingerprint: String::new(),
-            limiter: AimdLimiter::new(Instant::now()),
-            head: AtomicU64::new(0),
-            caps: Mutex::new(None),
-        };
-        let archive = Needs {
-            archive: true,
-            ..Needs::default()
-        };
-        let both = Needs {
-            archive: true,
-            debug: true,
-            trace: false,
-        };
-        assert_eq!(endpoint.supports(Needs::default()), Some(true));
-        assert_eq!(endpoint.supports(archive), None);
-        endpoint.set_caps(Some(Capabilities {
-            archive: Some(true),
-            ..Capabilities::default()
-        }));
-        assert_eq!(endpoint.supports(archive), Some(true));
-        assert_eq!(endpoint.supports(both), None);
-        endpoint.set_caps(Some(Capabilities {
-            archive: Some(true),
-            debug_trace: Some(false),
-            ..Capabilities::default()
-        }));
-        assert_eq!(endpoint.supports(both), Some(false));
     }
 }

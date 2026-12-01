@@ -5,7 +5,9 @@
 //! must reach the same node, and anvil's argv (visible in `ps`) must carry
 //! no endpoint secret. Retries stay on that endpoint
 //! ([`RetryPolicy::same_endpoint_transient`], a `-32005` answer included);
-//! there is no failover, no rate-limit smoothing and no inspector.
+//! there is no failover, no rate-limit smoothing and no inspector. When the
+//! upstream is a running gateway's pinned route, the gateway retries and
+//! the proxy only waits for it ([`Via::Gateway`]).
 //!
 //! The same loopback rules as the gateway apply: the
 //! token, a `Host` naming this server, `POST` with `application/json`, no
@@ -13,29 +15,23 @@
 
 use std::io;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use bytes::Bytes;
 use chainz_core::runtime::{GatewayAddr, LOOPBACK};
-use chainz_rpc::error::LIMIT_EXCEEDED;
-use chainz_rpc::upstream::rpc_error_code;
-use chainz_rpc::{HttpUpstream, RetryPolicy, RpcClient, RpcError, Target};
+use chainz_rpc::{HttpUpstream, RetryPolicy, RpcClient, Target};
 use hyper::body::Incoming;
-use hyper::{Request, Response, StatusCode};
+use hyper::{Request, Response};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
-use tokio::task::JoinHandle;
 
 use crate::auth;
-use crate::http::{self, BoxBody, PINNED, Reply, json};
+use crate::http::{self, BoxBody, PINNED, Reply, Tasks};
 
 /// A running pinned proxy; dropping it stops it at once (its only client,
 /// the fork's anvil, is stopped with it).
 pub struct PinnedProxy {
     addr: GatewayAddr,
-    stop: watch::Sender<bool>,
-    task: JoinHandle<()>,
+    _server: Tasks,
 }
 
 impl std::fmt::Debug for PinnedProxy {
@@ -46,47 +42,75 @@ impl std::fmt::Debug for PinnedProxy {
     }
 }
 
+/// What a pinned proxy forwards to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    /// The endpoint itself: the proxy retries there.
+    Endpoint,
+    /// A running gateway's pinned route to the endpoint, which retries
+    /// itself: the proxy sends each request once and waits as long as the
+    /// gateway may take to answer it.
+    Gateway,
+}
+
+impl Via {
+    fn upstream(self) -> (RpcClient, RetryPolicy) {
+        match self {
+            Via::Endpoint => (RpcClient::new(), RetryPolicy::same_endpoint_transient()),
+            Via::Gateway => (
+                RpcClient::with_timeout(
+                    crate::router::longest_pinned_answer(crate::gateway::UPSTREAM_TIMEOUT)
+                        + GATEWAY_SLACK,
+                ),
+                RetryPolicy::once(),
+            ),
+        }
+    }
+}
+
+/// What the proxy allows a gateway past its longest answer.
+const GATEWAY_SLACK: Duration = Duration::from_secs(5);
+
 struct State {
     upstream: HttpUpstream,
+    retry: RetryPolicy,
     target: Target,
     addr: GatewayAddr,
 }
 
 impl PinnedProxy {
     /// Bind a free loopback port and serve: each request body goes to
-    /// `target` through `client`'s pool, and is retried there. The proxy's
-    /// tasks live on the runtime that calls this.
-    pub async fn start(client: RpcClient, target: Target) -> io::Result<PinnedProxy> {
+    /// `target`, reached [`via`](Via) the endpoint or a gateway. The
+    /// proxy's tasks live on the runtime that calls this.
+    pub async fn start(target: Target, via: Via) -> io::Result<PinnedProxy> {
         let listener = TcpListener::bind(SocketAddr::from((LOOPBACK, 0))).await?;
         let addr = GatewayAddr {
             port: listener.local_addr()?.port(),
             token: auth::new_token(),
         };
+        let (client, retry) = via.upstream();
         let state = Arc::new(State {
             upstream: HttpUpstream::new(client),
+            retry,
             target,
             addr: addr.clone(),
         });
-        let (stop, stopped) = watch::channel(false);
         let handler = move |request| {
             let state = state.clone();
             async move { handle(&state, request).await }
         };
-        let task = tokio::spawn(http::serve(listener, handler, stopped, Duration::ZERO));
-        Ok(PinnedProxy { addr, stop, task })
+        let mut server = Tasks::new();
+        server.serve(listener, handler, Duration::ZERO);
+        Ok(PinnedProxy {
+            addr,
+            _server: server,
+        })
     }
 
     /// The URL to hand out (for example to `anvil --fork-url`). Contains
     /// the token: treat it as a secret from other local users.
     pub fn url(&self) -> String {
         self.addr.base_url()
-    }
-}
-
-impl Drop for PinnedProxy {
-    fn drop(&mut self) {
-        let _ = self.stop.send(true);
-        self.task.abort();
     }
 }
 
@@ -106,38 +130,16 @@ async fn handle(state: &State, request: Request<Incoming>) -> Response<BoxBody> 
         Ok(((), body)) => body,
         Err(response) => return *response,
     };
-    match forward(state, body).await {
-        Ok(body) => json(StatusCode::OK, body),
+    match state
+        .retry
+        .forward(&state.upstream, &state.target, &body)
+        .await
+    {
+        Ok(answer) => Reply::ok(answer.body).into_response(),
         // An HTTP error, so a client (anvil) treats it as a transport
         // failure and never as chain state.
         Err(error) => {
             Reply::failure(&error, &serde_json::Value::Null, PINNED, "upstream").into_response()
         }
-    }
-}
-
-/// Send `body` to the endpoint, retrying there on transient failures and
-/// rate limits, `-32005` answers included. When the retries run out on a
-/// `-32005`, that answer is returned as it was sent.
-async fn forward(state: &State, body: Bytes) -> Result<Bytes, RpcError> {
-    let limited: Mutex<Option<Bytes>> = Mutex::new(None);
-    let (body, limited_ref) = (&body, &limited);
-    let result = RetryPolicy::same_endpoint_transient()
-        .run(move || async move {
-            let answer = state.upstream.send(&state.target, body.clone()).await;
-            let mut limited = limited_ref.lock().unwrap_or_else(|e| e.into_inner());
-            *limited = None;
-            let answer = answer?;
-            if rpc_error_code(&answer) == Some(LIMIT_EXCEEDED) {
-                *limited = Some(answer);
-                return Err(RpcError::RateLimited { retry_after: None });
-            }
-            Ok(answer)
-        })
-        .await;
-    let limited = limited.into_inner().unwrap_or_else(|e| e.into_inner());
-    match (result, limited) {
-        (Err(_), Some(answer)) => Ok(answer),
-        (result, _) => result,
     }
 }

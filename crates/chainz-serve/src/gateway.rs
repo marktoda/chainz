@@ -11,25 +11,29 @@ use chainz_core::StorePaths;
 use chainz_core::runtime::{
     DEFAULT_PORT, GatewayAddr, GatewayState, LOOPBACK, Published, Runtime, ServeInfo, ServeLock,
 };
+use chainz_os::SocketFile;
 use chainz_rpc::control::{MetricsSnapshot, MetricsTotals, Status, Window};
 use chainz_rpc::error::SERVER_ERROR;
 use chainz_rpc::{HttpUpstream, RpcClient};
 use hyper::body::Incoming;
-use hyper::{Request, Response};
+use hyper::{Request, Response, StatusCode};
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
+use crate::Notice;
 use crate::auth;
 use crate::control::{self, ControlState};
 use crate::events::EventRing;
-use crate::http::{self, BoxBody, DRAIN, Reply};
+use crate::http::{self, BoxBody, DRAIN, Reply, Tasks};
 use crate::inspector::Inspector;
 use crate::router::Router;
 use crate::state::{Snapshot, Stamps};
 use chainz_os::now_secs;
 
+/// The per-attempt upstream timeout, by default.
+pub(crate) const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(30);
 /// A chain with no request for this many seconds is idle: its pool is
 /// probed [`IDLE_PROBE_FACTOR`] times less often.
 const PROBE_IDLE_AFTER: u64 = 300;
@@ -79,8 +83,6 @@ pub struct GatewayConfig {
     pub probe_interval: Duration,
     /// How often the config files are checked for changes.
     pub watch_interval: Duration,
-    /// How long in-flight requests may take to finish on shutdown.
-    pub drain: Duration,
 }
 
 impl std::fmt::Debug for GatewayConfig {
@@ -93,7 +95,7 @@ impl std::fmt::Debug for GatewayConfig {
 
 impl GatewayConfig {
     /// The production defaults: 30 s upstream timeout, probes every 5 s,
-    /// config checked every 500 ms, 5 s drain.
+    /// config checked every 500 ms.
     pub fn new(paths: StorePaths, runtime: Runtime, state_dir: Option<PathBuf>) -> Self {
         GatewayConfig {
             paths,
@@ -101,10 +103,9 @@ impl GatewayConfig {
             state_dir,
             port: DEFAULT_PORT,
             log: None,
-            timeout: Duration::from_secs(30),
+            timeout: UPSTREAM_TIMEOUT,
             probe_interval: Duration::from_secs(5),
             watch_interval: Duration::from_millis(500),
-            drain: DRAIN,
         }
     }
 }
@@ -118,15 +119,15 @@ struct Shared {
     /// start; the control API's status is built from it.
     info: ServeInfo,
     /// Human-readable notices (reloads, warnings) for the foreground UI.
-    notices: broadcast::Sender<String>,
+    notices: broadcast::Sender<Notice>,
     /// Reloads (SIGHUP, the control API, the file watch) run one at a
     /// time, so an older read of the config can't replace a newer one.
     reloading: tokio::sync::Mutex<()>,
 }
 
 impl Shared {
-    fn notice(&self, text: String) {
-        let _ = self.notices.send(text);
+    fn notice(&self, notice: Notice) {
+        let _ = self.notices.send(notice);
     }
 
     /// The config files and the health store as they are now.
@@ -166,17 +167,17 @@ impl Shared {
                 // Only what this reload newly broke.
                 for warning in &snapshot.warnings {
                     if !previous.warnings.contains(warning) {
-                        self.notice(format!("warning: {warning}"));
+                        self.notice(Notice::Warning(warning.clone()));
                     }
                 }
                 self.router.set_snapshot(snapshot);
-                self.notice(format!("config reloaded ({chains} chains)"));
+                self.notice(Notice::Info(format!("config reloaded ({chains} chains)")));
                 Ok(())
             }
             Err(error) => {
-                self.notice(format!(
+                self.notice(Notice::Info(format!(
                     "config reload failed, keeping the previous config: {error:#}"
-                ));
+                )));
                 Err(error)
             }
         }
@@ -215,12 +216,11 @@ impl ControlState for Shared {
 /// A running gateway. Call [`Gateway::shutdown`] to stop it cleanly.
 pub struct Gateway {
     shared: Arc<Shared>,
-    runtime: Runtime,
-    stop: watch::Sender<bool>,
-    /// The servers and the background loops; each stops on `stop`.
-    tasks: Vec<JoinHandle<()>>,
+    /// `serve.sock`, removed on shutdown (before the lock goes) or drop.
+    socket_file: Option<SocketFile>,
+    /// The servers and the background loops.
+    tasks: Tasks,
     log_writer: Option<JoinHandle<()>>,
-    drain: Duration,
     /// `serve.json`, withdrawn first on shutdown (before the lock goes).
     published: Option<Published>,
     _lock: ServeLock,
@@ -261,7 +261,7 @@ impl Gateway {
 
         // We hold the lock, so any socket file here is stale.
         let sock = config.runtime.serve_sock_path();
-        let unix = control::bind(&sock)
+        let (unix, socket_file) = control::bind(&sock)
             .with_context(|| format!("can't bind the control socket {}", sock.display()))?;
 
         let (notices, _) = broadcast::channel(64);
@@ -269,7 +269,6 @@ impl Gateway {
             match Inspector::new(config.log.as_deref(), notices.clone()).await {
                 Ok(pair) => pair,
                 Err(error) => {
-                    let _ = std::fs::remove_file(&sock);
                     return Err(error).context("can't open the --log file");
                 }
             };
@@ -295,7 +294,6 @@ impl Gateway {
         let published = match lock.publish(&shared.info) {
             Ok(published) => published,
             Err(error) => {
-                let _ = std::fs::remove_file(&sock);
                 shared.router.close_log();
                 if let Some(writer) = log_writer {
                     let _ = writer.await;
@@ -304,49 +302,27 @@ impl Gateway {
             }
         };
 
-        let (stop, stopped) = watch::channel(false);
-        let tasks = vec![
-            tokio::spawn(http::serve(
-                tcp,
-                {
-                    let shared = shared.clone();
-                    move |request| {
-                        let shared = shared.clone();
-                        async move { proxy(&shared, request).await }
-                    }
-                },
-                stopped.clone(),
-                config.drain,
-            )),
-            tokio::spawn(http::serve(
-                unix,
-                {
-                    let shared = shared.clone();
-                    let stopped = stopped.clone();
-                    move |request| {
-                        let shared = shared.clone();
-                        let stopped = stopped.clone();
-                        async move { control::handle(&*shared, request, stopped).await }
-                    }
-                },
-                stopped.clone(),
-                config.drain,
-            )),
-            tokio::spawn(probe_loop(
-                shared.clone(),
-                client,
-                config.probe_interval,
-                stopped.clone(),
-            )),
-            tokio::spawn(watch_loop(shared.clone(), config.watch_interval, stopped)),
-        ];
+        let mut tasks = Tasks::new();
+        let proxy_state = shared.clone();
+        let handler = move |request| {
+            let shared = proxy_state.clone();
+            async move { proxy(&shared, request).await }
+        };
+        tasks.serve(tcp, handler, DRAIN);
+        control::serve(&mut tasks, unix, shared.clone(), DRAIN);
+        let stopped = tasks.stopped();
+        tasks.spawn(probe_loop(
+            shared.clone(),
+            client,
+            config.probe_interval,
+            stopped.clone(),
+        ));
+        tasks.spawn(watch_loop(shared.clone(), config.watch_interval, stopped));
         Ok(Gateway {
             shared,
-            runtime: config.runtime,
-            stop,
+            socket_file: Some(socket_file),
             tasks,
             log_writer,
-            drain: config.drain,
             published: Some(published),
             _lock: lock,
         })
@@ -376,7 +352,7 @@ impl Gateway {
     /// Notices as they happen: reloads, and warnings that come up while
     /// running. The warnings of the config the gateway started with are
     /// [`Gateway::warnings`].
-    pub fn notices(&self) -> broadcast::Receiver<String> {
+    pub fn notices(&self) -> broadcast::Receiver<Notice> {
         self.shared.notices.subscribe()
     }
 
@@ -397,19 +373,9 @@ impl Gateway {
     /// returns.
     pub async fn shutdown(mut self) {
         drop(self.published.take());
-        let _ = self.stop.send(true);
-        // Each task stops on the signal (the servers after draining);
-        // whatever is still running at the deadline is aborted.
-        let deadline = tokio::time::Instant::now() + self.drain + DRAIN_SLACK;
-        for mut task in std::mem::take(&mut self.tasks) {
-            tokio::select! {
-                _ = &mut task => {}
-                _ = tokio::time::sleep_until(deadline) => {
-                    task.abort();
-                    let _ = task.await;
-                }
-            }
-        }
+        // The servers stop after draining.
+        let deadline = tokio::time::Instant::now() + DRAIN + DRAIN_SLACK;
+        self.tasks.stop(deadline).await;
         self.shared.router.close_log();
         if let Some(mut writer) = self.log_writer.take()
             && tokio::time::timeout(LOG_WRITER_WAIT, &mut writer)
@@ -419,7 +385,7 @@ impl Gateway {
             writer.abort();
             let _ = writer.await;
         }
-        let _ = std::fs::remove_file(self.runtime.serve_sock_path());
+        drop(self.socket_file.take());
     }
 }
 
@@ -427,9 +393,8 @@ impl Gateway {
 /// drain, and its tasks are aborted rather than awaited.
 impl Drop for Gateway {
     fn drop(&mut self) {
-        let _ = self.stop.send(true);
-        for task in self.tasks.iter().chain(&self.log_writer) {
-            task.abort();
+        if let Some(writer) = &self.log_writer {
+            writer.abort();
         }
     }
 }
@@ -448,7 +413,12 @@ async fn proxy(shared: &Shared, request: Request<Incoming>) -> Response<BoxBody>
             return Err(http::forbidden());
         }
         let Some(chain) = shared.router.chain(chain_ref) else {
-            let reply = Reply::error(404, &Value::Null, SERVER_ERROR, "unknown chain");
+            let reply = Reply::error(
+                StatusCode::NOT_FOUND,
+                &Value::Null,
+                SERVER_ERROR,
+                "unknown chain",
+            );
             return Err(Box::new(reply.into_response()));
         };
         Ok((chain, pin.map(str::to_string)))
@@ -558,9 +528,9 @@ async fn watch_loop(shared: Arc<Shared>, interval: Duration, mut stopped: watch:
                     .await
                     .unwrap_or_else(|e| Err(std::io::Error::other(e)));
             if let Err(error) = refreshed {
-                shared.notice(format!(
-                    "warning: can't refresh capability tags from health.json: {error}"
-                ));
+                shared.notice(Notice::Warning(format!(
+                    "can't refresh capability tags from health.json: {error}"
+                )));
             }
         }
     }

@@ -9,7 +9,9 @@ use chainz_core::model::{Chain, Endpoint, RpcChoice};
 use chainz_core::redact;
 use chainz_core::route::Route;
 use chainz_core::runtime::{GatewayState, Runtime};
-use chainz_rpc::{Capabilities, RpcClient, Target, probe_capabilities};
+use chainz_rpc::health::{self, Depth};
+use chainz_rpc::{EndpointId, RpcClient, Target};
+use chainz_serve::Via;
 
 /// The endpoint a fork pins.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,17 +105,17 @@ pub async fn find_archive(
     block: u64,
     client: &RpcClient,
 ) -> Result<Pinned> {
-    let mut candidates: Vec<(String, Target)> = Vec::new();
+    let mut candidates: Vec<(&str, &str, Target)> = Vec::new();
     for (name, endpoint) in chain.endpoints_by_preference(true) {
         match net::target(chainz, parent, chain.id, name, endpoint) {
-            Ok(target) => candidates.push((name.to_string(), target)),
+            Ok(target) => candidates.push((name, &endpoint.url, target)),
             Err(e) => eprintln!("{}", ui::ERR.warn(&format!("{e:#}"))),
         }
     }
     let mut store = crate::load::health_store();
-    for (name, target) in &candidates {
+    for (name, url, target) in &candidates {
         let cached = store
-            .capabilities(chain.id, name)
+            .capabilities(EndpointId::new(chain.id, name, url))
             .is_some_and(|c| c.archive == Some(true));
         if cached && client.check_chain_id(target, chain.id).await.is_ok() {
             return Pinned::configured(parent, chain, name);
@@ -127,29 +129,25 @@ pub async fn find_archive(
             chainz_core::fmt::count(candidates.len(), "endpoint")
         ))
     );
-    let probes = candidates.iter().map(|(_, target)| {
-        let (client, target, id) = (client.clone(), target.clone(), chain.id);
-        async move {
-            match client.check_chain_id(&target, id).await {
-                Ok(()) => Some(probe_capabilities(&client, &target).await),
-                Err(_) => None,
+    let probes =
+        candidates.iter().map(|(_, url, target)| {
+            let (client, target, url) = (client.clone(), target.clone(), url.to_string());
+            async move {
+                health::probe_endpoint(&client, &target, &url, Depth::Capabilities, |_| {}).await
             }
-        }
-    });
-    let probed: Vec<Option<Capabilities>> = net::join_indexed(probes.collect()).await?;
-    let mut chosen = None;
-    for ((name, _), capabilities) in candidates.iter().zip(probed) {
-        let Some(capabilities) = capabilities else {
-            continue;
-        };
-        if chosen.is_none() && capabilities.archive == Some(true) {
-            chosen = Some(name.clone());
-        }
-        store.set_capabilities(chain.id, name, capabilities);
-    }
-    if let Some(warning) = store.save_or_warn() {
+        });
+    let probed = net::join_indexed(probes.collect()).await?;
+    if let Some(warning) = health::record(&mut store, &probed) {
         eprintln!("{}", ui::ERR.warn(&warning));
     }
+    let chosen = probed
+        .iter()
+        .find(|p| {
+            p.capabilities
+                .as_ref()
+                .is_some_and(|c| c.archive == Some(true))
+        })
+        .map(|p| p.endpoint.clone());
     let chosen = chosen.ok_or_else(|| {
         anyhow!(
             "--block {block} needs an archive endpoint, and none of the {} of '{parent}' serves historical state; add one with `chainz update {parent} --add-rpc URL`",
@@ -162,15 +160,15 @@ pub async fn find_archive(
 /// The upstream the fork's proxy forwards to: the endpoint itself, or,
 /// when a gateway is running, the gateway pinned to that endpoint (so fork
 /// traffic shows in its inspector; never for a one-off URL, which the
-/// gateway doesn't know). Returns the route's name too. A gateway whose
-/// record can't be read is said, and the fork goes direct.
+/// gateway doesn't know). A gateway whose record can't be read is said,
+/// and the fork goes direct.
 pub fn upstream(
     chainz: &Chainz,
     runtime: &Runtime,
     parent: &str,
     chain_id: u64,
     pinned: &Pinned,
-) -> Result<(Target, &'static str)> {
+) -> Result<(Target, Via)> {
     let gateway = match runtime.gateway() {
         _ if pinned.one_off => None,
         Ok(GatewayState::Up(info)) => Route::through_gateway(
@@ -197,12 +195,12 @@ pub fn upstream(
         Some(route) => route,
         None => chainz.direct_route(parent, chain_id, &pinned.name, &pinned.endpoint)?,
     };
-    let name = if route.via_gateway {
-        "gateway"
+    let via = if route.via_gateway {
+        Via::Gateway
     } else {
-        "proxy"
+        Via::Endpoint
     };
-    Ok((net::to_target(&route)?, name))
+    Ok((net::to_target(&route)?, via))
 }
 
 #[cfg(test)]
@@ -232,7 +230,7 @@ mod tests {
         assert!(store.runtime.gateway().is_err());
         let (target, route) =
             upstream(&store.chainz, &store.runtime, "eth", 1, &pinned(&store)).unwrap();
-        assert_eq!(route, "proxy");
+        assert_eq!(route, Via::Endpoint);
         assert!(
             target.url().as_str().starts_with("https://a.example"),
             "{target:?}"

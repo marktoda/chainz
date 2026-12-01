@@ -11,7 +11,7 @@ use crate::common::{
 };
 use chainz_core::runtime::GatewayState;
 use chainz_rpc::control::{Backlog, EventsOptions, RecordStatus, Window};
-use chainz_rpc::{Capabilities, ErrorClass, HealthStore};
+use chainz_rpc::{Capabilities, EndpointId, ErrorClass, HealthStore};
 use serde_json::{Value, json};
 
 const RAW_TX: &str = "0x02f86c0180843b9aca00847735940082520894f39fd6e51aad88f6f4ce6ab8827279cfffb92266865af3107a400080c001a0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -617,8 +617,9 @@ async fn capability_tags_steer_debug_trace_and_old_block_reads() {
     Rig::write_config(dir.path(), &toml);
     let state = dir.path().join("state");
     let tag = |endpoint: &str, caps: Capabilities| {
+        let url = [&a, &b, &c][usize::from(endpoint.as_bytes()[0] - b'a')].url();
         let mut store = HealthStore::load(&state).unwrap();
-        store.set_capabilities(1, endpoint, caps);
+        store.set_capabilities(EndpointId::new(1, endpoint, &url), caps);
         store.save().unwrap();
     };
     // a: a pruned node without debug. b: archive + debug. c: untagged.
@@ -758,6 +759,52 @@ async fn a_pinned_url_uses_exactly_that_endpoint() {
     );
     let reply = rig.post(&rig.path("eth", Some("nope")), &call).await;
     assert_eq!(reply.status, 400);
+}
+
+/// Batches of every size count in one `batch` series, and the inspector
+/// knows what each one called (`serve log --method` filters on it).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn batches_share_one_metrics_series_and_keep_their_methods() {
+    let a = named("a");
+    let b = named("b");
+    let rig = pair(&a, &b).await;
+    let call = |id, method| json!({"jsonrpc":"2.0","id":id,"method":method,"params":[]});
+    let path = rig.path("eth", None);
+    rig.post(&path, &json!([call(1, "eth_chainId"), call(2, "eth_call")]))
+        .await;
+    rig.post(
+        &path,
+        &json!([
+            call(1, "eth_chainId"),
+            call(2, "eth_chainId"),
+            call(3, "eth_gasPrice")
+        ]),
+    )
+    .await;
+
+    let metrics = rig.control().metrics().await.unwrap();
+    let rows = &metrics.window(Window::Short).unwrap().rows;
+    let methods: Vec<(&str, u64)> = rows
+        .iter()
+        .map(|r| (r.method.as_str(), r.requests))
+        .collect();
+    assert_eq!(methods, [("batch", 2)]);
+
+    let mut records = rig
+        .control()
+        .events(EventsOptions {
+            backlog: Backlog::All,
+            after_id: None,
+            follow: false,
+        })
+        .await
+        .unwrap();
+    let first = records.recv().await.unwrap();
+    let second = records.recv().await.unwrap();
+    assert_eq!(first.method, "batch(2)");
+    assert_eq!(first.batch, ["eth_chainId", "eth_call"]);
+    assert!(first.calls("ETH_CALL") && !second.calls("eth_call"));
+    assert!(second.calls("eth_gasPrice") && !second.calls("batch(3)"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1096,7 +1143,7 @@ async fn a_change_already_reloaded_is_not_reloaded_again_by_the_watch() {
     let mut reloads = || {
         let mut n = 0;
         while let Ok(notice) = notices.try_recv() {
-            n += usize::from(notice.contains("reloaded"));
+            n += usize::from(notice.text().contains("reloaded"));
         }
         n
     };
@@ -1145,7 +1192,7 @@ async fn secrets_and_headers_are_applied_upstream_and_follow_reloads() {
     let mut notices = rig.gateway().notices();
     write_secrets("two");
     tokio::time::timeout(Duration::from_secs(5), async {
-        while !notices.recv().await.unwrap().contains("reloaded") {}
+        while !notices.recv().await.unwrap().text().contains("reloaded") {}
     })
     .await
     .expect("no reload");

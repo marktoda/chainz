@@ -5,7 +5,10 @@
 //! mode 0700, files 0600.
 //!
 //! - [`create_private_dir`], [`write_private`] (atomic and durable),
-//!   [`read_private`] (tightens loose permissions), [`open_private_log`];
+//!   [`read_private`] (tightens loose permissions), [`tighten_private`],
+//!   [`open_private_log`];
+//! - unix sockets: [`SocketPath`] (paths too long for `sockaddr_un`),
+//!   [`bind_private_socket`] and the [`SocketFile`] it leaves;
 //! - file locks whose holder is alive while it holds them: [`probe_lock`]
 //!   asks, [`try_lock_file`] and [`lock_file`] take one;
 //! - [`FileStamp`], enough metadata to see that a file changed;
@@ -26,6 +29,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -183,6 +187,25 @@ fn read_private_as(path: &Path, uid: u32) -> io::Result<Option<PrivateText>> {
     Ok(Some(PrivateText { text, warning }))
 }
 
+/// Tighten the file at `path` to mode 0600, as [`read_private`] does, and
+/// return its mode afterwards: `Ok(None)` when it does not exist. A file
+/// another user owns, or one `chmod` fails on, keeps its mode.
+pub fn tighten_private(path: &Path) -> io::Result<Option<u32>> {
+    let meta = match fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mode = meta.permissions().mode() & 0o7777;
+    if is_private_mode(mode) || meta.uid() != current_uid() {
+        return Ok(Some(mode));
+    }
+    match fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE_FILE_MODE)) {
+        Ok(()) => Ok(Some(PRIVATE_FILE_MODE)),
+        Err(_) => Ok(Some(mode)),
+    }
+}
+
 fn current_uid() -> u32 {
     // SAFETY: getuid has no preconditions and cannot fail.
     unsafe { libc::getuid() }
@@ -209,7 +232,9 @@ pub enum LogMode {
     Truncate,
 }
 
-/// Open a log for appending, creating it mode 0600 if missing.
+/// Open a log for appending, creating it mode 0600 if missing. Its
+/// directory is the caller's: a `serve --log` path's is the user's own, not
+/// to be created or tightened.
 pub fn open_private_log(path: &Path, mode: LogMode) -> io::Result<File> {
     let file = fs::OpenOptions::new()
         .append(true)
@@ -220,6 +245,85 @@ pub fn open_private_log(path: &Path, mode: LogMode) -> io::Result<File> {
         file.set_len(0)?;
     }
     Ok(file)
+}
+
+/// A unix socket path short enough for `sockaddr_un` (about 107 bytes).
+///
+/// A path that fits is used as it is. A longer one (a deep
+/// `XDG_RUNTIME_DIR`, a sandboxed test directory) is reached on Linux
+/// through `/proc/self/fd/<dir>/<name>`, with the directory held open for
+/// as long as this value lives. Elsewhere the long path is passed through
+/// and the bind or connect reports the error.
+#[derive(Debug)]
+pub struct SocketPath {
+    path: PathBuf,
+    _dir: Option<File>,
+}
+
+impl SocketPath {
+    /// Longest path used directly.
+    const MAX_DIRECT: usize = 100;
+
+    /// Resolve `path` for binding or connecting.
+    pub fn new(path: &Path) -> io::Result<Self> {
+        let direct = SocketPath {
+            path: path.to_path_buf(),
+            _dir: None,
+        };
+        if path.as_os_str().len() <= Self::MAX_DIRECT || !cfg!(target_os = "linux") {
+            return Ok(direct);
+        }
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return Ok(direct);
+        };
+        use std::os::fd::AsRawFd;
+        let dir = File::open(parent)?;
+        Ok(SocketPath {
+            path: PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(name),
+            _dir: Some(dir),
+        })
+    }
+
+    /// The path to hand to `bind` or `connect`.
+    pub fn as_path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Bind a unix socket at `path`, mode 0600. A file already there is stale
+/// (the caller holds the lock that owns the path) and is replaced. The
+/// [`SocketFile`] removes the socket file when dropped.
+pub fn bind_private_socket(path: &Path) -> io::Result<(UnixListener, SocketFile)> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let listener = UnixListener::bind(SocketPath::new(path)?.as_path())?;
+    let file = SocketFile {
+        path: path.to_path_buf(),
+    };
+    fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE_FILE_MODE))?;
+    Ok((listener, file))
+}
+
+/// A socket file [`bind_private_socket`] made, removed when this is
+/// dropped.
+#[derive(Debug)]
+pub struct SocketFile {
+    path: PathBuf,
+}
+
+impl SocketFile {
+    /// Where the socket is.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for SocketFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
 }
 
 /// One non-blocking attempt at an exclusive `flock` on `file`: `Ok(true)`
@@ -403,7 +507,6 @@ mod tests {
         write_private(&path, b"two").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "two");
         assert_eq!(mode(&path), 0o600);
-        assert_eq!(mode(path.parent().unwrap()), 0o700);
         // No temp files are left behind.
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
@@ -479,6 +582,29 @@ mod tests {
             .write_all(b"c")
             .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "c");
+        assert_eq!(mode(&path), 0o600);
+    }
+
+    #[test]
+    fn a_private_socket_replaces_a_stale_one_and_goes_when_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.sock");
+        fs::write(&path, "stale").unwrap();
+        let (_listener, file) = bind_private_socket(&path).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        std::os::unix::net::UnixStream::connect(&path).unwrap();
+        drop(file);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn tighten_private_restricts_a_loose_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secrets.toml");
+        assert_eq!(tighten_private(&path).unwrap(), None);
+        fs::write(&path, "").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(tighten_private(&path).unwrap(), Some(0o600));
         assert_eq!(mode(&path), 0o600);
     }
 

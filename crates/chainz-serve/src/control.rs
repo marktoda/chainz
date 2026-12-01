@@ -9,11 +9,14 @@ use std::future::Future;
 use std::io;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::Poll;
+use std::time::Duration;
 
 use bytes::Bytes;
+use chainz_os::SocketFile;
 use chainz_rpc::control::{
-    ControlRoute, EventsOptions, MetricsSnapshot, RequestRecord, SocketPath, Status, write_line,
+    ControlRoute, EventsOptions, MetricsSnapshot, RequestRecord, Status, write_line,
 };
 use http_body_util::BodyExt;
 use hyper::body::{Body, Frame, Incoming};
@@ -23,20 +26,30 @@ use tokio::net::UnixListener;
 use tokio::sync::{broadcast, watch};
 
 use crate::events::EventRing;
-use crate::http::{BoxBody, full, json, plain};
+use crate::http::{BoxBody, Tasks, full, json, plain};
 
-/// Bind the control socket at `socket`, mode 0600. A file already there
-/// is stale (the caller holds the lock or owns the directory) and is
-/// replaced.
-pub(crate) fn bind(socket: &Path) -> io::Result<UnixListener> {
-    match std::fs::remove_file(socket) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    let listener = UnixListener::bind(SocketPath::new(socket)?.as_path())?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
+/// Bind the control socket at `socket` ([`chainz_os::bind_private_socket`]):
+/// it is removed when the [`SocketFile`] is dropped.
+pub(crate) fn bind(socket: &Path) -> io::Result<(UnixListener, SocketFile)> {
+    let (listener, file) = chainz_os::bind_private_socket(socket)?;
+    listener.set_nonblocking(true)?;
+    Ok((UnixListener::from_std(listener)?, file))
+}
+
+/// Serve the control API over `state` on `listener`, among `tasks`.
+pub(crate) fn serve<S: ControlState>(
+    tasks: &mut Tasks,
+    listener: UnixListener,
+    state: Arc<S>,
+    drain: Duration,
+) {
+    let stopped = tasks.stopped();
+    let handler = move |request| {
+        let state = state.clone();
+        let stopped = stopped.clone();
+        async move { handle(&*state, request, stopped).await }
+    };
+    tasks.serve(listener, handler, drain);
 }
 
 /// What the control API serves.
@@ -256,6 +269,7 @@ mod tests {
             at_ms: 1000 + id,
             chain: "base".into(),
             method: "eth_call".into(),
+            batch: Vec::new(),
             params_summary: "@usdc.balanceOf".into(),
             upstream: "infura".into(),
             attempts: 1,

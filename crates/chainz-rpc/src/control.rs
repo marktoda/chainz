@@ -21,9 +21,10 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
+use chainz_os::SocketPath;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -194,49 +195,6 @@ pub(crate) fn read_line<T: DeserializeOwned>(buf: &mut Vec<u8>) -> Option<serde_
     None
 }
 
-/// A unix socket path short enough for `sockaddr_un` (about 107 bytes).
-///
-/// A path that fits is used as it is. A longer one (a deep
-/// `XDG_RUNTIME_DIR`, a sandboxed test directory) is reached on Linux
-/// through `/proc/self/fd/<dir>/<name>`, with the directory held open for
-/// as long as this value lives. Elsewhere the long path is passed through
-/// and the bind or connect reports the error.
-#[derive(Debug)]
-pub struct SocketPath {
-    path: PathBuf,
-    _dir: Option<std::fs::File>,
-}
-
-impl SocketPath {
-    /// Longest path used directly.
-    const MAX_DIRECT: usize = 100;
-
-    /// Resolve `path` for binding or connecting.
-    pub fn new(path: &Path) -> io::Result<Self> {
-        let direct = SocketPath {
-            path: path.to_path_buf(),
-            _dir: None,
-        };
-        if path.as_os_str().len() <= Self::MAX_DIRECT || !cfg!(target_os = "linux") {
-            return Ok(direct);
-        }
-        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-            return Ok(direct);
-        };
-        use std::os::fd::AsRawFd;
-        let dir = std::fs::File::open(parent)?;
-        Ok(SocketPath {
-            path: PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(name),
-            _dir: Some(dir),
-        })
-    }
-
-    /// The path to hand to `bind` or `connect`.
-    pub fn as_path(&self) -> &Path {
-        &self.path
-    }
-}
-
 /// Largest non-streaming response body the client accepts.
 const MAX_BODY: usize = 64 * 1024 * 1024;
 /// Largest single events line the client accepts.
@@ -381,8 +339,11 @@ pub struct RequestRecord {
     pub at_ms: u64,
     /// Chain name.
     pub chain: String,
-    /// JSON-RPC method (or a batch summary).
+    /// JSON-RPC method, or `batch(n)` for a batch.
     pub method: String,
+    /// A batch's methods, in order; empty for a single call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batch: Vec<String>,
     /// Short human-readable parameter summary.
     pub params_summary: String,
     /// Name of the endpoint that served (or last failed) the request.
@@ -395,6 +356,18 @@ pub struct RequestRecord {
     pub status: RecordStatus,
     /// Response size in bytes.
     pub response_bytes: u64,
+}
+
+impl RequestRecord {
+    /// Whether the request called `method` (ignoring case), alone or in a
+    /// batch.
+    pub fn calls(&self, method: &str) -> bool {
+        if self.batch.is_empty() {
+            self.method.eq_ignore_ascii_case(method)
+        } else {
+            self.batch.iter().any(|m| m.eq_ignore_ascii_case(method))
+        }
+    }
 }
 
 /// The outcome of a [`RequestRecord`].

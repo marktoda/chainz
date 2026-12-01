@@ -18,7 +18,7 @@ use chainz_rpc::control::{
     Backlog, ControlClient, EventsOptions, MetricsRow, MetricsTotals, MetricsWindow, RequestRecord,
     Status, Window,
 };
-use chainz_serve::Event;
+use chainz_serve::{Event, Notice};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
@@ -76,18 +76,14 @@ fn start(args: ServeArgs) -> Result<i32> {
         live: std::io::stderr().is_terminal(),
         log: args.log.clone(),
     };
-    let options = chainz_serve::Options {
-        port: args.port,
-        log: args.log,
-        ticks: foreground.live,
-    };
-    chainz_serve::run(
+    let mut config = chainz_serve::GatewayConfig::new(
         StorePaths::resolve()?,
         Runtime::resolve()?,
         crate::load::state_dir(),
-        options,
-        |event| foreground.show(event),
-    )?;
+    );
+    config.port = args.port;
+    config.log = args.log;
+    chainz_serve::run(config, foreground.live, |event| foreground.show(event))?;
     Ok(0)
 }
 
@@ -141,7 +137,8 @@ impl Foreground {
                 // `serve --detach` waits for this: serve.json is out.
                 sys::detached_ready().context("unable to redirect output to the log")?;
             }
-            Event::Notice(notice) => self.say(notice),
+            Event::Notice(Notice::Info(text)) => self.say(text),
+            Event::Notice(Notice::Warning(text)) => self.say(&format!("warning: {text}")),
             Event::Tick(gateway) => {
                 let s = gateway.summary();
                 let status = gateway.status();
@@ -379,9 +376,7 @@ fn log(args: &ServeLogArgs) -> Result<i32> {
         chain
             .as_ref()
             .is_none_or(|c| record.chain.eq_ignore_ascii_case(c))
-            && method
-                .as_ref()
-                .is_none_or(|m| record.method.eq_ignore_ascii_case(m))
+            && method.as_ref().is_none_or(|m| record.calls(m))
     };
     let client = ControlClient::new(runtime.serve_sock_path());
     net::block_on(async {
@@ -481,6 +476,7 @@ mod tests {
             at_ms: 1_794_423_731_123, // 19:02:11.123 UTC
             chain: "base".into(),
             method: "eth_call".into(),
+            batch: Vec::new(),
             params_summary: "@usdc.balanceOf latest".into(),
             upstream: "infura".into(),
             attempts: 1,

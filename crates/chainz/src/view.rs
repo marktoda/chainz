@@ -15,7 +15,7 @@ use chainz_core::labels::{LabelIndex, LabelSource};
 use chainz_core::model::{Chain, Config, Endpoint};
 use chainz_core::{names, redact, style as look};
 use chainz_rpc::health;
-use chainz_rpc::{ErrorClass, Health, HealthSample, HealthStore};
+use chainz_rpc::{EndpointId, ErrorClass, Health, HealthSample, HealthStore};
 use console::{Alignment, pad_str, style};
 use serde::Serialize;
 use std::fmt::Write;
@@ -105,8 +105,8 @@ impl EndpointHealth {
     pub fn for_chain(store: &HealthStore, chain: &Chain) -> Vec<Self> {
         let latest: Vec<Option<&HealthSample>> = chain
             .rpcs
-            .keys()
-            .map(|name| store.latest(chain.id, name))
+            .iter()
+            .map(|(name, endpoint)| store.latest(EndpointId::new(chain.id, name, &endpoint.url)))
             .collect();
         let judged = health::judge_latest(&latest);
         chain
@@ -119,7 +119,10 @@ impl EndpointHealth {
                 head: sample.and_then(|s| s.head),
                 probed_at_ms: sample.map(|s| s.at_ms),
                 error: sample.and_then(|s| s.error),
-                tags: store.tags(chain.id, name, endpoint.is_websocket()),
+                tags: store.tags(
+                    EndpointId::new(chain.id, name, &endpoint.url),
+                    endpoint.is_websocket(),
+                ),
                 health: judged.map(|j| j.health),
             })
             .collect()
@@ -349,7 +352,7 @@ pub fn compact(config: &Config, reveal: bool, health: Option<(&HealthStore, u64)
         let latest = config
             .chains
             .values()
-            .filter_map(|c| store.latest(c.id, &c.rpc))
+            .filter_map(|c| store.latest(active_history(c)?))
             .map(|s| s.at_ms)
             .max()?;
         Some(fmt::age_since(now_ms, latest))
@@ -361,6 +364,12 @@ pub fn compact(config: &Config, reveal: bool, health: Option<(&HealthStore, u64)
     out
 }
 
+/// The health history of `chain`'s active endpoint, when it has one.
+fn active_history(chain: &Chain) -> Option<EndpointId<'_>> {
+    let endpoint = chain.active()?;
+    Some(EndpointId::new(chain.id, &chain.rpc, &endpoint.url))
+}
+
 /// Recorded health older than this is drawn dim, with its age.
 const STALE_MS: u64 = 60 * 60 * 1_000;
 
@@ -368,7 +377,9 @@ const STALE_MS: u64 = 60 * 60 * 1_000;
 /// last samples as a sparkline and the latest latency (or what failed),
 /// all dim once it is over an hour old; `-` when never checked.
 fn recorded_health(store: &HealthStore, chain: &Chain, now_ms: u64) -> String {
-    let samples = store.samples(chain.id, &chain.rpc);
+    let samples = active_history(chain)
+        .map(|id| store.samples(id))
+        .unwrap_or_default();
     let Some(latest) = samples.last() else {
         return ui::faint("-");
     };
@@ -588,6 +599,12 @@ fn endpoint_table(endpoints: &[EndpointView], now_ms: u64, rich: bool) -> String
 mod tests {
     use super::*;
 
+    /// Endpoint `name`'s history on the chain with ID `id`.
+    fn history<'a>(config: &'a Config, id: u64, name: &'a str) -> EndpointId<'a> {
+        let (_, chain) = config.chain_by_id(id).unwrap();
+        EndpointId::new(id, name, &chain.rpcs[name].url)
+    }
+
     #[test]
     fn health_cells_show_latency_lag_or_the_failure() {
         let ms = Some(Duration::from_millis(42));
@@ -672,12 +689,14 @@ mod tests {
             error,
         };
         let mut store = HealthStore::empty();
-        store.record(1, "infura", sample(now - 9_000, 40, None));
-        store.record(1, "infura", sample(now - 5_000, 400, None));
+        store.record(history(&config, 1, "infura"), sample(now - 9_000, 40, None));
+        store.record(
+            history(&config, 1, "infura"),
+            sample(now - 5_000, 400, None),
+        );
         // Over an hour old: drawn dim, the failure as a cross.
         store.record(
-            42161,
-            "down",
+            history(&config, 42161, "down"),
             sample(now - 2 * STALE_MS, 5, Some(ErrorClass::Timeout)),
         );
         assert_eq!(

@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use chainz_rpc::health;
-use chainz_rpc::{HealthSample, HealthStore};
+use chainz_rpc::{EndpointId, HealthSample, HealthStore};
 
 use super::push_capped;
 use super::status::{SLOW_FACTOR, SLOW_FLOOR_MS, lag_blocks};
@@ -100,13 +100,16 @@ impl ChainState {
         let endpoints: Vec<EndpointState> = plan
             .endpoints
             .iter()
-            .map(|e| EndpointState {
-                info: e.info.clone(),
-                active: e.info.name == plan.info.active,
-                tags: store.tags(id, &e.info.name, e.info.websocket),
-                samples: store.samples(id, &e.info.name).into(),
-                live: false,
-                message: None,
+            .map(|e| {
+                let history = EndpointId::new(id, &e.info.name, &e.config_url);
+                EndpointState {
+                    info: e.info.clone(),
+                    active: e.info.name == plan.info.active,
+                    tags: store.tags(history, e.info.websocket),
+                    samples: store.samples(history).into(),
+                    live: false,
+                    message: None,
+                }
             })
             .collect();
         let samples = endpoints

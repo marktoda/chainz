@@ -16,6 +16,7 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
+use crate::Notice;
 use crate::events::EventRing;
 
 /// Records queued for the log writer before new ones are dropped.
@@ -44,7 +45,7 @@ impl Inspector {
     /// is reported on `notices`.
     pub async fn new(
         log: Option<&Path>,
-        notices: broadcast::Sender<String>,
+        notices: broadcast::Sender<Notice>,
     ) -> std::io::Result<(Self, Option<JoinHandle<()>>)> {
         Inspector::with_queue(log, notices, LOG_QUEUE).await
     }
@@ -53,7 +54,7 @@ impl Inspector {
     /// writer drops them.
     async fn with_queue(
         log: Option<&Path>,
-        notices: broadcast::Sender<String>,
+        notices: broadcast::Sender<Notice>,
         queue: usize,
     ) -> std::io::Result<(Self, Option<JoinHandle<()>>)> {
         let dropped = Arc::new(AtomicU64::new(0));
@@ -103,19 +104,19 @@ async fn write_log(
     file: tokio::fs::File,
     mut records: mpsc::Receiver<RequestRecord>,
     dropped: Arc<AtomicU64>,
-    notices: broadcast::Sender<String>,
+    notices: broadcast::Sender<Notice>,
 ) {
     let mut out = BufWriter::new(file);
     let mut tick = tokio::time::interval(LOG_FLUSH);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut reported = 0;
-    let mut report_drops = |notices: &broadcast::Sender<String>| {
+    let mut report_drops = |notices: &broadcast::Sender<Notice>| {
         let now = dropped.load(Ordering::Relaxed);
         if now > reported {
-            let _ = notices.send(format!(
+            let _ = notices.send(Notice::Info(format!(
                 "request log: {} records dropped (the log file can't keep up)",
                 now - reported
-            ));
+            )));
             reported = now;
         }
     };
@@ -127,10 +128,10 @@ async fn write_log(
                     match write_line(&record) {
                         Ok(line) => out.write_all(&line).await?,
                         Err(error) => {
-                            let _ = notices.send(format!(
+                            let _ = notices.send(Notice::Info(format!(
                                 "request log: record {} skipped: {error}",
                                 record.id
-                            ));
+                            )));
                         }
                     }
                 }
@@ -145,9 +146,9 @@ async fn write_log(
     .await;
     report_drops(&notices);
     if let Err(error) = written {
-        let _ = notices.send(format!(
+        let _ = notices.send(Notice::Info(format!(
             "request log: write failed, logging stopped: {error}"
-        ));
+        )));
     }
 }
 
@@ -163,6 +164,7 @@ mod tests {
             at_ms: n,
             chain: "eth".into(),
             method: "eth_call".into(),
+            batch: Vec::new(),
             params_summary: String::new(),
             upstream: "a".into(),
             attempts: 1,
@@ -172,7 +174,7 @@ mod tests {
         }
     }
 
-    fn notices() -> broadcast::Sender<String> {
+    fn notices() -> broadcast::Sender<Notice> {
         broadcast::channel(16).0
     }
 
@@ -246,7 +248,7 @@ mod tests {
         writer.unwrap().await.unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 4);
         let notice = heard.recv().await.unwrap();
-        assert!(notice.contains("6 records dropped"), "{notice}");
+        assert!(notice.text().contains("6 records dropped"), "{notice:?}");
     }
 
     #[cfg(target_os = "linux")]
@@ -262,6 +264,6 @@ mod tests {
         inspector.close_log();
         writer.unwrap().await.unwrap();
         let notice = heard.recv().await.unwrap();
-        assert!(notice.contains("write failed"), "{notice}");
+        assert!(notice.text().contains("write failed"), "{notice:?}");
     }
 }

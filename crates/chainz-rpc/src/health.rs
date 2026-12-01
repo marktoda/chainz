@@ -1,6 +1,6 @@
 //! Endpoint health: the one place that says what "healthy", "lagging" and
-//! "failing" mean, how endpoints are ranked, and how probe results are
-//! recorded in the [`HealthStore`].
+//! "failing" mean, how endpoints are ranked, and how probes are taken
+//! ([`probe_endpoint`]) and recorded in the [`HealthStore`] ([`record`]).
 //!
 //! # Lag thresholds
 //!
@@ -20,10 +20,12 @@
 
 use std::time::Duration;
 
-use crate::capabilities::Capabilities;
+use crate::capabilities::{Capabilities, probe_capabilities};
+use crate::client::RpcClient;
 use crate::error::ErrorClass;
-use crate::history::{HealthSample, HealthStore};
-use crate::probe::ProbeResult;
+use crate::history::{EndpointId, HealthSample, HealthStore};
+use crate::probe::{ProbeResult, probe};
+use crate::target::Target;
 
 /// An endpoint more than this many blocks behind the best head among its
 /// peers is lagging.
@@ -259,8 +261,12 @@ pub struct EndpointProbe {
     pub chain_id: u64,
     /// The endpoint's name.
     pub endpoint: String,
+    /// The endpoint's configured URL ([`EndpointId::url`]).
+    pub url: String,
     /// The probe.
     pub result: ProbeResult,
+    /// When it came in, unix milliseconds.
+    pub at_ms: u64,
     /// Its capabilities, when they were probed too.
     pub capabilities: Option<Capabilities>,
 }
@@ -277,20 +283,65 @@ impl Observation for EndpointProbe {
     }
 }
 
+impl EndpointProbe {
+    /// Which endpoint's history it belongs to.
+    pub fn id(&self) -> EndpointId<'_> {
+        EndpointId::new(self.chain_id, &self.endpoint, &self.url)
+    }
+
+    /// The sample its history keeps.
+    pub fn sample(&self) -> HealthSample {
+        HealthSample::from_probe(&self.result, self.at_ms)
+    }
+}
+
+/// How much to ask an endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Depth {
+    /// The health probe only.
+    Health,
+    /// The health probe, then (when it answered) its capabilities.
+    Capabilities,
+}
+
+/// Probe `target`, the endpoint configured as `url`, as deep as `depth`
+/// says. `probed` sees the health probe as soon as it is in, before any
+/// capability probe.
+pub async fn probe_endpoint(
+    client: &RpcClient,
+    target: &Target,
+    url: &str,
+    depth: Depth,
+    probed: impl FnOnce(&ProbeResult),
+) -> EndpointProbe {
+    let result = probe(client, target, target.chain_id()).await;
+    let at_ms = chainz_os::now_ms();
+    probed(&result);
+    let capabilities = match depth {
+        Depth::Capabilities if result.is_ok() => Some(probe_capabilities(client, target).await),
+        _ => None,
+    };
+    EndpointProbe {
+        chain_id: target.chain_id(),
+        endpoint: target.name().to_string(),
+        url: url.to_string(),
+        result,
+        at_ms,
+        capabilities,
+    }
+}
+
 /// Record `probes` in `store` (a sample each, plus capabilities where
-/// probed) and save it; see [`HealthStore::save_or_warn`].
+/// probed) and save it; see [`HealthStore::save_or_warn`]. Every probe
+/// chainz records goes through here.
 pub fn record<'a>(
     store: &mut HealthStore,
     probes: impl IntoIterator<Item = &'a EndpointProbe>,
 ) -> Option<String> {
     for probe in probes {
-        store.record(
-            probe.chain_id,
-            &probe.endpoint,
-            HealthSample::from_probe(&probe.result),
-        );
+        store.record(probe.id(), probe.sample());
         if let Some(capabilities) = &probe.capabilities {
-            store.set_capabilities(probe.chain_id, &probe.endpoint, capabilities.clone());
+            store.set_capabilities(probe.id(), capabilities.clone());
         }
     }
     store.save_or_warn()
@@ -341,7 +392,7 @@ mod tests {
     fn samples_classify_like_probes() {
         let samples: Vec<HealthSample> = [ok(10, 1000), ok(10, 979), err(1, RpcError::Connect)]
             .iter()
-            .map(HealthSample::from_probe)
+            .map(|p| HealthSample::from_probe(p, 0))
             .collect();
         assert_eq!(
             classify(&samples),
@@ -440,7 +491,9 @@ mod tests {
             EndpointProbe {
                 chain_id: 1,
                 endpoint: "a".into(),
+                url: "https://a.example/".into(),
                 result: ok(12, 100),
+                at_ms: 1,
                 capabilities: Some(Capabilities {
                     archive: Some(true),
                     ..Capabilities::default()
@@ -449,18 +502,18 @@ mod tests {
             EndpointProbe {
                 chain_id: 1,
                 endpoint: "b".into(),
+                url: "https://b.example/".into(),
                 result: err(4, RpcError::Timeout),
+                at_ms: 1,
                 capabilities: None,
             },
         ];
         assert_eq!(record(&mut store, &probes), None);
         let loaded = HealthStore::load(dir.path()).unwrap();
-        assert_eq!(loaded.latest(1, "a").unwrap().head, Some(100));
-        assert_eq!(
-            loaded.latest(1, "b").unwrap().error,
-            Some(ErrorClass::Timeout)
-        );
-        assert_eq!(loaded.capabilities(1, "a").unwrap().archive, Some(true));
-        assert!(loaded.capabilities(1, "b").is_none());
+        let [a, b] = probes.each_ref().map(EndpointProbe::id);
+        assert_eq!(loaded.latest(a).unwrap().head, Some(100));
+        assert_eq!(loaded.latest(b).unwrap().error, Some(ErrorClass::Timeout));
+        assert_eq!(loaded.capabilities(a).unwrap().archive, Some(true));
+        assert!(loaded.capabilities(b).is_none());
     }
 }

@@ -59,9 +59,77 @@ impl Capabilities {
     }
 }
 
+/// What a request needs from its endpoint, in [`Capabilities`] terms.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Needs {
+    /// `debug_*`: [`Capabilities::debug_trace`].
+    pub debug: bool,
+    /// `trace_*`: [`Capabilities::trace_block`].
+    pub trace: bool,
+    /// State at a block a full node may have pruned
+    /// ([`Needs::is_historical`]): [`Capabilities::archive`].
+    pub archive: bool,
+}
+
+impl Needs {
+    /// Non-archive nodes keep state for about this many recent blocks.
+    pub const ARCHIVE_DEPTH: u64 = 128;
+
+    /// What calling `method` needs, whatever its params.
+    pub fn of_method(method: &str) -> Needs {
+        Needs {
+            debug: method.starts_with("debug_"),
+            trace: method.starts_with("trace_"),
+            archive: false,
+        }
+    }
+
+    /// Whether state at `block` is older than a full node keeps, with the
+    /// chain at `head`.
+    pub fn is_historical(block: u64, head: u64) -> bool {
+        block.saturating_add(Self::ARCHIVE_DEPTH) < head
+    }
+
+    /// Whether anything is needed.
+    pub fn any(&self) -> bool {
+        self.debug || self.trace || self.archive
+    }
+
+    /// Both sets of needs.
+    pub fn union(self, other: Needs) -> Needs {
+        Needs {
+            debug: self.debug || other.debug,
+            trace: self.trace || other.trace,
+            archive: self.archive || other.archive,
+        }
+    }
+
+    /// Whether an endpoint with `caps` serves everything needed:
+    /// `Some(false)` if a needed capability is known missing, `None` if
+    /// none is known missing but at least one is unknown.
+    pub fn met_by(self, caps: Option<&Capabilities>) -> Option<bool> {
+        let wanted = [
+            (self.archive, caps.and_then(|c| c.archive)),
+            (self.debug, caps.and_then(|c| c.debug_trace)),
+            (self.trace, caps.and_then(|c| c.trace_block)),
+        ];
+        let mut unknown = false;
+        for (needed, tag) in wanted {
+            match (needed, tag) {
+                (false, _) | (true, Some(true)) => {}
+                (true, Some(false)) => return Some(false),
+                (true, None) => unknown = true,
+            }
+        }
+        if unknown { None } else { Some(true) }
+    }
+}
+
 /// Probe what `target` supports.
 ///
-/// - archive: `eth_getBalance(zero address, block 1)` succeeds;
+/// - archive: `eth_getBalance(zero address, block 1)` succeeds (`fork
+///   --block` asks for it at any block: a fork reads state there long after
+///   a full node would have pruned it);
 /// - debug / trace: `debug_traceTransaction(zero hash)` / `trace_block(1)`
 ///   errors with something other than "method missing";
 /// - max_logs_range: the largest of a fixed set of ranges, tried from the
@@ -228,5 +296,32 @@ mod tests {
         ] {
             assert!(!refuses_range(&e), "{e:?}");
         }
+    }
+
+    #[test]
+    fn needs_are_met_only_by_known_capabilities() {
+        let archive = Needs {
+            archive: true,
+            ..Needs::default()
+        };
+        let both = Needs {
+            debug: true,
+            ..archive
+        };
+        assert_eq!(Needs::default().met_by(None), Some(true));
+        assert_eq!(archive.met_by(None), None);
+        let tagged = Capabilities {
+            archive: Some(true),
+            ..Capabilities::default()
+        };
+        assert_eq!(archive.met_by(Some(&tagged)), Some(true));
+        assert_eq!(both.met_by(Some(&tagged)), None);
+        let no_debug = Capabilities {
+            debug_trace: Some(false),
+            ..tagged
+        };
+        assert_eq!(both.met_by(Some(&no_debug)), Some(false));
+        assert!(Needs::is_historical(100, 1000));
+        assert!(!Needs::is_historical(1000 - 128, 1000));
     }
 }

@@ -21,17 +21,16 @@ use hyper_util::server::graceful::GracefulShutdown;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use tokio::sync::watch;
-use tokio::task::JoinSet;
+use tokio::task::{JoinHandle, JoinSet};
 
 use serde_json::{Value, json};
 
 use crate::auth;
 
 /// The `Retry-After` sent with a 429 when the upstream named no wait.
-pub(crate) const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(2);
+pub(crate) const DEFAULT_RETRY_AFTER: Duration = chainz_rpc::upstream::SAME_ENDPOINT_WAIT;
 
-/// How long open connections get to finish once the gateway stops, by
-/// default.
+/// How long open connections get to finish once the gateway stops.
 pub(crate) const DRAIN: Duration = Duration::from_secs(5);
 
 pub(crate) type BoxBody = http_body_util::combinators::UnsyncBoxBody<Bytes, Infallible>;
@@ -62,23 +61,35 @@ pub(crate) const PINNED: &str = "chainz proxy";
 
 /// A JSON-RPC answer on its way to the client.
 #[derive(Debug, Clone)]
-pub struct Reply {
-    /// HTTP status.
-    pub status: u16,
-    /// JSON body.
-    pub body: Bytes,
+pub(crate) struct Reply {
+    status: StatusCode,
+    body: Bytes,
     /// `Retry-After`, on a 429.
-    pub retry_after: Option<Duration>,
+    retry_after: Option<Duration>,
 }
 
 impl Reply {
+    /// An upstream's answer, passed on as it is.
+    pub(crate) fn ok(body: Bytes) -> Reply {
+        Reply {
+            status: StatusCode::OK,
+            body,
+            retry_after: None,
+        }
+    }
+
     /// A JSON-RPC error made by the gateway itself.
-    pub fn error(status: u16, id: &Value, code: i64, message: &str) -> Reply {
+    pub(crate) fn error(status: StatusCode, id: &Value, code: i64, message: &str) -> Reply {
         Reply::rpc_error(status, id, code, format!("{GATEWAY}: {message}"))
     }
 
+    /// The body's size in bytes.
+    pub(crate) fn len(&self) -> usize {
+        self.body.len()
+    }
+
     /// A JSON-RPC error object with `message` as it is.
-    fn rpc_error(status: u16, id: &Value, code: i64, message: String) -> Reply {
+    fn rpc_error(status: StatusCode, id: &Value, code: i64, message: String) -> Reply {
         let body = json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -98,12 +109,18 @@ impl Reply {
     /// so a client never mistakes it for chain state. The message is
     /// `<who>: <upstream>: <error>`, with `who` [`GATEWAY`] or [`PINNED`];
     /// [`RpcError`]'s text never includes a URL or a header value.
-    pub fn failure(error: &RpcError, id: &Value, who: &str, upstream: &str) -> Reply {
-        let (status, code) = match error {
-            RpcError::RateLimited { .. } => (429, LIMIT_EXCEEDED),
-            RpcError::Timeout => (504, SERVER_ERROR),
-            RpcError::Http(status) if (400..600).contains(status) => (*status, SERVER_ERROR),
-            _ => (502, SERVER_ERROR),
+    pub(crate) fn failure(error: &RpcError, id: &Value, who: &str, upstream: &str) -> Reply {
+        let passed_on = match error {
+            RpcError::Http(status) => StatusCode::from_u16(*status)
+                .ok()
+                .filter(|s| s.is_client_error() || s.is_server_error()),
+            _ => None,
+        };
+        let (status, code) = match (error, passed_on) {
+            (RpcError::RateLimited { .. }, _) => (StatusCode::TOO_MANY_REQUESTS, LIMIT_EXCEEDED),
+            (RpcError::Timeout, _) => (StatusCode::GATEWAY_TIMEOUT, SERVER_ERROR),
+            (_, Some(status)) => (status, SERVER_ERROR),
+            _ => (StatusCode::BAD_GATEWAY, SERVER_ERROR),
         };
         let message = format!("{who}: {upstream}: {error}");
         let mut reply = Reply::rpc_error(status, id, code, message);
@@ -114,9 +131,8 @@ impl Reply {
     }
 
     /// As an HTTP response.
-    pub fn into_response(self) -> Response<BoxBody> {
-        let status = StatusCode::from_u16(self.status).unwrap_or(StatusCode::BAD_GATEWAY);
-        let mut response = json(status, self.body);
+    pub(crate) fn into_response(self) -> Response<BoxBody> {
+        let mut response = json(self.status, self.body);
         if let Some(wait) = self.retry_after {
             response
                 .headers_mut()
@@ -212,6 +228,68 @@ impl Listener for UnixListener {
     type Stream = UnixStream;
     async fn accept(&self) -> std::io::Result<UnixStream> {
         Ok(UnixListener::accept(self).await?.0)
+    }
+}
+
+/// The tasks of a running server, which stop together: on [`Tasks::stop`]
+/// each gets until a deadline to finish, and dropping them aborts them
+/// at once.
+pub(crate) struct Tasks {
+    stop: watch::Sender<bool>,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl Tasks {
+    pub(crate) fn new() -> Tasks {
+        Tasks {
+            stop: watch::channel(false).0,
+            tasks: Vec::new(),
+        }
+    }
+
+    /// The stop signal, for a task to end on.
+    pub(crate) fn stopped(&self) -> watch::Receiver<bool> {
+        self.stop.subscribe()
+    }
+
+    /// Run `task` until the others stop.
+    pub(crate) fn spawn(&mut self, task: impl Future<Output = ()> + Send + 'static) {
+        self.tasks.push(tokio::spawn(task));
+    }
+
+    /// Serve HTTP/1.1 on `listener` ([`serve`]), draining for up to `drain`
+    /// on stop.
+    pub(crate) fn serve<L, H, F>(&mut self, listener: L, handler: H, drain: Duration)
+    where
+        L: Listener,
+        H: Fn(Request<Incoming>) -> F + Clone + Send + Sync + 'static,
+        F: Future<Output = Response<BoxBody>> + Send + 'static,
+    {
+        self.spawn(serve(listener, handler, self.stopped(), drain));
+    }
+
+    /// Signal stop, and wait for every task until `deadline`; whatever is
+    /// still running then is aborted.
+    pub(crate) async fn stop(&mut self, deadline: tokio::time::Instant) {
+        let _ = self.stop.send(true);
+        for mut task in std::mem::take(&mut self.tasks) {
+            tokio::select! {
+                _ = &mut task => {}
+                _ = tokio::time::sleep_until(deadline) => {
+                    task.abort();
+                    let _ = task.await;
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Tasks {
+    fn drop(&mut self) {
+        let _ = self.stop.send(true);
+        for task in &self.tasks {
+            task.abort();
+        }
     }
 }
 

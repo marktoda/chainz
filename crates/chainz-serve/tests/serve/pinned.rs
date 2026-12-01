@@ -1,14 +1,14 @@
 //! The pinned (single-endpoint) proxy against a scripted mock upstream on
 //! loopback.
-use crate::common::{Answer, Mock, Response, eventually, http, named};
+use crate::common::{Answer, Mock, Response, Rig, eth_config, eventually, http, named};
 use chainz_core::runtime::GatewayAddr;
-use chainz_rpc::{RpcClient, Target};
-use chainz_serve::PinnedProxy;
+use chainz_rpc::Target;
+use chainz_serve::{PinnedProxy, Via};
 use serde_json::json;
 
 async fn proxy_to(mock: &Mock) -> PinnedProxy {
     let target = Target::new(1, "pinned", &mock.url(), &[]).unwrap();
-    PinnedProxy::start(RpcClient::new(), target).await.unwrap()
+    PinnedProxy::start(target, Via::Endpoint).await.unwrap()
 }
 
 /// The proxy's port and token, read back from its URL.
@@ -138,4 +138,19 @@ async fn dropping_releases_the_port() {
     let port = addr_of(&proxy).port;
     drop(proxy);
     eventually(|| std::net::TcpStream::connect(("127.0.0.1", port)).is_err()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn through_a_gateway_only_the_gateway_retries() {
+    let a = Mock::start_probed(|_| Answer::Http(503, None));
+    let rig = Rig::start(&eth_config("a", &[], &[("a", a.url())])).await;
+    let url = format!("http://{}{}", rig.host(), rig.path("eth", Some("a")));
+    let target = Target::new(1, "a", &url, &[]).unwrap();
+    let proxy = PinnedProxy::start(target, Via::Gateway).await.unwrap();
+
+    let reply = post(&proxy, BODY).await;
+    assert_eq!(reply.status, 503);
+    // The gateway tries twice on a pinned read; the proxy adds no retries
+    // of its own on top (it used to: three times two).
+    assert_eq!(a.calls().len(), 2);
 }
