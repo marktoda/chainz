@@ -567,11 +567,9 @@ fn detach_returns_once_registered_and_stop_all_stops_it() {
     assert_eq!(stdout(&stop), "stopped scratch\n");
     // `stop` returns once the supervisor has let go of the fork, which is
     // a moment before the two processes are gone.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while (pid_running(supervisor) || pid_running(anvil)) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(!pid_running(supervisor) && !pid_running(anvil));
+    wait_until("the supervisor and anvil gone", Duration::from_secs(10), || {
+        !pid_running(supervisor) && !pid_running(anvil)
+    });
     assert!(registry_is_empty(&sb));
 
     // A detached fork that can't start reports why and leaves nothing.
