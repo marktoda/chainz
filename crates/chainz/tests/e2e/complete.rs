@@ -2,6 +2,7 @@
 //! protocol as the loaders drive it.
 
 use crate::common::*;
+use chainz_core::runtime::ForkRecord;
 
 const ROUTER: &str = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf";
 
@@ -144,21 +145,11 @@ fn chain_arguments_complete_names_and_aliases() {
 #[test]
 fn chain_arguments_include_live_forks_only() {
     let sb = fixture();
-    fs::create_dir_all(sb.forks_dir()).unwrap();
-    let record = |name: &str| {
-        serde_json::json!({
-            "format": 1, "name": name, "pid": std::process::id(), "anvil_pid": 1,
-            "port": 8601, "parent": "base", "chain_id": 8453, "fork_block": null,
-            "started_at": 0, "ready": true
-        })
-        .to_string()
-    };
-    // A fork is live while its lock is held: this test holds base-fork's.
-    for name in ["base-fork", "dead-fork"] {
-        fs::write(sb.forks_dir().join(format!("{name}.json")), record(name)).unwrap();
-    }
-    let lock = fs::File::create(sb.forks_dir().join("base-fork.lock")).unwrap();
-    lock.try_lock().unwrap();
+    // A fork is live while its name is held: this test holds base-fork's.
+    let runtime = sb.runtime();
+    let _live =
+        chainz_core::testing::live_fork(&runtime, &ForkRecord::sample("base-fork", "base", 8601));
+    chainz_core::testing::dead_fork(&runtime, &ForkRecord::sample("dead-fork", "base", 8602));
     assert_set(fish(&sb, &["exec", "b"]), &["base", "base-fork"]);
     // Configured-only arguments never offer forks; `fork stop` offers all.
     assert_set(fish(&sb, &["ls", "b"]), &["base"]);

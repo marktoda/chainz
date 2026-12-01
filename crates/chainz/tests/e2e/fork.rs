@@ -5,6 +5,7 @@
 //! by the test.
 
 use crate::common::*;
+use chainz_core::runtime::{ForkRecord, GatewayAddr};
 use chainz_testkit::abi;
 use chainz_testkit::http::{rpc as call, try_rpc};
 use std::io::{BufRead, BufReader};
@@ -489,16 +490,16 @@ fn orphaned_anvils_of_dead_supervisors_are_reaped() {
 
     for reaper in [vec!["fork", "ls"], vec!["fork", "local"]] {
         let (mut orphan, port) = spawn_anvil(&[], true);
-        fs::create_dir_all(sb.forks_dir()).unwrap();
         // A record with no lock holder: its supervisor is gone.
-        fs::write(
-            sb.forks_dir().join("old-fork.json"),
-            json!({"format": 1, "name": "old-fork", "pid": dead_pid,
-                   "anvil_pid": orphan.0.id(), "port": port, "parent": "local",
-                   "chain_id": 31337, "fork_block": null, "started_at": 0, "ready": true})
-            .to_string(),
-        )
-        .unwrap();
+        chainz_core::testing::dead_fork(
+            &sb.runtime(),
+            &ForkRecord {
+                pid: dead_pid,
+                anvil_pid: orphan.0.id(),
+                chain_id: 31337,
+                ..ForkRecord::sample("old-fork", "local", port)
+            },
+        );
 
         // (The second reaper then fails to fork from a dead endpoint;
         // reaping happens first.)
@@ -679,24 +680,13 @@ fn a_running_gateway_is_used_pinned_to_the_endpoint() {
         chainz_testkit::Reply::raw(answer.status, &answer.body)
     });
     let gateway_port = gateway.port;
-    let runtime = sb.path("runtime/chainz");
-    fs::create_dir_all(&runtime).unwrap();
-    let lock = fs::File::create(runtime.join("serve.lock")).unwrap();
-    {
-        use std::os::fd::AsRawFd;
-        // SAFETY: flock on a file we own; held until `lock` drops.
-        assert_eq!(
-            unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
-            0
-        );
-    }
-    fs::write(
-        runtime.join("serve.json"),
-        json!({"format": 1, "pid": std::process::id(), "port": gateway_port, "token": "gwtoken",
-               "started_at": 0, "version": "test"})
-        .to_string(),
-    )
-    .unwrap();
+    let _registered = chainz_core::testing::gateway(
+        &sb.runtime(),
+        &GatewayAddr {
+            port: gateway_port,
+            token: "gwtoken".into(),
+        },
+    );
 
     let mut fork = Fork::start(&sb, &["local"]);
     let out = fork.wait_for_output("ctrl-c to stop");
@@ -730,7 +720,6 @@ fn a_running_gateway_is_used_pinned_to_the_endpoint() {
     assert!(paths.iter().all(|p| p == "/gwtoken/local/up"), "{paths:?}");
     send_signal(fork.pid(), "INT");
     assert_eq!(fork.wait_exit(), Some(130));
-    drop(lock);
 }
 
 // --------------------------------------------------------- without anvil
@@ -808,18 +797,14 @@ fn ls_and_stop_with_no_forks() {
 fn replay_guards_on_a_fork_context() {
     let sb = Sandbox::new();
     seed_local(&sb, "http://127.0.0.1:1");
-    fs::create_dir_all(sb.forks_dir()).unwrap();
-    fs::write(
-        sb.forks_dir().join("local-fork.json"),
-        json!({"format": 1, "name": "local-fork", "pid": std::process::id(),
-               "anvil_pid": 1, "port": 8601, "parent": "local", "chain_id": 31337,
-               "fork_block": null, "started_at": 0, "ready": true})
-        .to_string(),
-    )
-    .unwrap();
-    // Live while its lock is held: this test stands in for the supervisor.
-    let lock = fs::File::create(sb.forks_dir().join("local-fork.lock")).unwrap();
-    lock.try_lock().unwrap();
+    // Live while its name is held: this test stands in for the supervisor.
+    let _fork = chainz_core::testing::live_fork(
+        &sb.runtime(),
+        &ForkRecord {
+            chain_id: 31337,
+            ..ForkRecord::sample("local-fork", "local", 8601)
+        },
+    );
 
     // --expose-key is refused, with or without --explain.
     for extra in [&["--expose-key"][..], &["--expose-key", "--explain"][..]] {

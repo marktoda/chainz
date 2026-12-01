@@ -86,6 +86,11 @@ impl Sandbox {
         self.path("cache/chainz").join(name)
     }
 
+    /// The runtime registry (forks, the gateway), as chainz finds it.
+    pub fn runtime(&self) -> chainz_core::runtime::Runtime {
+        chainz_core::runtime::Runtime::at(self.path("runtime/chainz"))
+    }
+
     /// The fork registry.
     pub fn forks_dir(&self) -> PathBuf {
         self.runtime_file("forks")

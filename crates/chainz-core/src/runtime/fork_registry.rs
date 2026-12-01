@@ -181,7 +181,7 @@ fn safe_name(name: &str) -> bool {
 
 impl Runtime {
     /// `forks/<name>.json`.
-    fn fork_record_path(&self, name: &str) -> PathBuf {
+    pub(crate) fn fork_record_path(&self, name: &str) -> PathBuf {
         self.forks_dir().join(format!("{name}.json"))
     }
 
