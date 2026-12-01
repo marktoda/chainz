@@ -9,7 +9,7 @@ use crate::select::{Missing, NAME_A_CHAIN, select_target};
 use crate::ui;
 use anyhow::Result;
 use chainz_core::Chainz;
-use chainz_core::context::{self, Context, ExecOptions, Expander, Exports};
+use chainz_core::context::{self, Context, ExecOptions, ExpandedArg, Exports};
 use chainz_core::contract::RAW_PRIVATE_KEY;
 use chainz_core::runtime::Runtime;
 use chainz_core::signer::SystemKeyBackend;
@@ -41,13 +41,50 @@ fn context_for(
     context::build(chainz, runtime, &target, &opts)
 }
 
-/// The context's exports, with their warnings printed.
-fn exports(ctx: &Context) -> Result<Exports> {
-    let exports = ctx.exports()?;
-    for warning in &exports.warnings {
+fn warn(warnings: &[String]) {
+    for warning in warnings {
         eprintln!("{}", ui::ERR.warn(warning));
     }
+}
+
+/// The context's exports, with their warnings printed (`--explain` and
+/// `env`, which never run anything).
+fn exports(ctx: &Context) -> Result<Exports> {
+    let exports = ctx.exports()?;
+    warn(&exports.warnings);
     Ok(exports)
+}
+
+/// `args` expanded in `ctx`, with the expansion's warnings printed.
+fn expand(
+    chainz: &Chainz,
+    runtime: &Runtime,
+    ctx: &Context,
+    args: &[String],
+) -> Result<Vec<ExpandedArg>> {
+    let expanded = ctx.expand(chainz, runtime, args)?;
+    warn(&expanded.warnings);
+    Ok(expanded.argv)
+}
+
+/// `command` ready to run in `ctx` (the key unlocked for `--expose-key`),
+/// with the exports' warnings printed.
+fn prepare(chainz: &Chainz, ctx: &mut Context, command: &mut std::process::Command) -> Result<()> {
+    let warnings = ctx.prepare(chainz, &SystemKeyBackend, &crate::prompt::Terminal, command)?;
+    warn(&warnings);
+    Ok(())
+}
+
+/// The command `argv` names, ready to run in `ctx`.
+fn command(
+    chainz: &Chainz,
+    ctx: &mut Context,
+    argv: &[ExpandedArg],
+) -> Result<std::process::Command> {
+    let mut command = std::process::Command::new(&argv[0].value);
+    command.args(argv[1..].iter().map(|a| &a.value));
+    prepare(chainz, ctx, &mut command)?;
+    Ok(command)
 }
 
 /// `chainz exec`: the command with the context, or with none, a subshell.
@@ -69,21 +106,13 @@ pub fn exec(args: &ExecArgs) -> Result<i32> {
         }
         return shell(&chainz, ctx, args.explain);
     }
-    let expander = Expander::new(&chainz, &runtime, &ctx, args.context.direct);
-    let argv = expander.expand_args(&args.command)?;
-    for warning in expander.warnings() {
-        eprintln!("{}", ui::ERR.warn(&warning));
-    }
+    let argv = expand(&chainz, &runtime, &ctx, &args.command)?;
     if args.explain {
         // RAW_PRIVATE_KEY shows redacted: no reason to unlock.
-        let argv: Vec<String> = argv.iter().map(|a| shell_quote(&a.display)).collect();
-        print!("{}", explain(&ctx, &exports(&ctx)?, &argv.join(" ")));
+        print!("{}", explain(&ctx, &exports(&ctx)?, &quoted(&argv)));
         return Ok(0);
     }
-    ctx.unlock_key(&chainz, &SystemKeyBackend, &crate::prompt::Terminal)?;
-    let mut command = std::process::Command::new(&argv[0].value);
-    command.args(argv[1..].iter().map(|a| &a.value));
-    exports(&ctx)?.apply(&mut command)?;
+    let command = command(&chainz, &mut ctx, &argv)?;
     // Opt-in (`[ui] banner = true`), and only for a person: a script's
     // stderr stays the command's own.
     if chainz.config().ui.banner && std::io::IsTerminal::is_terminal(&std::io::stderr()) {
@@ -169,8 +198,8 @@ fn shell(chainz: &Chainz, mut ctx: Context, explain_only: bool) -> Result<i32> {
         );
         return Ok(0);
     }
-    ctx.unlock_key(chainz, &SystemKeyBackend, &crate::prompt::Terminal)?;
-    let exports = exports(&ctx)?;
+    let mut command = std::process::Command::new(&shell);
+    prepare(chainz, &mut ctx, &mut command)?;
     eprintln!(
         "{} {}",
         ui::banner(&ctx.explain()),
@@ -179,8 +208,6 @@ fn shell(chainz: &Chainz, mut ctx: Context, explain_only: bool) -> Result<i32> {
             ctx.chain()
         ))
     );
-    let mut command = std::process::Command::new(&shell);
-    exports.apply(&mut command)?;
     command.env(
         "PS1",
         format!(
@@ -252,6 +279,12 @@ pub fn env(args: &EnvArgs) -> Result<i32> {
 /// The user's shell: `$SHELL`, else `sh`.
 fn user_shell() -> String {
     std::env::var("SHELL").unwrap_or_else(|_| "sh".to_string())
+}
+
+/// The command line as `--explain` shows it.
+fn quoted(argv: &[ExpandedArg]) -> String {
+    let argv: Vec<String> = argv.iter().map(|a| shell_quote(&a.display)).collect();
+    argv.join(" ")
 }
 
 /// POSIX single-quoting (only when needed).
