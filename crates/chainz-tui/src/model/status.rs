@@ -32,14 +32,51 @@ pub enum Status {
 }
 
 impl Status {
+    /// Which kind of status it is, without its detail.
+    pub fn kind(self) -> StatusKind {
+        match self {
+            Status::Pending => StatusKind::Pending,
+            Status::Ok => StatusKind::Ok,
+            Status::Lag(_) => StatusKind::Lag,
+            Status::Slow => StatusKind::Slow,
+            Status::Down(_) => StatusKind::Down,
+        }
+    }
+
+    /// The stable lowercase word used in JSON.
+    pub fn word(self) -> &'static str {
+        self.kind().word()
+    }
+}
+
+/// A [`Status`] without its detail: what the Chains tab counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusKind {
+    Ok,
+    Lag,
+    Slow,
+    Down,
+    Pending,
+}
+
+impl StatusKind {
+    /// Every kind, in the order the Chains tab tallies them.
+    pub const ALL: [StatusKind; 5] = [
+        StatusKind::Ok,
+        StatusKind::Lag,
+        StatusKind::Slow,
+        StatusKind::Down,
+        StatusKind::Pending,
+    ];
+
     /// The stable lowercase word used in JSON.
     pub fn word(self) -> &'static str {
         match self {
-            Status::Pending => "pending",
-            Status::Ok => "ok",
-            Status::Lag(_) => "lag",
-            Status::Slow => "slow",
-            Status::Down(_) => "down",
+            StatusKind::Pending => "pending",
+            StatusKind::Ok => "ok",
+            StatusKind::Lag => "lag",
+            StatusKind::Slow => "slow",
+            StatusKind::Down => "down",
         }
     }
 }

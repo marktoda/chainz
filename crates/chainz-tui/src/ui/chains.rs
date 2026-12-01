@@ -10,7 +10,7 @@ use super::theme::Theme;
 use super::{Body, Content, Ctx};
 use crate::app::ScrollSlot;
 use crate::fmt;
-use crate::model::{FaultClass, Status};
+use crate::model::{Status, StatusKind};
 use crate::view::{self, ChainRow};
 
 pub(super) fn status_cell(status: Status, t: Theme) -> Cell {
@@ -114,17 +114,17 @@ pub(crate) fn body(ctx: Ctx) -> Body {
         format!("{} chains", ctx.state.chains.len()),
         t.dim(),
     )]];
-    let tallies: [(&str, Style); 5] = [
-        (Status::Ok.word(), t.ok()),
-        (Status::Lag(0).word(), t.lag()),
-        (Status::Slow.word(), t.warn()),
-        (Status::Down(FaultClass::Internal).word(), t.bad()),
-        (Status::Pending.word(), t.dim()),
-    ];
-    for (word, style) in tallies {
-        let n = rows.iter().filter(|r| r.status.word() == word).count();
+    for kind in StatusKind::ALL {
+        let style = match kind {
+            StatusKind::Ok => t.ok(),
+            StatusKind::Lag => t.lag(),
+            StatusKind::Slow => t.warn(),
+            StatusKind::Down => t.bad(),
+            StatusKind::Pending => t.dim(),
+        };
+        let n = rows.iter().filter(|r| r.status.kind() == kind).count();
         if n > 0 {
-            parts.push(vec![Span::styled(format!("{n} {word}"), style)]);
+            parts.push(vec![Span::styled(format!("{n} {}", kind.word()), style)]);
         }
     }
     if !ctx.app.filter.is_empty() {
