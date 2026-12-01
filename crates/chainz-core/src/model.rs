@@ -234,7 +234,7 @@ impl Explorer {
     pub const ETHERSCAN: &'static str = "etherscan";
 
     /// The built-in `[explorers.etherscan]`: Etherscan's v2 multichain API
-    /// with the key in its [`key_var`](Self::key_var).
+    /// with the key in `${ETHERSCAN_API_KEY}`, the variable forge reads.
     pub fn etherscan() -> Self {
         let mut explorer = Self {
             api: format!(
@@ -724,6 +724,18 @@ impl Config {
             choices.push((Explorer::ETHERSCAN, None));
         }
         choices
+    }
+
+    /// Why `name` cannot be a new signer, if it cannot: an invalid or
+    /// reserved name, or one already taken.
+    pub fn check_new_signer(&self, name: &str) -> anyhow::Result<()> {
+        crate::names::check_signer_name(name)?;
+        if self.signers.contains_key(name) {
+            anyhow::bail!(
+                "signer '{name}' already exists; remove it first with `chainz signer rm {name}`"
+            );
+        }
+        Ok(())
     }
 
     /// Chain names that use signer `name`.

@@ -7,11 +7,11 @@ use crate::cli::{
 use crate::load::open;
 use crate::prompt::{self, StdinTrim, Terminal, read_stdin_secret};
 use crate::{ui, view};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use chainz_core::model::{Backend, Signer};
-use chainz_core::signer::{self, KeyBackend, Prompter, Provision, SystemKeyBackend};
+use chainz_core::signer::{self, KeyBackend, Moved, NewSigner, Prompter, SystemKeyBackend};
 use chainz_core::tx::Users;
-use chainz_core::{Address, Chainz, names, paths};
+use chainz_core::{Address, Chainz};
 use serde::Serialize;
 use zeroize::Zeroizing;
 
@@ -23,14 +23,6 @@ pub fn run(cmd: SignerCommand) -> Result<i32> {
         SignerCommand::Rm(args) => rm(&backend, &args),
         SignerCommand::Migrate(args) => migrate(&backend, &args),
     }
-}
-
-fn check_name(chainz: &Chainz, name: &str) -> Result<()> {
-    names::check_signer_name(name)?;
-    if chainz.config().signers.contains_key(name) {
-        bail!("signer '{name}' already exists; remove it first with `chainz signer rm {name}`");
-    }
-    Ok(())
 }
 
 fn read_key(
@@ -65,8 +57,8 @@ pub fn add(
     args: &SignerAddArgs,
 ) -> Result<i32> {
     let name = args.name.as_str();
-    check_name(chainz, name)?;
-    let first = chainz.config().signers.is_empty();
+    // Refuse before asking for a key; core checks again under the lock.
+    chainz.config().check_new_signer(name)?;
     let kind = args.backend.map(Backend::from).unwrap_or_else(|| {
         if args.path.is_some() {
             Backend::Keystore
@@ -84,64 +76,43 @@ pub fn add(
                 .with_context(|| format!("--address '{a}' is not an address"))
         })
         .transpose()?;
-    let provision = match kind {
-        Backend::Keystore => {
-            let path = args
-                .path
-                .clone()
-                .ok_or_else(|| usage_error(&["signer", "add"], "a keystore signer needs --path"))?;
-            let address = signer::keystore_signer_address(&paths::expand_tilde(&path), address)?;
-            Provision::reference(Signer::keystore(path, Some(address)))
-        }
-        Backend::OnePassword => {
-            let (vault, item) = match (args.vault.clone(), args.item.clone()) {
-                (Some(v), Some(i)) => (v, i),
+    let key;
+    let new =
+        match kind {
+            Backend::Keystore => NewSigner::Keystore(args.path.clone().ok_or_else(|| {
+                usage_error(&["signer", "add"], "a keystore signer needs --path")
+            })?),
+            Backend::OnePassword => match (args.vault.clone(), args.item.clone()) {
+                (Some(vault), Some(item)) => NewSigner::OnePassword { vault, item },
                 _ => {
                     return Err(usage_error(
                         &["signer", "add"],
                         "a 1password signer needs --vault and --item",
                     ));
                 }
-            };
-            let address = match address {
-                Some(a) => a,
-                None => {
-                    let key = backend.one_password_get(&vault, &item)?;
-                    Address::from_private_key(&key)
-                        .context("the 1Password item is not a private key")?
+            },
+            Backend::Keyring | Backend::Encrypted | Backend::Plaintext => {
+                key = read_key(prompter, name, args.stdin, args.key.clone())?;
+                Address::from_private_key(&key)?;
+                NewSigner::Key {
+                    key: &key,
+                    backend: kind,
                 }
-            };
-            Provision::reference(Signer::one_password(vault, item, Some(address)))
-        }
-        Backend::Keyring | Backend::Encrypted | Backend::Plaintext => {
-            let key = read_key(prompter, name, args.stdin, args.key.clone())?;
-            Address::from_private_key(&key)?;
-            let provision = signer::provision(backend, prompter, name, &key, kind)?;
-            if let Some(given) = address
-                && Some(given) != provision.signer.address
-            {
-                let error = anyhow!("--address does not match the key's address");
-                return Err(provision.abandon(backend, name, error));
             }
-            provision
-        }
-    };
-    chainz.install_signer(backend, name, &provision)?;
-    report_added(name, &provision.signer);
+        };
+    let added = chainz.add_signer(backend, prompter, name, new, address, !args.no_attach)?;
+    report_added(name, &added.signer);
     if kind == Backend::Plaintext {
         eprintln!(
             "{}",
             ui::warn(&format!("'{name}' is stored in plaintext in secrets.toml"))
         );
     }
-    if first && !args.no_attach {
-        let attached = chainz.transact(|tx| tx.attach_signer_where_missing(name))?;
-        if !attached.is_empty() {
-            println!(
-                "Attached '{name}' to {} (chains without a signer; --no-attach to skip)",
-                attached.join(", ")
-            );
-        }
+    if !added.attached.is_empty() {
+        println!(
+            "Attached '{name}' to {} (chains without a signer; --no-attach to skip)",
+            added.attached.join(", ")
+        );
     }
     Ok(0)
 }
@@ -347,28 +318,18 @@ fn migrate_one(
     name: &str,
     target: Backend,
 ) -> Result<()> {
-    let old = chainz.config().signers[name].clone();
-    if old.backend.is_reference() {
-        bail!(
-            "signer '{name}' is a {} reference; chainz does not move it",
-            old.backend
-        );
+    match chainz.move_signer(backend, &Terminal, name, target)? {
+        Moved::Already => println!("'{name}' is already {target}"),
+        Moved::CachedAddress(address) => {
+            println!("'{name}' is already {target}; cached its address {address}")
+        }
+        Moved::From(old, warning) => {
+            if let Some(warning) = warning {
+                eprintln!("{}", ui::warn(&warning));
+            }
+            println!("Moved '{name}' from {old} to {target}");
+        }
     }
-    if old.backend == target && old.address.is_some() {
-        println!("'{name}' is already {target}");
-        return Ok(());
-    }
-    if old.backend == target {
-        let address = chainz.cache_signer_address(backend, &Terminal, name)?;
-        println!("'{name}' is already {target}; cached its address {address}");
-        return Ok(());
-    }
-    let key = signer::unlock(backend, &Terminal, name, &old, chainz.secrets()?)?;
-    let provision = signer::provision(backend, &Terminal, name, &key, target)?;
-    if let Some(warning) = chainz.install_signer(backend, name, &provision)? {
-        eprintln!("{}", ui::warn(&warning));
-    }
-    println!("Moved '{name}' from {} to {target}", old.backend);
     Ok(())
 }
 

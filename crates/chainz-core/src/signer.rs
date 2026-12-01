@@ -1,8 +1,10 @@
 //! Signer key material: backends, provisioning, unlock and the signer
-//! lifecycle ([`Chainz::install_signer`], [`Chainz::remove_signer`]).
+//! lifecycle ([`Chainz::add_signer`], [`Chainz::move_signer`],
+//! [`Chainz::remove_signer`]).
 //!
-//! The rule: chainz unlocks a key only for `--expose-key` (and when moving a
-//! key between backends). Everything else uses the cached address.
+//! The rule: chainz unlocks a key only for `--expose-key`, when moving a
+//! key between backends, and to learn a new 1Password signer's address.
+//! Everything else uses the cached address.
 //!
 //! [`KeyBackend`] is the seam to external storage and [`Prompter`] the seam
 //! to the person at the terminal. Production uses [`SystemKeyBackend`] (OS
@@ -19,7 +21,11 @@ use zeroize::Zeroizing;
 
 /// The environment variable that makes the OS keyring unavailable (the
 /// test harness and the perf gate set it).
-pub const DISABLE_KEYRING_VAR: &str = "CHAINZ_DISABLE_KEYRING";
+const DISABLE_KEYRING_VAR: &str = "CHAINZ_DISABLE_KEYRING";
+
+fn keyring_disabled() -> bool {
+    std::env::var_os(DISABLE_KEYRING_VAR).is_some()
+}
 
 /// The one wording for a signer that has no cached address, which
 /// `@wallet`, `@<signer>`, `ETH_FROM` and `fork --fund` need.
@@ -74,7 +80,7 @@ pub struct SystemKeyBackend;
 
 impl KeyBackend for SystemKeyBackend {
     fn keyring_available(&self) -> bool {
-        if std::env::var_os(DISABLE_KEYRING_VAR).is_some() {
+        if keyring_disabled() {
             return false;
         }
         // Read-only probe: a missing entry proves the store answers. v1
@@ -136,7 +142,7 @@ impl KeyBackend for SystemKeyBackend {
 
 impl SystemKeyBackend {
     fn guard(&self) -> Result<()> {
-        if std::env::var_os(DISABLE_KEYRING_VAR).is_some() {
+        if keyring_disabled() {
             bail!("the OS keyring is disabled ({DISABLE_KEYRING_VAR} is set)");
         }
         Ok(())
@@ -214,11 +220,11 @@ impl KeyBackend for MemoryKeyBackend {
 /// A signer ready to be written: the record for config.toml, the key
 /// material for secrets.toml, and what to undo if that write fails.
 #[derive(Debug)]
-pub struct Provision {
+pub(crate) struct Provision {
     /// The `[signers.NAME]` record for config.toml.
-    pub signer: Signer,
+    pub(crate) signer: Signer,
     /// Key material for secrets.toml (plaintext and encrypted backends).
-    pub secret: Option<SignerSecret>,
+    pub(crate) secret: Option<SignerSecret>,
     /// Whether an external keyring entry was created (and must be deleted
     /// on rollback).
     created_external: bool,
@@ -227,7 +233,7 @@ pub struct Provision {
 impl Provision {
     /// A reference signer (keystore, 1Password): nothing stored, nothing
     /// to undo.
-    pub fn reference(signer: Signer) -> Self {
+    pub(crate) fn reference(signer: Signer) -> Self {
         Self {
             signer,
             secret: None,
@@ -238,7 +244,7 @@ impl Provision {
     /// Give up on this provision after `original` went wrong: delete the
     /// external entry it created, and attach a failure to do so to
     /// `original` as context (the original error stays the cause).
-    pub fn abandon(
+    pub(crate) fn abandon(
         &self,
         keys: &dyn KeyBackend,
         name: &str,
@@ -270,7 +276,7 @@ pub fn safe_default(keys: &dyn KeyBackend) -> Backend {
 
 /// Store `private_key` for signer `name` in `target` (keyring, encrypted or
 /// plaintext).
-pub fn provision(
+pub(crate) fn provision(
     keys: &dyn KeyBackend,
     prompter: &dyn Prompter,
     name: &str,
@@ -293,9 +299,11 @@ pub fn provision(
             if !keys.keyring_available() {
                 bail!("the OS keyring is unavailable; use --backend encrypted instead");
             }
-            let created = keys.keyring_set(KEYRING_SERVICE, name, &key)?;
+            let signer = Signer::new(Backend::Keyring, Some(address));
+            let (service, username) = signer.keyring_entry(name);
+            let created = keys.keyring_set(service, username, &key)?;
             Ok(Provision {
-                signer: Signer::new(Backend::Keyring, Some(address)),
+                signer,
                 secret: None,
                 created_external: created,
             })
@@ -334,19 +342,141 @@ pub struct Removed {
     pub external: Result<()>,
 }
 
+/// Where a new signer's key comes from.
+pub enum NewSigner<'a> {
+    /// A key chainz stores, in `backend` (keyring, encrypted or plaintext).
+    Key {
+        /// The private key.
+        key: &'a str,
+        /// Where to store it.
+        backend: Backend,
+    },
+    /// A Foundry keystore file, by path (`~` allowed).
+    Keystore(String),
+    /// A 1Password item.
+    OnePassword {
+        /// The vault.
+        vault: String,
+        /// The item.
+        item: String,
+    },
+}
+
+/// What [`Chainz::add_signer`] wrote.
+#[derive(Debug)]
+pub struct AddedSigner {
+    /// The record, with its cached address.
+    pub signer: Signer,
+    /// The chains it was attached to: every chain without a signer, when
+    /// it is the first signer and attaching was asked for.
+    pub attached: Vec<String>,
+}
+
+/// What [`Chainz::move_signer`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Moved {
+    /// It already was in the target backend, address cached.
+    Already,
+    /// It already was in the target backend; its address is now cached.
+    CachedAddress(Address),
+    /// It moved, from the backend named. A failure to delete its old
+    /// keyring entry is a warning.
+    From(Backend, Option<String>),
+}
+
 impl Chainz {
-    /// Write signer `name` from `provision` (record and key material, in
-    /// one transaction). An existing signer of that name is replaced; its
-    /// old keyring entry is deleted once nothing references it, and a
-    /// failure to do so is returned as a warning. If the write fails, the
-    /// provision is [abandoned](Provision::abandon).
-    pub fn install_signer(
+    /// Add signer `name`, which must not exist yet: store or reference its
+    /// key, check `address` (`--address`) against it, and write the record
+    /// and key material in one transaction. The first signer is also
+    /// attached to every chain without one when `attach` is set.
+    ///
+    /// A keystore's address comes from its file and a 1Password key's from
+    /// reading the item once (chainz never decrypts a keystore); either
+    /// can be given instead with `address`.
+    pub fn add_signer(
         &mut self,
         keys: &dyn KeyBackend,
+        prompter: &dyn Prompter,
         name: &str,
-        provision: &Provision,
-    ) -> Result<Option<String>> {
-        let old = self.config().signers.get(name).cloned();
+        new: NewSigner<'_>,
+        address: Option<Address>,
+        attach: bool,
+    ) -> Result<AddedSigner> {
+        self.config().check_new_signer(name)?;
+        let provision = match new {
+            NewSigner::Keystore(path) => {
+                let address = keystore_signer_address(&crate::paths::expand_tilde(&path), address)?;
+                Provision::reference(Signer::keystore(path, Some(address)))
+            }
+            NewSigner::OnePassword { vault, item } => {
+                let address = match address {
+                    Some(address) => address,
+                    None => Address::from_private_key(&keys.one_password_get(&vault, &item)?)
+                        .context("the 1Password item is not a private key")?,
+                };
+                Provision::reference(Signer::one_password(vault, item, Some(address)))
+            }
+            NewSigner::Key { key, backend } => {
+                let provision = provision(keys, prompter, name, key, backend)?;
+                if address.is_some_and(|given| Some(given) != provision.signer.address) {
+                    let error = anyhow!("--address does not match the key's address");
+                    return Err(provision.abandon(keys, name, error));
+                }
+                provision
+            }
+        };
+        let attach = attach && self.config().signers.is_empty();
+        let written = self.transact(|tx| {
+            tx.config()?.check_new_signer(name)?;
+            tx.set_signer(name, &provision.signer)?;
+            tx.set_signer_secret(name, provision.secret.as_ref())?;
+            match attach {
+                true => tx.attach_signer_where_missing(name),
+                false => Ok(Vec::new()),
+            }
+        });
+        match written {
+            Ok(attached) => Ok(AddedSigner {
+                signer: provision.signer,
+                attached,
+            }),
+            Err(e) => Err(provision.abandon(keys, name, e)),
+        }
+    }
+
+    /// Move signer `name`'s key into `target` (keyring, encrypted or
+    /// plaintext): unlock it once, store it there and rewrite the record.
+    /// Its old keyring entry is deleted once nothing references it. A
+    /// signer already in `target` only gets its address cached.
+    pub fn move_signer(
+        &mut self,
+        keys: &dyn KeyBackend,
+        prompter: &dyn Prompter,
+        name: &str,
+        target: Backend,
+    ) -> Result<Moved> {
+        let old = self
+            .config()
+            .signers
+            .get(name)
+            .cloned()
+            .ok_or_else(|| anyhow!("signer '{name}' not found"))?;
+        if old.backend.is_reference() {
+            bail!(
+                "signer '{name}' is a {} reference; chainz does not move it",
+                old.backend
+            );
+        }
+        if old.backend == target {
+            return match old.address {
+                Some(_) => Ok(Moved::Already),
+                None => self
+                    .cache_signer_address(keys, prompter, name)
+                    .map(Moved::CachedAddress),
+            };
+        }
+        let key = unlock(keys, prompter, name, &old, self.secrets()?)?;
+        let provision = provision(keys, prompter, name, &key, target)?;
         let written = self.transact(|tx| {
             tx.set_signer(name, &provision.signer)?;
             tx.set_signer_secret(name, provision.secret.as_ref())
@@ -355,16 +485,14 @@ impl Chainz {
             return Err(provision.abandon(keys, name, e));
         }
         let new = &provision.signer;
-        let Some(old) = old.filter(|old| {
-            old.backend == Backend::Keyring
-                && !(new.backend == Backend::Keyring
-                    && new.keyring_entry(name) == old.keyring_entry(name))
-        }) else {
-            return Ok(None);
-        };
-        Ok(delete_external(keys, name, &old)
-            .err()
-            .map(|e| format!("the old keyring entry for '{name}' remains: {e:#}")))
+        let stale = old.backend == Backend::Keyring
+            && !(new.backend == Backend::Keyring
+                && new.keyring_entry(name) == old.keyring_entry(name));
+        let warning = stale
+            .then(|| delete_external(keys, name, &old).err())
+            .flatten()
+            .map(|e| format!("the old keyring entry for '{name}' remains: {e:#}"));
+        Ok(Moved::From(old.backend, warning))
     }
 
     /// Unlock signer `name`'s key once and cache the address it derives,
@@ -422,7 +550,7 @@ fn delete_external(keys: &dyn KeyBackend, name: &str, signer: &Signer) -> Result
 
 /// Unlock a signer's private key. Only `--expose-key` and backend migration
 /// call this.
-pub fn unlock(
+pub(crate) fn unlock(
     keys: &dyn KeyBackend,
     prompter: &dyn Prompter,
     name: &str,
@@ -717,31 +845,83 @@ mod tests {
     }
 
     #[test]
-    fn install_and_remove_a_signer_with_its_keyring_entry() {
+    fn add_move_and_remove_a_signer_with_its_keyring_entry() {
         let dir = tempfile::tempdir().unwrap();
         let paths = crate::StorePaths::in_dir(dir.path().to_path_buf());
-        let mut chainz = Chainz::open_at(paths, crate::LoadMode::Strict).unwrap();
+        let mut chainz = Chainz::open_at(paths.clone(), crate::LoadMode::Strict).unwrap();
         let b = mem(true, true);
-        let p = provision(&b, &b, "hot", KEY, Backend::Keyring).unwrap();
-        assert_eq!(chainz.install_signer(&b, "hot", &p).unwrap(), None);
+        let key = |backend| NewSigner::Key { key: KEY, backend };
+        let added = chainz
+            .add_signer(&b, &b, "hot", key(Backend::Keyring), None, true)
+            .unwrap();
+        assert_eq!(added.signer.address.unwrap().to_string(), ADDR);
         assert_eq!(chainz.config().signers["hot"].backend, Backend::Keyring);
+        assert_eq!(b.entries.borrow().len(), 1);
+        let err = chainz
+            .add_signer(&b, &b, "hot", key(Backend::Keyring), None, true)
+            .unwrap_err();
+        assert!(err.to_string().contains("already exists"), "{err}");
 
         // Moving it out of the keyring deletes the old entry.
-        let p = provision(&b, &b, "hot", KEY, Backend::Plaintext).unwrap();
-        assert_eq!(chainz.install_signer(&b, "hot", &p).unwrap(), None);
+        let moved = chainz.move_signer(&b, &b, "hot", Backend::Plaintext);
+        assert_eq!(moved.unwrap(), Moved::From(Backend::Keyring, None));
         assert!(b.entries.borrow().is_empty());
         assert!(chainz.secrets().unwrap().signers.contains_key("hot"));
-
-        // A failed write undoes the keyring entry it created.
-        let p = provision(&b, &b, "Bad Name", KEY, Backend::Keyring).unwrap();
-        assert_eq!(b.entries.borrow().len(), 1);
-        assert!(chainz.install_signer(&b, "Bad Name", &p).is_err());
-        assert!(b.entries.borrow().is_empty());
+        let moved = chainz.move_signer(&b, &b, "hot", Backend::Plaintext);
+        assert_eq!(moved.unwrap(), Moved::Already);
 
         let removed = chainz.remove_signer(&b, "hot", Users::Keep).unwrap();
         assert!(removed.unassigned.is_empty());
         assert!(removed.external.is_ok());
         assert!(chainz.config().signers.is_empty());
         assert!(chainz.secrets().unwrap().signers.is_empty());
+
+        // A failed write undoes the keyring entry it created.
+        std::fs::write(paths.config(), "not toml [").unwrap();
+        assert!(
+            chainz
+                .add_signer(&b, &b, "hot", key(Backend::Keyring), None, true)
+                .is_err()
+        );
+        assert!(b.entries.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_first_signer_attaches_and_a_1password_address_is_read_once() {
+        let store = crate::testing::TempStore::new(
+            "version = 2\n[chains.eth]\nid = 1\nrpc = \"a\"\nrpcs.a = \"https://a.example\"\n",
+            None,
+        );
+        let mut chainz = store.chainz;
+        let b = mem(false, false);
+        b.entries
+            .borrow_mut()
+            .insert(("op:v".into(), "i".into()), KEY.into());
+        let item = || NewSigner::OnePassword {
+            vault: "v".into(),
+            item: "i".into(),
+        };
+        let added = chainz.add_signer(&b, &b, "op", item(), None, true).unwrap();
+        assert_eq!(added.signer.address.unwrap().to_string(), ADDR);
+        assert_eq!(added.attached, ["eth"]);
+        assert_eq!(chainz.config().chains["eth"].signer.as_deref(), Some("op"));
+
+        // Not the first: nothing attached; a wrong --address is refused.
+        let other: Address = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+            .parse()
+            .unwrap();
+        let added = chainz
+            .add_signer(&b, &b, "op2", item(), Some(other), true)
+            .unwrap();
+        assert_eq!(added.signer.address, Some(other));
+        assert!(added.attached.is_empty());
+        let key = NewSigner::Key {
+            key: KEY,
+            backend: Backend::Plaintext,
+        };
+        let err = chainz
+            .add_signer(&b, &b, "hot", key, Some(other), true)
+            .unwrap_err();
+        assert!(err.to_string().contains("does not match"), "{err}");
     }
 }
