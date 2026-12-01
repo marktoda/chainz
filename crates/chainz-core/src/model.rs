@@ -275,12 +275,12 @@ impl Explorer {
         }
     }
 
-    /// Whether Etherscan's v2 API covers `chain_id` ([`ETHERSCAN_CHAIN_IDS`]).
+    /// Whether Etherscan's v2 API covers `chain_id` ([`crate::chains`]).
     /// The one rule for attaching the built-in explorer by default: `add`
     /// and `init` attach it only where it is covered, and `update
     /// --explorer etherscan` elsewhere warns ([`Explorer::etherscan_gap`]).
     pub(crate) fn etherscan_covers(chain_id: u64) -> bool {
-        ETHERSCAN_CHAIN_IDS.binary_search(&chain_id).is_ok()
+        crate::chains::known(chain_id).is_some_and(|c| c.etherscan)
     }
 
     /// Why the built-in explorer does not fit `chain_id`, if it does not:
@@ -290,70 +290,6 @@ impl Explorer {
             .then(|| format!("{} doesn't cover chain ID {chain_id}", Self::ETHERSCAN))
     }
 }
-
-/// Chain IDs Etherscan's v2 multichain API serves, sorted. Copied from
-/// <https://api.etherscan.io/v2/chainlist> on 2026-11-12 (55 chains).
-/// Local and custom chains (anvil's 31337) and chains whose explorer is
-/// another family (Blockscout: Ink, Mode, Soneium, Zora) are not on it.
-/// Update it the way `SHORT_NAMES` and `tokens.toml` are updated: by hand,
-/// from that list.
-pub(crate) const ETHERSCAN_CHAIN_IDS: &[u64] = &[
-    1,        // Ethereum Mainnet
-    10,       // OP Mainnet
-    50,       // XDC Mainnet
-    51,       // XDC Apothem Testnet
-    56,       // BNB Smart Chain Mainnet
-    97,       // BNB Smart Chain Testnet
-    100,      // Gnosis
-    130,      // Unichain Mainnet
-    137,      // Polygon Mainnet
-    143,      // Monad Mainnet
-    146,      // Sonic Mainnet
-    199,      // BitTorrent Chain Mainnet
-    252,      // Fraxtal Mainnet
-    480,      // World Mainnet
-    988,      // Stable Mainnet
-    999,      // HyperEVM Mainnet
-    1029,     // BitTorrent Chain Testnet
-    1301,     // Unichain Sepolia Testnet
-    1328,     // Sei Testnet
-    1329,     // Sei Mainnet
-    2201,     // Stable Testnet
-    2523,     // Fraxtal Hoodi Testnet
-    2741,     // Abstract Mainnet
-    4326,     // MegaETH Mainnet
-    4352,     // Memecore Mainnet
-    4663,     // Robinhood Chain
-    4801,     // World Sepolia Testnet
-    5000,     // Mantle Mainnet
-    5003,     // Mantle Sepolia Testnet
-    5042,     // Arc Mainnet
-    6343,     // MegaETH Testnet
-    8453,     // Base Mainnet
-    9745,     // Plasma Mainnet
-    9746,     // Plasma Testnet
-    10143,    // Monad Testnet
-    14601,    // Sonic Testnet
-    42161,    // Arbitrum One Mainnet
-    42220,    // Celo Mainnet
-    43114,    // Avalanche C-Chain
-    43522,    // Memecore Insectarium Testnet
-    59141,    // Linea Sepolia Testnet
-    59144,    // Linea Mainnet
-    80002,    // Polygon Amoy Testnet
-    80069,    // Berachain Bepolia Testnet
-    80094,    // Berachain Mainnet
-    84532,    // Base Sepolia Testnet
-    167000,   // Taiko Mainnet
-    167013,   // Taiko Hoodi
-    421614,   // Arbitrum Sepolia Testnet
-    560048,   // Hoodi Testnet
-    737373,   // Katana Bokuto
-    747474,   // Katana Mainnet
-    11142220, // Celo Sepolia Testnet
-    11155111, // Sepolia Testnet
-    11155420, // OP Sepolia Testnet
-];
 
 impl Explorer {
     /// The rule every stored explorer `api` URL must pass (validation
@@ -960,10 +896,6 @@ mod tests {
 
     #[test]
     fn etherscan_covers_its_listed_chains_only() {
-        assert!(
-            ETHERSCAN_CHAIN_IDS.windows(2).all(|w| w[0] < w[1]),
-            "sorted, no repeats"
-        );
         for id in [1, 10, 8453, 42161, 11155111] {
             assert!(Explorer::etherscan_covers(id), "{id}");
             assert_eq!(Explorer::etherscan_gap(id), None);

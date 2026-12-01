@@ -1,5 +1,4 @@
-//! Naming rules: chain short names, endpoint names, label names, and the
-//! built-in short-name table used by `add` and v1 migration.
+//! Naming rules: chain short names, endpoint names and label names.
 
 /// A context token: a value of the exec context itself (or of the chain a
 /// `:chain` qualifier names), not an address-book label.
@@ -79,84 +78,23 @@ pub fn context_tokens() -> impl Iterator<Item = &'static str> {
         .map(|(n, _)| *n)
 }
 
-/// Short names for well-known chain IDs (first match wins in reverse
-/// lookups). Unknown IDs fall back to [`slugify`] of the chainlist name.
-pub(crate) const SHORT_NAMES: &[(u64, &str)] = &[
-    (1, "eth"),
-    (10, "op"),
-    (56, "bsc"),
-    (100, "gnosis"),
-    (130, "uni"),
-    (137, "polygon"),
-    (196, "xlayer"),
-    (250, "fantom"),
-    (324, "zksync"),
-    (480, "world"),
-    (1101, "polygon-zkevm"),
-    (1301, "uni-sepolia"),
-    (1868, "soneium"),
-    (4326, "megaeth"),
-    (4663, "robinhood"),
-    (5000, "mantle"),
-    (5042, "arc"),
-    (8453, "base"),
-    (17000, "holesky"),
-    (34443, "mode"),
-    (42161, "arb"),
-    (42220, "celo"),
-    (43114, "avax"),
-    (57073, "ink"),
-    (59144, "linea"),
-    (81457, "blast"),
-    (84532, "base-sepolia"),
-    (421614, "arb-sepolia"),
-    (534352, "scroll"),
-    (560048, "hoodi"),
-    (7777777, "zora"),
-    (11155111, "sepolia"),
-    (11155420, "op-sepolia"),
-];
-
-/// Long, chainlist-style names for chain IDs in [`SHORT_NAMES`]: implicit
-/// aliases of the configured chain with that ID (`arbitrum` finds `arb`),
-/// tried after every configured name and alias
-/// ([`crate::resolve::implicit_alias`]). Each names one chain, and none is
-/// a short name, so they add no ambiguity.
-pub(crate) const LONG_NAMES: &[(u64, &str)] = &[
-    (1, "ethereum"),
-    (1, "mainnet"),
-    (10, "optimism"),
-    (56, "bnb"),
-    (130, "unichain"),
-    (480, "worldchain"),
-    (42161, "arbitrum"),
-    (43114, "avalanche"),
-];
-
-/// The chain ID a [long name](LONG_NAMES) stands for, in any case.
-pub(crate) fn long_name_id(name: &str) -> Option<u64> {
-    LONG_NAMES
-        .iter()
-        .find(|(_, long)| long.eq_ignore_ascii_case(name))
-        .map(|(id, _)| *id)
-}
-
-/// The built-in short name for a chain ID.
+/// The built-in short name for a chain ID ([`crate::chains`]).
 pub fn short_name(chain_id: u64) -> Option<&'static str> {
-    SHORT_NAMES
-        .iter()
-        .find(|(id, _)| *id == chain_id)
-        .map(|(_, name)| *name)
+    crate::chains::known(chain_id).and_then(|c| c.short)
 }
 
 /// The chain ID of a built-in short or long (chainlist) name
 /// (case-insensitive): what `add NAME --url …` resolves offline.
 pub fn builtin_chain_id(name: &str) -> Option<u64> {
-    SHORT_NAMES
-        .iter()
-        .find(|(_, short)| short.eq_ignore_ascii_case(name))
-        .map(|(id, _)| *id)
-        .or_else(|| long_name_id(name))
+    crate::chains::by_name(name).map(|c| c.id)
+}
+
+/// The name a new chain gets without `--name`: its built-in short name,
+/// else a slug of its chainlist name (`listed`).
+pub fn default_chain_name(chain_id: u64, listed: Option<&str>) -> Option<String> {
+    short_name(chain_id)
+        .map(str::to_string)
+        .or_else(|| listed.map(slugify))
 }
 
 /// Why a chain alias is refused.
@@ -199,7 +137,8 @@ pub(crate) fn check_alias(alias: &str) -> anyhow::Result<()> {
 /// Whether `text` reads as a chain ID: all digits. Numbers always mean
 /// chain IDs, so no chain name or alias may be one.
 pub(crate) fn is_chain_id_like(text: &str) -> bool {
-    text.parse::<u64>().is_ok() || (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+    crate::resolve::parse_chain_id(text).is_some()
+        || (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether `name` is a valid chain name: `[a-z0-9][a-z0-9_-]*`, and not
@@ -518,21 +457,6 @@ mod tests {
             "infura-3"
         );
         assert_eq!(short_name(42161), Some("arb"));
-    }
-
-    #[test]
-    fn long_names_stand_for_known_chains_and_never_clash() {
-        for (id, long) in LONG_NAMES {
-            assert!(short_name(*id).is_some(), "{long}: {id} has no short name");
-            assert!(is_valid_chain_name(long), "{long}");
-            assert!(
-                SHORT_NAMES.iter().all(|(_, short)| short != long),
-                "{long} is a short name"
-            );
-        }
-        assert_eq!(long_name_id("Arbitrum"), Some(42161));
-        assert_eq!(long_name_id("ethereum"), Some(1));
-        assert_eq!(long_name_id("arb"), None);
     }
 
     #[test]

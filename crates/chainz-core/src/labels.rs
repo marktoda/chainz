@@ -61,13 +61,24 @@ struct TokenWire {
     source: String,
 }
 
-/// Every built-in token, parsed once on first use.
-pub fn builtin_tokens() -> &'static [BuiltinToken] {
-    static TOKENS: OnceLock<Vec<BuiltinToken>> = OnceLock::new();
-    TOKENS.get_or_init(|| {
-        let parsed: HashMap<String, HashMap<String, TokenWire>> =
-            toml::from_str(TOKENS_TOML).expect("tokens.toml is valid");
-        let mut out: Vec<BuiltinToken> = parsed
+#[derive(Deserialize)]
+struct RegistryWire {
+    order: Vec<String>,
+    #[serde(flatten)]
+    chains: HashMap<String, HashMap<String, TokenWire>>,
+}
+
+struct Registry {
+    order: Vec<String>,
+    tokens: Vec<BuiltinToken>,
+}
+
+fn registry() -> &'static Registry {
+    static REGISTRY: OnceLock<Registry> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let wire: RegistryWire = toml::from_str(TOKENS_TOML).expect("tokens.toml is valid");
+        let mut tokens: Vec<BuiltinToken> = wire
+            .chains
             .into_iter()
             .flat_map(|(chain, tokens)| {
                 let chain_id: u64 = chain.parse().expect("tokens.toml keys are chain IDs");
@@ -81,9 +92,23 @@ pub fn builtin_tokens() -> &'static [BuiltinToken] {
                 })
             })
             .collect();
-        out.sort_by(|a, b| (a.chain_id, &a.name).cmp(&(b.chain_id, &b.name)));
-        out
+        tokens.sort_by(|a, b| (a.chain_id, &a.name).cmp(&(b.chain_id, &b.name)));
+        Registry {
+            order: wire.order,
+            tokens,
+        }
     })
+}
+
+/// Every built-in token, parsed once on first use.
+pub fn builtin_tokens() -> &'static [BuiltinToken] {
+    &registry().tokens
+}
+
+/// The registry's token names in display order: the wrapped native token
+/// first (it sits next to the native balance), then the majors.
+pub fn token_order() -> &'static [String] {
+    &registry().order
 }
 
 /// A built-in token by chain and name.
@@ -100,27 +125,14 @@ pub fn builtin_token_at(chain_id: u64, address: &Address) -> Option<&'static Bui
         .find(|t| t.chain_id == chain_id && t.address == *address)
 }
 
-/// The registry's token names in display order: the wrapped native token
-/// first (it sits next to the native balance), then the majors.
-pub const TOKEN_ORDER: [&str; 6] = ["weth", "usdc", "usdce", "usdt", "dai", "wbtc"];
-
 /// Decimals of every EVM chain's native token.
 pub const NATIVE_DECIMALS: u8 = 18;
 
 /// The native token's symbol on `chain_id`, for display.
 pub fn native_symbol(chain_id: u64) -> &'static str {
-    match chain_id {
-        56 | 97 => "BNB",
-        100 => "xDAI",
-        137 | 80002 => "POL",
-        196 => "OKB",
-        250 => "FTM",
-        5000 => "MNT",
-        5042 => "USDC",
-        42220 => "CELO",
-        43114 | 43113 => "AVAX",
-        _ => "ETH",
-    }
+    crate::chains::known(chain_id)
+        .and_then(|c| c.native)
+        .unwrap_or("ETH")
 }
 
 /// Where a label came from.
@@ -522,10 +534,7 @@ eth = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf"
         let mut seen = std::collections::HashSet::new();
         for t in tokens {
             let at = format!("{}.{}", t.chain_id, t.name);
-            assert!(
-                TOKEN_ORDER.contains(&t.name.as_str()),
-                "{at}: unexpected name"
-            );
+            assert!(token_order().contains(&t.name), "{at}: unexpected name");
             assert!(
                 crate::names::short_name(t.chain_id).is_some(),
                 "{at}: unknown chain"
@@ -547,11 +556,13 @@ eth = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf"
             "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
         );
         assert_eq!(usdc.decimals, 6);
-        for id in [
-            1, 8453, 130, 56, 137, 42220, 10, 196, 480, 42161, 7777777, 1868, 4326, 43114, 4663,
-            324,
-        ] {
-            assert!(builtin_token(id, "weth").is_some(), "weth on {id}");
+        // Every chain has its wrapped native token, but Arc: USDC is native there.
+        for t in tokens.iter().filter(|t| t.chain_id != 5042) {
+            assert!(
+                builtin_token(t.chain_id, "weth").is_some(),
+                "weth on {}",
+                t.chain_id
+            );
         }
         // What the chains really say, where it differs from the usual.
         for (chain, name, symbol, decimals) in [

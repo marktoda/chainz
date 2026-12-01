@@ -1,4 +1,6 @@
-# Built-in token registry, keyed by chain ID then label name.
+# Built-in token registry, keyed by chain ID then label name. `order` names
+# every label, in the order listings show them (the wrapped native token
+# first, next to the native balance):
 #
 #   weth   the chain's wrapped native token (WETH, WBNB, WPOL, CELO, WOKB, WAVAX)
 #   usdc   native Circle USDC. BSC (56) has none: there it is the 18-decimal
@@ -17,6 +19,8 @@
 # every entry on chain (code present, symbol() and decimals() match), and
 # every entry passed on 2026-11-11. Arc (5042) has no wrapped native token
 # (USDC is native), so it has no weth entry.
+
+order = ["weth", "usdc", "usdce", "usdt", "dai", "wbtc"]
 
 [1.weth]
 address = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"

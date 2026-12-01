@@ -101,17 +101,16 @@ pub fn configured<'c>(
 ) -> Result<(&'c str, &'c Chain)> {
     let found = |name: &'c String, chain: &'c Chain| (name.as_str(), chain);
     if policy != Policy::Prefix {
-        if let Some(found) = query.parse().ok().and_then(|id| config.chain_by_id(id)) {
+        if let Some(found) = parse_chain_id(query).and_then(|id| config.chain_by_id(id)) {
             return Ok(found);
         }
+        let by_name = config.chains.get_key_value(query).map(|(n, c)| found(n, c));
         let exact = match policy {
-            Policy::Exact => config.chains.get_key_value(query).map(|(n, c)| found(n, c)),
-            _ => config
-                .chains
-                .iter()
-                .find(|(name, chain)| *name == query || chain.matches_alias(query))
-                .map(|(n, c)| found(n, c))
-                .or_else(|| implicit_alias(config, query)),
+            Policy::Exact => by_name,
+            // Names in their own case only; aliases (implicit ones too) in any.
+            _ => by_name.or_else(|| {
+                named(config, query).filter(|(name, _)| !name.eq_ignore_ascii_case(query))
+            }),
         };
         return exact.ok_or_else(|| {
             anyhow!("chain '{query}' not found; this command needs an exact chain name or ID")
@@ -150,26 +149,34 @@ pub fn configured<'c>(
 /// The gateway resolves its URL paths this way, so they name the chains
 /// the CLI's references do.
 pub fn exact<'c>(config: &'c Config, query: &str) -> Result<Option<(&'c str, &'c Chain)>> {
-    if let Ok(id) = query.parse::<u64>() {
+    if let Some(id) = parse_chain_id(query) {
         return match config.chain_by_id(id) {
             Some(found) => Ok(Some(found)),
             None => bail!("no chain with ID {id} is configured{}", hint(config)),
         };
     }
-    Ok(config
-        .chains
-        .iter()
-        .find(|(name, chain)| name.eq_ignore_ascii_case(query) || chain.matches_alias(query))
-        .map(|(name, chain)| (name.as_str(), chain))
-        .or_else(|| implicit_alias(config, query)))
+    Ok(named(config, query))
 }
 
-/// The configured chain a well-known long name stands for
-/// ([`names::LONG_NAMES`](crate::names::LONG_NAMES): `arbitrum`,
-/// `ethereum`), as an implicit alias of the chain with that ID. Callers try
-/// it only after every configured name and alias, so those always win.
-pub(crate) fn implicit_alias<'c>(config: &'c Config, query: &str) -> Option<(&'c str, &'c Chain)> {
-    crate::names::long_name_id(query).and_then(|id| config.chain_by_id(id))
+/// The chain ID `text` spells, if it spells one: what every reference
+/// reads as an ID before trying names.
+pub fn parse_chain_id(text: &str) -> Option<u64> {
+    text.parse().ok()
+}
+
+/// The configured chain `text` names (no IDs, no prefixes): a name or
+/// alias in any case, then a well-known long name (`arbitrum`,
+/// `ethereum`; see [`crate::chains`]) as an implicit alias of the chain
+/// with that ID, so configured names and aliases always win.
+pub fn named<'c>(config: &'c Config, text: &str) -> Option<(&'c str, &'c Chain)> {
+    config
+        .chains
+        .iter()
+        .find(|(name, chain)| name.eq_ignore_ascii_case(text) || chain.matches_alias(text))
+        .map(|(name, chain)| (name.as_str(), chain))
+        .or_else(|| {
+            crate::chains::by_long_name(text).and_then(|known| config.chain_by_id(known.id))
+        })
 }
 
 /// What a command that needs a chain says when none is configured.

@@ -516,9 +516,8 @@ fn migrate_chains(
     }
     for (chain, &i) in chains.iter().zip(&owner) {
         if plans[i].name.is_empty() {
-            let base = names::short_name(chain.chain_id)
-                .map(str::to_string)
-                .unwrap_or_else(|| names::slugify(&chain.name));
+            let base = names::default_chain_name(chain.chain_id, Some(&chain.name))
+                .expect("a listed chain always has a name");
             let name =
                 names::unique_name(&base, |n| used.contains(n) || names::is_chain_id_like(n));
             used.insert(name.clone());

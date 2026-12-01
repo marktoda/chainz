@@ -8,7 +8,7 @@
 
 use chainz_core::Address;
 use chainz_core::Chainz;
-use chainz_core::labels::{TOKEN_ORDER, builtin_tokens, native_symbol};
+use chainz_core::labels::{builtin_tokens, native_symbol, token_order};
 use chainz_core::model::Endpoint;
 use chainz_core::redact;
 use chainz_core::route::Route;
@@ -272,7 +272,7 @@ impl Plan {
     }
 
     /// Token label names across every chain: the Balances tab's columns,
-    /// in the registry's display order ([`TOKEN_ORDER`]), then anything
+    /// in the registry's display order ([`token_order`]), then anything
     /// else by name.
     pub fn token_names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
@@ -281,12 +281,8 @@ impl Plan {
                 names.push(token.name.clone());
             }
         }
-        let rank = |name: &str| {
-            TOKEN_ORDER
-                .iter()
-                .position(|n| *n == name)
-                .unwrap_or(TOKEN_ORDER.len())
-        };
+        let order = token_order();
+        let rank = |name: &str| order.iter().position(|n| n == name).unwrap_or(order.len());
         names.sort_by_key(|name| (rank(name), name.clone()));
         names
     }

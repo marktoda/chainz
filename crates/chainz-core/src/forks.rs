@@ -10,9 +10,6 @@ use anyhow::{Result, bail};
 /// keeps the two lists equal).
 pub const RESERVED_FORK_NAMES: [&str; 2] = ["ls", "stop"];
 
-/// Chains anvil can't fork: `(chain ID, display name)`.
-pub(crate) const UNFORKABLE: &[(u64, &str)] = &[(324, "zkSync Era"), (300, "zkSync Sepolia")];
-
 /// The name a fork of `parent` gets without `--name`.
 pub fn default_fork_name(parent: &str) -> String {
     format!("{parent}-fork")
@@ -20,11 +17,12 @@ pub fn default_fork_name(parent: &str) -> String {
 
 /// Reject a chain anvil can't fork, before anything starts.
 pub fn check_forkable(chain_name: &str, chain_id: u64) -> Result<()> {
-    match UNFORKABLE.iter().find(|(id, _)| *id == chain_id) {
-        Some((_, label)) => bail!(
-            "'{chain_name}' can't be forked: anvil does not support {label} (chain {chain_id}), which is not EVM-equivalent"
+    match crate::chains::known(chain_id) {
+        Some(known) if !known.forkable => bail!(
+            "'{chain_name}' can't be forked: anvil does not support {} (chain {chain_id}), which is not EVM-equivalent",
+            known.name
         ),
-        None => Ok(()),
+        _ => Ok(()),
     }
 }
 
@@ -37,22 +35,18 @@ pub fn check_fork_name(config: &Config, name: &str) -> Result<()> {
         bail!("a fork can't be named '{name}': it is a `chainz fork` subcommand");
     }
     names::check_chain_like("fork", name)?;
-    for (chain_name, chain) in &config.chains {
-        if chain_name.eq_ignore_ascii_case(name) {
-            bail!("fork name '{name}' is taken by a configured chain; pick another with --name");
+    match crate::resolve::named(config, name) {
+        None => Ok(()),
+        Some((chain_name, _)) if chain_name.eq_ignore_ascii_case(name) => {
+            bail!("fork name '{name}' is taken by a configured chain; pick another with --name")
         }
-        if chain.matches_alias(name) {
-            bail!(
-                "fork name '{name}' is an alias of configured chain '{chain_name}'; pick another with --name"
-            );
-        }
-    }
-    if let Some((chain_name, _)) = crate::resolve::implicit_alias(config, name) {
-        bail!(
+        Some((chain_name, chain)) if chain.matches_alias(name) => bail!(
+            "fork name '{name}' is an alias of configured chain '{chain_name}'; pick another with --name"
+        ),
+        Some((chain_name, _)) => bail!(
             "fork name '{name}' already names configured chain '{chain_name}'; pick another with --name"
-        );
+        ),
     }
-    Ok(())
 }
 
 #[cfg(test)]

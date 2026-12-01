@@ -15,6 +15,7 @@ pub mod addrbook;
 pub mod address;
 pub mod brand;
 pub mod broadcast;
+pub mod chains;
 pub mod context;
 pub mod contract;
 mod envelope;
