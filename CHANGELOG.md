@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 - 2026-12-01
 
 - `exec` on several chains at once: `chainz x eth,base,arb -- CMD`, or
   `--all` for every chain. The command runs on all of them in parallel,
