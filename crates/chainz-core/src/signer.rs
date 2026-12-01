@@ -10,15 +10,11 @@
 //! in-memory ones and never touch the developer's keyring.
 
 use crate::address::{Address, cached_address_problem};
-use crate::envelope::{self, Envelope};
 use crate::model::{Backend, KEYRING_SERVICE, Signer};
 use crate::secrets::{Secrets, SignerSecret};
 use crate::store::Chainz;
 use crate::tx::Users;
-use aes_gcm::aead::{Aead, KeyInit};
-use aes_gcm::{Aes256Gcm, Nonce};
 use anyhow::{Context, Result, anyhow, bail};
-use rand::Rng;
 use zeroize::Zeroizing;
 
 /// The environment variable that makes the OS keyring unavailable (the
@@ -317,7 +313,7 @@ pub fn provision(
             }
             Ok(Provision {
                 signer: Signer::new(Backend::Encrypted, Some(address)),
-                secret: Some(encrypt(&key, &password)?),
+                secret: Some(crate::envelope::seal(&key, &password)?),
                 created_external: false,
             })
         }
@@ -450,7 +446,7 @@ pub fn unlock(
                 bail!("signer '{name}' is encrypted and needs an interactive password prompt");
             }
             let password = prompter.secret(&format!("Decryption password for {name}: "))?;
-            decrypt(secret, &password)
+            crate::envelope::open(secret, &password)
                 .with_context(|| format!("failed to decrypt signer '{name}'"))?
         }
         Backend::Keyring => {
@@ -476,53 +472,6 @@ pub fn unlock(
 
 fn normalize_key(key: &str) -> Zeroizing<String> {
     Zeroizing::new(key.trim().to_string())
-}
-
-fn derive(password: &str, salt: &[u8], params: argon2::Params) -> Result<Zeroizing<[u8; 32]>> {
-    let mut key = Zeroizing::new([0u8; 32]);
-    argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
-        .hash_password_into(password.as_bytes(), salt, &mut key[..])
-        .map_err(|e| anyhow!("key derivation failed: {e}"))?;
-    Ok(key)
-}
-
-/// Encrypt a private key with a password (AES-256-GCM, Argon2id).
-pub(crate) fn encrypt(private_key: &str, password: &str) -> Result<SignerSecret> {
-    if password.is_empty() {
-        bail!("encryption password cannot be empty");
-    }
-    let mut rng = rand::rng();
-    let mut salt = [0u8; 16];
-    rng.fill(&mut salt);
-    let mut nonce = [0u8; 12];
-    rng.fill(&mut nonce);
-    let params = envelope::kdf_params(
-        envelope::KDF_MEMORY_KIB,
-        envelope::KDF_ITERATIONS,
-        envelope::KDF_PARALLELISM,
-    )?;
-    let key = derive(password, &salt, params)?;
-    let cipher = Aes256Gcm::new_from_slice(&key[..])
-        .map_err(|_| anyhow!("failed to initialize encryption"))?;
-    let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce), private_key.as_bytes())
-        .map_err(|_| anyhow!("failed to encrypt the private key"))?;
-    Ok(Envelope::record(&ciphertext, &nonce, &salt))
-}
-
-/// Decrypt an envelope made by [`encrypt`] (or v1's `EncryptedKey`).
-pub(crate) fn decrypt(secret: &SignerSecret, password: &str) -> Result<Zeroizing<String>> {
-    let envelope = Envelope::read(secret)?;
-    let key = derive(password, &envelope.salt, envelope.kdf)?;
-    let cipher = Aes256Gcm::new_from_slice(&key[..])
-        .map_err(|_| anyhow!("failed to initialize decryption"))?;
-    let plaintext = cipher
-        .decrypt(
-            Nonce::from_slice(&envelope.nonce),
-            envelope.ciphertext.as_ref(),
-        )
-        .map_err(|_| anyhow!("wrong password or corrupted key"))?;
-    Ok(Zeroizing::new(String::from_utf8(plaintext)?))
 }
 
 /// Read the address field of a Foundry keystore file without decrypting

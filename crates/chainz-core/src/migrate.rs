@@ -419,7 +419,7 @@ fn migrate_key(
             s.ciphertext = Some(value.clone());
             s.nonce = Some(nonce.clone());
             s.salt = Some(salt.clone());
-            s.version = Some(version.unwrap_or(1));
+            s.version = Some(version.unwrap_or(crate::envelope::VERSION));
             s.kdf_memory_kib = *kdf_memory_kib;
             s.kdf_iterations = *kdf_iterations;
             s.kdf_parallelism = *kdf_parallelism;
