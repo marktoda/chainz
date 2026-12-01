@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `add`'s RPC picker ends with "Enter a URL…", so a chain from chainlist
+  can start on your own RPC (an API-key URL, say), checked like `--url`;
+  the public RPCs are added as spares. When chainlist lists no public RPC
+  or none answers, `add` asks for a URL on a terminal instead of failing.
+
 ## 2.1.0 - 2026-12-01
 
 - `exec` on several chains at once: `chainz x eth,base,arb -- CMD`, or
