@@ -107,12 +107,6 @@ impl fmt::Debug for VarTable {
     }
 }
 
-/// A variable name built from `parts`: uppercased, joined with `_`, then
-/// [cleaned](template::clean_name).
-pub(crate) fn var_base(parts: &[&str]) -> String {
-    template::clean_name(&parts.join("_").to_ascii_uppercase())
-}
-
 /// Whether `value` holds no variable reference (a malformed `${` counts as
 /// literal text).
 pub(crate) fn is_literal(value: &str) -> bool {
@@ -224,7 +218,7 @@ pub(crate) fn extract_endpoint(
         if !header_needs_extraction(value) {
             continue;
         }
-        let var = vars.intern(&var_base(&[endpoint_name, header]), value);
+        let var = vars.intern(&template::var_base(&[endpoint_name, header]), value);
         value.zeroize();
         *value = crate::template::reference(&var);
         moved.push(Moved {
@@ -456,8 +450,11 @@ plain = "https://mainnet.base.org"
 
     #[test]
     fn names_and_literals() {
-        assert_eq!(var_base(&["uni-gw", "x-api-key"]), "UNI_GW_X_API_KEY");
-        assert_eq!(var_base(&["1rpc", "auth"]), "_1RPC_AUTH");
+        assert_eq!(
+            crate::template::var_base(&["uni-gw", "x-api-key"]),
+            "UNI_GW_X_API_KEY"
+        );
+        assert_eq!(crate::template::var_base(&["1rpc", "auth"]), "_1RPC_AUTH");
         let etherscan = Explorer::etherscan();
         let mut other = Explorer::etherscan();
         other.api = "https://blockscout.example/api".into();

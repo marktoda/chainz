@@ -550,7 +550,7 @@ impl Tx {
         let stored = config
             .addresses
             .get(&name)
-            .ok_or_else(|| config.no_label(&name))?;
+            .ok_or_else(|| crate::labels::no_label(&config, &name))?;
         let removed: Vec<(String, String)> = match scope {
             None => stored.iter().map(|(s, a)| (s.clone(), a.clone())).collect(),
             Some(scope) => match stored.get(scope) {

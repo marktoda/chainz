@@ -49,6 +49,12 @@ pub(crate) fn clean_name(text: &str) -> String {
     out
 }
 
+/// A variable name built from `parts`: uppercased, joined with `_`, then
+/// [cleaned](clean_name).
+pub(crate) fn var_base(parts: &[&str]) -> String {
+    clean_name(&parts.join("_").to_ascii_uppercase())
+}
+
 /// `input` with every `${…}` replaced by `x`: its shape without the
 /// values, for structural checks (is it a URL, what is its host).
 pub(crate) fn blanked(input: &str) -> String {

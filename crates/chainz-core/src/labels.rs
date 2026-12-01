@@ -452,6 +452,23 @@ impl LabelIndex {
     }
 }
 
+/// The error for a label `name` the config doesn't hold: what it is
+/// instead (a signer, a built-in token), or the nearest label's name.
+pub(crate) fn no_label(config: &Config, name: &str) -> anyhow::Error {
+    if config.signers.contains_key(name) {
+        return anyhow::anyhow!(
+            "@{name} is a signer, not a label; remove it with `chainz signer rm {name}`"
+        );
+    }
+    if builtin_tokens().iter().any(|t| t.name == name) {
+        return anyhow::anyhow!("@{name} is a built-in token; only your own labels can be removed");
+    }
+    let hint = names::suggest(name, config.addresses.keys().map(String::as_str))
+        .map(|s| format!(" (did you mean {s}?)"))
+        .unwrap_or_default();
+    anyhow::anyhow!("label '{name}' not found{hint}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

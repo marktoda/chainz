@@ -703,7 +703,7 @@ fn migrate_endpoints(
                 let kept = if value.is_empty() || !extract::is_literal(&value) {
                     String::new()
                 } else {
-                    let base = extract::var_base(&[&ep_name, "HEADER"]);
+                    let base = crate::template::var_base(&[&ep_name, "HEADER"]);
                     format!("; its value is kept as ${{{}}}", vars.intern(&base, &value))
                 };
                 summary
@@ -713,7 +713,7 @@ fn migrate_endpoints(
             }
             if template::references(&value).is_err() {
                 // Not a usable template: keep the whole value as a secret.
-                let base = extract::var_base(&[&ep_name, header]);
+                let base = crate::template::var_base(&[&ep_name, header]);
                 let var = vars.intern(&base, &value);
                 summary.attention.push(format!(
                     "{at} had a malformed ${{…}}; its whole value moved to ${{{var}}}"
@@ -797,7 +797,10 @@ fn migrate_explorer(
     let Some(api) = api else {
         if let Some(key) = key {
             let kept = if extract::is_literal(&key) {
-                let var = vars.intern(&extract::var_base(&[name, "VERIFIER_API_KEY"]), &key);
+                let var = vars.intern(
+                    &crate::template::var_base(&[name, "VERIFIER_API_KEY"]),
+                    &key,
+                );
                 format!("the key is kept as ${{{var}}} with")
             } else {
                 "it has".to_string()
