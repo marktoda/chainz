@@ -305,6 +305,14 @@ pub fn pick_or_url(
     })
 }
 
+/// A hidden answer the user may leave empty to skip: trimmed, `None` when
+/// blank (an optional API key).
+pub fn optional_secret(ask: &mut dyn Ask, message: &str) -> Result<Option<Zeroizing<String>>> {
+    let key = ask.secret(message)?;
+    let key = key.trim();
+    Ok((!key.is_empty()).then(|| Zeroizing::new(key.to_string())))
+}
+
 /// An RPC URL the user types, trimmed (empty when they typed nothing).
 pub fn enter_url(ask: &mut dyn Ask) -> Result<String> {
     Ok(ask.text("RPC URL", None)?.trim().to_string())

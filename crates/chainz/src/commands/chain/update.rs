@@ -253,8 +253,7 @@ pub(super) fn menu(
                 if explorer.is_some()
                     && ask.confirm("Set its API key (stored in secrets.toml)?", false)?
                 {
-                    let key = ask.secret("API key")?;
-                    edit.api_key = (!key.is_empty()).then_some(key);
+                    edit.api_key = crate::prompt::optional_secret(ask, "API key")?;
                 }
                 edit.explorer =
                     (explorer != chain.explorer || edit.api_key.is_some()).then_some(explorer);
@@ -403,6 +402,22 @@ path = "/o"
         assert_eq!(edit.add_aliases, ["main", "l1"]);
         assert_eq!(edit.remove_aliases, ["mainnet"]);
         assert_eq!(script.asked.len(), 13);
+    }
+
+    /// A blank key skips it, as `init` does, rather than failing the
+    /// whole edit as an empty key afterwards.
+    #[test]
+    fn a_blank_api_key_is_skipped() {
+        let mut script = Script::new([
+            Pick(2),    // Explorer
+            Pick(0),    // etherscan (built in)
+            Yes(true),  // set its key
+            Text("  "), // nothing typed
+            Pick(5),    // Done
+        ]);
+        let edit = menu(&mut script, &config(), &Vars::new(), "eth").unwrap();
+        assert!(edit.api_key.is_none());
+        assert_eq!(edit.explorer, Some(Some("etherscan".to_string())));
     }
 
     /// The menu previews the aliases `update` will write: without case,

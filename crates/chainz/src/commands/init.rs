@@ -191,8 +191,7 @@ fn etherscan_key(config: &Config, ask: &mut dyn Ask) -> Result<Option<Zeroizing<
     )? {
         return Ok(None);
     }
-    let key = ask.secret("Etherscan API key")?;
-    Ok((!key.trim().is_empty()).then(|| Zeroizing::new(key.trim().to_string())))
+    crate::prompt::optional_secret(ask, "Etherscan API key")
 }
 
 fn set_etherscan(chainz: &mut Chainz, key: Zeroizing<String>) -> Result<()> {
