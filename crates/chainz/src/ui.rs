@@ -421,9 +421,9 @@ pub fn spark(samples: &[Option<u32>], width: usize) -> String {
     chainz_core::fmt::sparkline(samples, width)
         .into_iter()
         .map(|cell| match cell {
-            Spark::Unseen => faint(&style::UNSEEN.to_string()),
+            Spark::Unseen => faint(&cell.glyph().to_string()),
             Spark::Bar(bar, ms) => Speed::of(ms).paint(Stream::Out, &bar.to_string()),
-            Spark::Failed => style(style::FAILED).red().to_string(),
+            Spark::Failed => style(cell.glyph()).red().to_string(),
         })
         .collect()
 }

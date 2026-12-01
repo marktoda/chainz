@@ -393,11 +393,7 @@ fn recorded_health(store: &HealthStore, chain: &Chain, now_ms: u64) -> String {
     if now_ms.saturating_sub(latest.at_ms) > STALE_MS {
         let glyphs: String = fmt::sparkline(&series, look::SPARK_WIDTH)
             .into_iter()
-            .map(|cell| match cell {
-                Spark::Unseen => '·',
-                Spark::Bar(bar, _) => bar,
-                Spark::Failed => '×',
-            })
+            .map(Spark::glyph)
             .collect();
         return ui::dim(&format!("{glyphs} {word}"));
     }

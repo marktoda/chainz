@@ -91,6 +91,18 @@ pub enum Spark {
     Failed,
 }
 
+impl Spark {
+    /// The cell as plain text: its bar, [`crate::style::UNSEEN`] or
+    /// [`crate::style::FAILED`].
+    pub fn glyph(self) -> char {
+        match self {
+            Spark::Unseen => crate::style::UNSEEN,
+            Spark::Bar(bar, _) => bar,
+            Spark::Failed => crate::style::FAILED,
+        }
+    }
+}
+
 /// The last `width` samples (`None` for a failure) as exactly `width`
 /// sparkline cells, [`Spark::Unseen`] first while there are fewer.
 ///
