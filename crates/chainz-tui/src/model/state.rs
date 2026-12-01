@@ -38,6 +38,12 @@ pub struct EndpointState {
 }
 
 impl EndpointState {
+    /// Whether this is the node named `name` at configured `url`: the
+    /// identity its history is kept under ([`EndpointId`]).
+    fn is(&self, name: &str, url: &str) -> bool {
+        self.info.name == name && self.config_url == url
+    }
+
     pub fn latest(&self) -> Option<&HealthSample> {
         self.samples.back()
     }
@@ -145,18 +151,7 @@ impl ChainState {
     /// Median latency of the active endpoint over the recent polls, by
     /// the probes' rule ([`health::p50`]).
     pub fn p50(&self) -> Option<u32> {
-        let polls: Vec<HealthSample> = self
-            .samples
-            .iter()
-            .flatten()
-            .map(|&latency_ms| HealthSample {
-                at_ms: 0,
-                latency_ms,
-                head: None,
-                error: None,
-            })
-            .collect();
-        health::p50(&polls).map(chainz_os::millis)
+        health::p50_ms(self.samples.iter().copied())
     }
 
     /// Seconds since the head block was produced.
@@ -236,9 +231,11 @@ impl State {
             }
             chain.probed_at_ms = old.probed_at_ms;
             for endpoint in &mut chain.endpoints {
-                if let Some(previous) = old.endpoints.iter().find(|e| {
-                    e.info.name == endpoint.info.name && e.config_url == endpoint.config_url
-                }) {
+                if let Some(previous) = old
+                    .endpoints
+                    .iter()
+                    .find(|e| e.is(&endpoint.info.name, &endpoint.config_url))
+                {
                     endpoint.samples = previous.samples.clone();
                     endpoint.live = previous.live;
                     endpoint.message = previous.message.clone();
@@ -349,7 +346,7 @@ impl State {
                     let Some(e) = c
                         .endpoints
                         .iter_mut()
-                        .find(|e| e.info.name == probed.endpoint && e.config_url == probed.url)
+                        .find(|e| e.is(&probed.endpoint, &probed.url))
                     else {
                         continue;
                     };
