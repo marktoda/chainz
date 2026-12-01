@@ -27,7 +27,6 @@ struct RingInner {
 }
 
 impl EventRing {
-    /// An empty ring.
     pub(crate) fn new() -> Self {
         EventRing {
             inner: Mutex::new(RingInner {

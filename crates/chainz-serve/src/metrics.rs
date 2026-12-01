@@ -29,7 +29,6 @@ const MAX_SERIES: usize = 4096;
 /// One upstream attempt.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Sample {
-    /// Attempt latency.
     pub latency_ms: u32,
     /// The error class, if the attempt failed.
     pub error: Option<ErrorClass>,
@@ -37,7 +36,6 @@ pub struct Sample {
     pub rate_limited: bool,
     /// The request moved on to the next endpoint after this attempt.
     pub failover: bool,
-    /// Response bytes.
     pub bytes: u64,
 }
 
@@ -112,7 +110,6 @@ impl Ring {
         }
     }
 
-    /// The bucket for `now`.
     fn current(&mut self, now: u64) -> &mut Bucket {
         self.trim(now);
         let epoch = now / self.width;
@@ -147,7 +144,6 @@ struct Series {
 
 type Key = (String, String, String);
 
-/// The gateway's metrics store.
 #[derive(Debug, Default)]
 pub struct Metrics {
     store: Mutex<Store>,

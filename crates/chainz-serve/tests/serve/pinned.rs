@@ -151,6 +151,6 @@ async fn through_a_gateway_only_the_gateway_retries() {
     let reply = post(&proxy, BODY).await;
     assert_eq!(reply.status, 503);
     // The gateway tries twice on a pinned read; the proxy adds no retries
-    // of its own on top (it used to: three times two).
+    // of its own on top.
     assert_eq!(a.calls().len(), 2);
 }

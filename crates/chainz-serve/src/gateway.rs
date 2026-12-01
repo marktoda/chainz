@@ -67,7 +67,6 @@ impl std::error::Error for AlreadyRunning {}
 
 /// How to start a [`Gateway`].
 pub struct GatewayConfig {
-    /// Where the config lives.
     pub paths: StorePaths,
     /// The runtime registry (`serve.lock`, `serve.json`, `serve.sock`).
     pub runtime: Runtime,
@@ -77,7 +76,6 @@ pub struct GatewayConfig {
     pub port: u16,
     /// Append request records to this file as JSONL.
     pub log: Option<PathBuf>,
-    /// Per-attempt upstream timeout.
     pub timeout: Duration,
     /// How often each failover pool's heads are probed.
     pub probe_interval: Duration,
@@ -110,7 +108,6 @@ impl GatewayConfig {
     }
 }
 
-/// State shared by every task.
 struct Shared {
     router: Router,
     paths: StorePaths,

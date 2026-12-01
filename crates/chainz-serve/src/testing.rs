@@ -110,7 +110,6 @@ impl ControlServer {
         self.state.events.subscribers()
     }
 
-    /// The socket path.
     pub fn path(&self) -> &Path {
         self.socket.path()
     }

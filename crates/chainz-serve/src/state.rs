@@ -56,12 +56,10 @@ impl std::fmt::Debug for EndpointState {
 }
 
 impl EndpointState {
-    /// The endpoint's name.
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// Where requests go.
     pub fn target(&self) -> &Target {
         &self.target
     }
@@ -91,7 +89,6 @@ impl EndpointState {
         }
     }
 
-    /// Record a probe result.
     pub fn set_head(&self, head: Option<u64>) {
         self.head.store(head.unwrap_or(0), Ordering::Relaxed);
     }
@@ -144,17 +141,14 @@ pub struct ChainState {
 }
 
 impl ChainState {
-    /// The chain's short name.
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// The chain ID.
     pub fn id(&self) -> u64 {
         self.id
     }
 
-    /// The active endpoint's name.
     pub fn active_name(&self) -> &str {
         &self.active_name
     }
@@ -266,7 +260,6 @@ impl ChainState {
             .is_some_and(|at| at.elapsed() < age)
     }
 
-    /// Note that the pool is being probed now.
     pub fn mark_probed(&self) {
         *self.live.probed.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     }

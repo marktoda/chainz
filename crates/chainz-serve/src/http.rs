@@ -83,7 +83,6 @@ impl Reply {
         Reply::rpc_error(status, id, code, format!("{GATEWAY}: {message}"))
     }
 
-    /// The body's size in bytes.
     pub(crate) fn len(&self) -> usize {
         self.body.len()
     }
@@ -130,7 +129,6 @@ impl Reply {
         reply
     }
 
-    /// As an HTTP response.
     pub(crate) fn into_response(self) -> Response<BoxBody> {
         let mut response = json(self.status, self.body);
         if let Some(wait) = self.retry_after {
@@ -209,9 +207,7 @@ pub(crate) fn retry_after_secs(wait: Duration) -> u64 {
 /// A socket that hands out connections: the gateway's TCP port, the
 /// pinned proxy's, and the control socket.
 pub(crate) trait Listener: Send + 'static {
-    /// One accepted connection.
     type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
-    /// The next connection.
     fn accept(&self) -> impl Future<Output = std::io::Result<Self::Stream>> + Send;
 }
 

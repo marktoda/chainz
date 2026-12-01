@@ -102,7 +102,6 @@ impl Router {
         }
     }
 
-    /// The current snapshot.
     pub fn snapshot(&self) -> Arc<Snapshot> {
         self.snapshot
             .read()

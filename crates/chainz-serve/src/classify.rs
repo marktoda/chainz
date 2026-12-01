@@ -26,9 +26,7 @@ pub struct Call {
 /// A parsed request body.
 #[derive(Debug, Clone)]
 pub enum Parsed {
-    /// One call.
     Single(Call),
-    /// A batch of calls.
     Batch(Vec<Call>),
 }
 
@@ -53,7 +51,6 @@ impl Parsed {
 /// Why a body was rejected before routing: `(JSON-RPC code, message)`.
 pub type ParseError = (i64, &'static str);
 
-/// Parse a request body.
 pub fn parse(body: &[u8]) -> Result<Parsed, ParseError> {
     let value: Value = serde_json::from_slice(body).map_err(|_| (-32700, "parse error"))?;
     match value {
@@ -101,16 +98,13 @@ pub enum Kind {
 /// are classified by prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Method {
-    /// The method name.
     pub name: &'static str,
-    /// How it may be routed.
     pub kind: Kind,
     /// The position of the block whose state it reads, which decides
     /// archive routing ([`needs`]). `None` for a method that names a block
     /// without reading state at it: `eth_getBlockByNumber` and the other
     /// [`Params::Block`] methods, `eth_feeHistory`.
     pub state_block: Option<usize>,
-    /// What its params look like.
     pub params: Params,
 }
 
