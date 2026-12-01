@@ -14,14 +14,8 @@ use std::time::{Duration, Instant};
 /// Open one of chainz's own logs (under the state directory), creating
 /// its directory owner-only and the file mode 0600 when missing.
 pub fn open_log(path: &Path, mode: LogMode) -> Result<File> {
-    open_state_log(path, mode).with_context(|| format!("unable to open {}", path.display()))
-}
-
-fn open_state_log(path: &Path, mode: LogMode) -> io::Result<File> {
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        chainz_os::create_private_dir(dir)?;
-    }
-    chainz_os::open_private_log(path, mode)
+    chainz_os::open_own_log(path, mode)
+        .with_context(|| format!("unable to open {}", path.display()))
 }
 
 /// Set (to `1`) in the environment of a process [`launch_detached`]
@@ -52,7 +46,7 @@ pub struct Detached {
 /// the user should see, then closes the pipe with [`detached_ready`].
 pub fn launch_detached(log: &Path, mode: LogMode) -> io::Result<Detached> {
     use std::os::unix::process::CommandExt;
-    let log = open_state_log(log, mode)?;
+    let log = chainz_os::open_own_log(log, mode)?;
     let exe = std::env::current_exe()?;
     let mut command = Command::new(exe);
     command

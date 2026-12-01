@@ -254,6 +254,13 @@ pub fn open_private_log(path: &Path, mode: LogMode) -> io::Result<File> {
     Ok(file)
 }
 
+/// [`open_private_log`] for a log in a directory of chainz's own (the state
+/// directory), creating that directory owner-only when missing.
+pub fn open_own_log(path: &Path, mode: LogMode) -> io::Result<File> {
+    create_parent(path)?;
+    open_private_log(path, mode)
+}
+
 /// A unix socket path short enough for `sockaddr_un` (about 107 bytes).
 ///
 /// A path that fits is used as it is. A longer one (a deep
