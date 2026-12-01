@@ -181,7 +181,6 @@ impl Tx {
 
     // ------------------------------------------------------------ chains
 
-    /// Set or clear `default`.
     pub fn set_default(&mut self, chain: Option<&str>) {
         match chain {
             Some(chain) => self.config["default"] = value(chain),
@@ -285,7 +284,6 @@ impl Tx {
         })
     }
 
-    /// Replace a chain's aliases.
     pub(crate) fn set_aliases(&mut self, chain: &str, aliases: &[String]) -> Result<()> {
         self.update_chain(chain, |c| {
             c.aliases = aliases.to_vec();
@@ -303,7 +301,6 @@ impl Tx {
         })
     }
 
-    /// Replace a chain's failover list.
     pub fn set_failover(&mut self, chain: &str, failover: &[String]) -> Result<()> {
         self.update_chain(chain, |c| {
             c.failover = failover.to_vec();
@@ -399,7 +396,6 @@ impl Tx {
         Ok(())
     }
 
-    /// Replace the whole of `config.toml` with `text`.
     pub(crate) fn replace_config_text(&mut self, text: &str) -> Result<()> {
         self.config = parse_document(text, Path::new("config.toml"))?;
         Ok(())
@@ -479,7 +475,6 @@ impl Tx {
         put_record(explorers, name, old, explorer, &[])
     }
 
-    /// Set `[explorers.NAME].key`.
     pub(crate) fn set_explorer_key(&mut self, name: &str, key: &str) -> Result<()> {
         let mut explorer = self.config()?.explorer(name)?.clone();
         explorer.key = Some(key.to_string());

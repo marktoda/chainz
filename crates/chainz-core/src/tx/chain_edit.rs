@@ -50,7 +50,6 @@ pub struct ChainEdit {
 }
 
 impl ChainEdit {
-    /// Whether the patch changes nothing.
     pub fn is_empty(&self) -> bool {
         *self == ChainEdit::default()
     }
@@ -260,16 +259,13 @@ pub enum Attach {
     Defaults,
     /// The built-in explorer only, on the same terms (`--no-signer`).
     ExplorerOnly,
-    /// Nothing.
     Nothing,
 }
 
 /// What [`Tx::insert_chain`] attached by default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Attached {
-    /// The signer attached, if any.
     pub signer: Option<String>,
-    /// The explorer attached, if any.
     pub explorer: Option<String>,
     /// Why `[explorers.etherscan]`, though configured, was not attached
     /// (`Explorer::etherscan_gap`).

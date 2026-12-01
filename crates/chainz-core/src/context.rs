@@ -59,7 +59,6 @@ struct SignerContext {
 /// The explorer for a context.
 #[derive(Clone)]
 struct ExplorerContext {
-    /// Explorer name.
     name: String,
     /// API URL, expanded.
     api: String,
@@ -192,7 +191,6 @@ impl fmt::Debug for EnvVar {
 }
 
 impl EnvVar {
-    /// The variable's name.
     pub fn name(&self) -> &'static str {
         self.name
     }
@@ -269,7 +267,6 @@ pub struct Expanded {
 pub struct Explain<'a> {
     /// The chain (or fork) name.
     pub chain: &'a str,
-    /// Its chain ID.
     pub chain_id: u64,
     /// For a fork: its parent chain and anvil port.
     pub fork: Option<(&'a str, u16)>,
@@ -281,7 +278,6 @@ pub struct Explain<'a> {
     pub via_gateway: bool,
     /// The signer: name, cached address, backend.
     pub signer: Option<(&'a str, Option<Address>, Backend)>,
-    /// The explorer's name.
     pub explorer: Option<&'a str>,
 }
 
@@ -377,7 +373,6 @@ impl Context {
         &self.facts.name
     }
 
-    /// The chain ID.
     pub fn chain_id(&self) -> u64 {
         self.facts.chain_id
     }

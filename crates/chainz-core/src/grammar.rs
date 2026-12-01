@@ -36,7 +36,6 @@ pub(crate) struct TokenRef<'a> {
 pub(crate) enum Piece<'a> {
     /// Literal text (escapes already applied).
     Text(String),
-    /// A token.
     Token(TokenRef<'a>),
 }
 

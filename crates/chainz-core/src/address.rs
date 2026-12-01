@@ -27,11 +27,9 @@ pub enum AddressError {
 pub struct PrivateKeyError;
 
 impl Address {
-    /// The zero address.
     #[cfg(test)]
     pub(crate) const ZERO: Address = Address([0; 20]);
 
-    /// The address with these 20 bytes.
     pub fn from_bytes(bytes: [u8; 20]) -> Self {
         Address(bytes)
     }

@@ -53,7 +53,6 @@ pub fn no_cached_address(name: &str, backend: Backend) -> String {
 pub trait KeyBackend {
     /// Whether the OS keyring is usable.
     fn keyring_available(&self) -> bool;
-    /// Read a keyring entry.
     fn keyring_get(&self, service: &str, username: &str) -> Result<Zeroizing<String>>;
     /// Store a keyring entry; returns whether this call created it. Refuses
     /// to overwrite a different existing value.
@@ -84,8 +83,7 @@ impl KeyBackend for SystemKeyBackend {
         if keyring_disabled() {
             return false;
         }
-        // Read-only probe: a missing entry proves the store answers. v1
-        // wrote and deleted a probe entry; v2 never writes to probe.
+        // Read-only probe: a missing entry proves the store answers.
         let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, "__chainz_probe__") else {
             return false;
         };
@@ -346,21 +344,11 @@ pub struct Removed {
 /// Where a new signer's key comes from.
 pub enum NewSigner<'a> {
     /// A key chainz stores, in `backend` (keyring, encrypted or plaintext).
-    Key {
-        /// The private key.
-        key: &'a str,
-        /// Where to store it.
-        backend: Backend,
-    },
+    Key { key: &'a str, backend: Backend },
     /// A Foundry keystore file, by path (`~` allowed).
     Keystore(String),
     /// A 1Password item.
-    OnePassword {
-        /// The vault.
-        vault: String,
-        /// The item.
-        item: String,
-    },
+    OnePassword { vault: String, item: String },
 }
 
 /// What [`Chainz::add_signer`] wrote.

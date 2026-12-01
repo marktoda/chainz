@@ -68,7 +68,6 @@ pub(crate) fn has_templates(input: &str) -> bool {
 /// One piece of a template, as [`spans`] yields it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Span<'a> {
-    /// Literal text.
     Text(&'a str),
     /// `${NAME}`: the text between the braces, not yet validated.
     Var(&'a str),

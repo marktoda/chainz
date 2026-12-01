@@ -7,15 +7,12 @@
 //! latency on its own (`chainz`'s `ui::Speed`), the dashboard against the
 //! chain's other endpoints (`chainz-tui`'s `SLOW_FACTOR`).
 
-/// An RGB colour.
 pub type Rgb = (u8, u8, u8);
 
 /// What a stream can show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Caps {
-    /// Colour at all.
     pub color: bool,
-    /// 24-bit colour.
     pub truecolor: bool,
 }
 
@@ -68,7 +65,6 @@ impl ColourVars {
 /// A colour a terminal can draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Colour {
-    /// 24-bit.
     Rgb(Rgb),
     /// An entry of the xterm 256-colour palette.
     Indexed(u8),

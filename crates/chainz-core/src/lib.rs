@@ -9,8 +9,6 @@
 //! the binary can be installed: there is no stable API, and any release may
 //! break it.
 
-#![warn(missing_docs)]
-
 pub mod addrbook;
 pub mod address;
 pub mod broadcast;

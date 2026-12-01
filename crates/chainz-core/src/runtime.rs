@@ -47,7 +47,6 @@ pub fn loopback_url(port: u16) -> String {
 /// `http://127.0.0.1:<port>/<token>[/<chain>[/<endpoint>]]`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct GatewayAddr {
-    /// Loopback TCP port.
     pub port: u16,
     /// The auth token: the first URL path segment.
     pub token: String,
@@ -139,7 +138,6 @@ pub struct ServeInfo {
     pub format: u32,
     /// Gateway process ID (informational only; liveness is the lock).
     pub pid: u32,
-    /// Loopback TCP port.
     pub port: u16,
     /// Per-start random auth token; the first URL path segment.
     pub token: String,
@@ -242,7 +240,6 @@ impl Runtime {
         Self { dir: dir.into() }
     }
 
-    /// The directory.
     pub fn dir(&self) -> &Path {
         &self.dir
     }

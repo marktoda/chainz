@@ -20,23 +20,19 @@ use crate::store::Chainz;
 use anyhow::{Context as _, Result};
 use std::fmt;
 
-/// How to route.
 #[derive(Debug, Clone, Default)]
 pub struct RouteOpts {
     /// `--rpc NAME|URL` ([`Chain::rpc_choice`]): use this endpoint instead
     /// of the active one (and pin the gateway to it), or a URL the chain
     /// does not have, straight, for this route only (nothing is written).
     pub endpoint: Option<String>,
-    /// Bypass a running gateway.
     pub direct: bool,
 }
 
 /// Where a chain's requests go.
 #[derive(Clone)]
 pub struct Route {
-    /// The chain's ID.
     pub chain_id: u64,
-    /// The chain's short name.
     pub chain: String,
     /// The endpoint the requests are for; empty for a fork, whose anvil
     /// is no configured endpoint ([`Route::fork`]).

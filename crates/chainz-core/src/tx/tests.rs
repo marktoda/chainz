@@ -786,8 +786,8 @@ fn endpoints_from_urls_are_checked_named_and_matched_one_way() {
 }
 
 /// Re-adding a URL whose key an earlier write moved into a variable is the
-/// same endpoint (it used to add `alchemy-2`, `alchemy-3`…), for `update --add-rpc`
-/// and `update --rpc` alike.
+/// same endpoint (not a new `alchemy-2`), for `update --add-rpc` and
+/// `update --rpc` alike.
 #[test]
 fn a_url_whose_key_moved_is_still_the_same_endpoint() {
     let url = "https://base-mainnet.g.alchemy.com/v2/abcdef0123456789abcdef0123455678";

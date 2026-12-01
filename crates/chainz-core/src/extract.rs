@@ -160,26 +160,15 @@ pub(crate) fn header_needs_extraction(value: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Location {
     /// A key inside an endpoint URL.
-    Url {
-        /// Chain name.
-        chain: String,
-        /// Endpoint name.
-        endpoint: String,
-    },
+    Url { chain: String, endpoint: String },
     /// An endpoint header value.
     Header {
-        /// Chain name.
         chain: String,
-        /// Endpoint name.
         endpoint: String,
-        /// Header name.
         header: String,
     },
     /// An explorer's API key.
-    ExplorerKey {
-        /// Explorer name.
-        explorer: String,
-    },
+    ExplorerKey { explorer: String },
 }
 
 impl fmt::Display for Location {
@@ -199,7 +188,6 @@ impl fmt::Display for Location {
 /// One secret moved into a variable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Moved {
-    /// Where it was.
     pub location: Location,
     /// The variable that now holds it.
     pub var: String,
@@ -294,7 +282,6 @@ impl fmt::Debug for SecretPlan {
 }
 
 impl SecretPlan {
-    /// Whether there is nothing to move.
     pub fn is_empty(&self) -> bool {
         self.moved.is_empty()
     }

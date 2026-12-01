@@ -141,11 +141,8 @@ impl Drop for V1KeyKind {
 /// [`report`](Self::report) the whole report.
 #[derive(Debug, Default, Clone)]
 pub struct Summary {
-    /// Chains migrated.
     pub chains: usize,
-    /// Endpoints migrated.
     pub endpoints: usize,
-    /// Signers migrated.
     pub signers: usize,
     /// v1 variables moved to secrets.toml.
     pub variables: usize,
@@ -200,11 +197,8 @@ impl Summary {
 
 /// A computed migration: the two files to write and the summary.
 pub(crate) struct Plan {
-    /// New `config.toml`.
     pub config_toml: String,
-    /// New `secrets.toml`.
     pub secrets_toml: String,
-    /// Summary.
     pub summary: Summary,
 }
 

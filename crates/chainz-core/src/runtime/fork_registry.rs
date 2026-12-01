@@ -34,7 +34,6 @@ pub struct ForkRecord {
     pub name: String,
     /// Supervisor process ID.
     pub pid: u32,
-    /// Anvil's process ID.
     pub anvil_pid: u32,
     /// Anvil's loopback port.
     pub port: u16,
@@ -83,7 +82,6 @@ impl ForkRecord {
 /// One name in the registry, from [`Runtime::forks`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForkEntry {
-    /// Fork name.
     pub name: String,
     /// Whether a supervisor holds the name's lock.
     pub live: bool,
@@ -115,7 +113,6 @@ pub struct ForkClaim {
 }
 
 impl ForkClaim {
-    /// The claimed name.
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -163,7 +160,6 @@ pub struct PortReservation {
 }
 
 impl PortReservation {
-    /// The reserved port.
     pub fn port(&self) -> u16 {
         self.port
     }

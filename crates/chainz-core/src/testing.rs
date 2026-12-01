@@ -41,7 +41,6 @@ impl TempStore {
         }
     }
 
-    /// The store's file paths.
     pub fn paths(&self) -> StorePaths {
         StorePaths::in_dir(self.dir.path().join("config"))
     }

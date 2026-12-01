@@ -18,7 +18,6 @@ pub const NATIVE_DECIMALS: u8 = 18;
 /// One well-known chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KnownChain {
-    /// Its chain ID.
     pub id: u64,
     /// Its name as Etherscan or chainlist gives it.
     pub name: &'static str,

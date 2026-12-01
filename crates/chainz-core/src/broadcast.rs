@@ -42,7 +42,6 @@ pub struct Deployed {
 /// The deployments of one run on one chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
-    /// The run file.
     pub file: PathBuf,
     /// The chain ID it ran on.
     pub chain_id: u64,
@@ -312,11 +311,9 @@ pub struct Options {
 /// already decided whether it may replace what the label held.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddressWrite {
-    /// The label name.
     pub name: String,
     /// The configured chain it goes on.
     pub chain: String,
-    /// The address.
     pub address: Address,
 }
 

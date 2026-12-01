@@ -112,7 +112,6 @@ impl fmt::Debug for SignerSecret {
 }
 
 impl Secrets {
-    /// Parse `secrets.toml` text.
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
         toml::from_str(text)
     }
@@ -202,7 +201,6 @@ impl<'a> VarResolver<'a> {
         }
     }
 
-    /// Look up one name.
     pub(crate) fn lookup(&self, name: &str) -> anyhow::Result<Option<Cow<'a, str>>> {
         if let Some(value) = self.builtins.value(name) {
             return Ok(Some(value));

@@ -40,7 +40,6 @@ pub enum Notice {
     Permissions(PermissionWarning),
     /// The v1 config was migrated (on first load, or inside a write).
     Migrated {
-        /// What the migration did.
         summary: Summary,
         /// The `config.toml` it wrote.
         config: PathBuf,
@@ -132,7 +131,6 @@ impl Chainz {
         Self::open_at(StorePaths::resolve()?, LoadMode::Peek)
     }
 
-    /// Load from `paths`.
     pub fn open_at(paths: StorePaths, mode: LoadMode) -> Result<Self> {
         let access = match mode {
             LoadMode::Strict | LoadMode::Lenient => Access::Own,
@@ -225,17 +223,14 @@ impl Chainz {
         Ok(text)
     }
 
-    /// The typed config.
     pub fn config(&self) -> &Config {
         &self.config
     }
 
-    /// File locations.
     pub fn paths(&self) -> &StorePaths {
         &self.paths
     }
 
-    /// Whether `config.toml` exists.
     pub fn exists(&self) -> bool {
         self.exists
     }
@@ -416,7 +411,6 @@ impl Chainz {
 pub struct ChainSnippet {
     chain: String,
     config: String,
-    /// The snippet to edit.
     pub text: String,
 }
 

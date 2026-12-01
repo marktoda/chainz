@@ -14,7 +14,6 @@ use std::fmt;
 /// The only config version this build reads and writes.
 pub(crate) const CONFIG_VERSION: u32 = 2;
 
-/// The whole config file.
 #[derive(Clone, Default, Deserialize)]
 pub struct Config {
     /// Must be `CONFIG_VERSION` (2).
@@ -29,7 +28,6 @@ pub struct Config {
     /// Chains keyed by short name.
     #[serde(default)]
     pub chains: IndexMap<String, Chain>,
-    /// Signers keyed by name.
     #[serde(default)]
     pub signers: IndexMap<String, Signer>,
     /// User labels: label name → chain name (or `"*"`) → address.
@@ -55,7 +53,6 @@ pub struct Ui {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Chain {
-    /// EVM chain ID.
     pub id: u64,
     /// Extra names this chain answers to (case-insensitive).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -71,7 +68,6 @@ pub struct Chain {
     /// Endpoints the gateway may retry reads on, in order. Nothing else.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failover: Vec<String>,
-    /// Named endpoints.
     #[serde(default)]
     pub rpcs: IndexMap<String, Endpoint>,
 }
@@ -394,7 +390,6 @@ pub(crate) const KEYRING_SERVICE: &str = "chainz";
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Signer {
-    /// Storage backend.
     pub backend: Backend,
     /// Cached address: `@wallet`, `ETH_FROM` and balances never unlock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -408,7 +403,6 @@ pub struct Signer {
     /// Keystore file path (`~/` allowed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// 1Password vault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vault: Option<String>,
     /// 1Password item reference.
@@ -536,12 +530,7 @@ impl Signer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Record<'a> {
     /// `chains.<chain>.rpcs.<endpoint>`
-    Endpoint {
-        /// The chain's name.
-        chain: &'a str,
-        /// The endpoint's name.
-        endpoint: &'a str,
-    },
+    Endpoint { chain: &'a str, endpoint: &'a str },
     /// `explorers.<explorer>`
     Explorer(&'a str),
 }
@@ -632,7 +621,6 @@ impl Config {
             .ok_or_else(|| not_found("explorer", name))
     }
 
-    /// The chain with ID `id`.
     pub fn chain_by_id(&self, id: u64) -> Option<(&str, &Chain)> {
         self.chains
             .iter()

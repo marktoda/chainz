@@ -60,7 +60,6 @@ impl StorePaths {
         self
     }
 
-    /// The config directory.
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -151,7 +150,6 @@ pub(crate) fn write_pair(
     Ok(())
 }
 
-/// Parse config text into the typed view.
 pub(crate) fn parse_config(text: &str, path: &Path) -> Result<Config> {
     Config::parse(text).map_err(|e| {
         anyhow!(

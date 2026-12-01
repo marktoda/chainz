@@ -39,11 +39,9 @@ pub(crate) const TOKENS_TOML: &str = include_str!("tokens.toml");
 /// One built-in token entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuiltinToken {
-    /// Chain ID.
     pub chain_id: u64,
     /// Label name (`weth`, `usdc`).
     pub name: String,
-    /// Contract address.
     pub address: Address,
     /// `symbol()` as the contract returns it.
     pub symbol: String,
@@ -162,11 +160,8 @@ pub enum LabelScope {
 pub struct Label {
     /// Label name, lowercase.
     pub name: String,
-    /// The address.
     pub address: Address,
-    /// Where it came from.
     pub source: LabelSource,
-    /// Which chains it covers.
     pub scope: LabelScope,
 }
 
@@ -176,23 +171,16 @@ pub enum LabelError {
     /// No label has this name anywhere.
     #[error("unknown label @{name}{}", suggestion.as_ref().map(|s| format!(" (did you mean @{s}?)")).unwrap_or_default())]
     Unknown {
-        /// The name looked up.
         name: String,
         /// The closest known name.
         suggestion: Option<String>,
     },
     /// The label exists but has no address on this chain.
     #[error("@{name} has no address on chain {chain_id}")]
-    NotOnChain {
-        /// The name looked up.
-        name: String,
-        /// The chain asked about.
-        chain_id: u64,
-    },
+    NotOnChain { name: String, chain_id: u64 },
     /// The name is a signer without a cached address.
     #[error("{}", crate::signer::no_cached_address(name, *backend))]
     NoCachedAddress {
-        /// The signer's name.
         name: String,
         /// Where its key lives (the fix depends on it).
         backend: Backend,
