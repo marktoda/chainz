@@ -501,14 +501,42 @@ pub fn report_moved(moved: &[chainz_core::extract::Moved]) {
 
 /// Print a core notice on stderr, `chainz: ` before each line.
 pub fn notice(notice: &chainz_core::store::Notice) {
-    for line in notice.to_string().lines() {
+    for line in notice_lines(notice) {
         eprintln!("chainz: {line}");
     }
+}
+
+fn notice_lines(notice: &chainz_core::store::Notice) -> Vec<String> {
+    let label = if notice.is_warning() { "warning: " } else { "" };
+    notice
+        .to_string()
+        .lines()
+        .enumerate()
+        .map(|(i, line)| match i {
+            0 => format!("{label}{line}"),
+            _ => line.to_string(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_warning_notice_is_labelled_once() {
+        let warning = chainz_core::store::Notice::Permissions(chainz_os::PermissionWarning {
+            path: "/x/config.toml".into(),
+            error: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        });
+        let lines = notice_lines(&warning);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].starts_with("warning: "), "{lines:?}");
+        assert!(
+            !lines[0]["warning: ".len()..].contains("warning:"),
+            "{lines:?}"
+        );
+    }
 
     #[test]
     fn cancellation_is_typed() {

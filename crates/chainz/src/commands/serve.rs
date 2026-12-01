@@ -116,6 +116,13 @@ impl Foreground {
         ui::err_line(&format!("{clear}chainz serve: {text}"));
     }
 
+    fn notice(&self, notice: &Notice) {
+        match notice {
+            Notice::Info(text) => self.say(text),
+            Notice::Warning(text) => self.say(&format!("warning: {text}")),
+        }
+    }
+
     fn show(&mut self, event: Event<'_>) -> Result<()> {
         match event {
             Event::Started(gateway) => {
@@ -126,8 +133,8 @@ impl Foreground {
                     status.chains.len(),
                     status.pid
                 ));
-                for warning in gateway.warnings() {
-                    self.say(&format!("warning: {warning}"));
+                for notice in gateway.load_notices() {
+                    self.notice(&notice);
                 }
                 if let Some(log) = &self.log {
                     self.say(&format!("logging requests to {}", log.display()));
@@ -138,8 +145,7 @@ impl Foreground {
                 // `serve --detach` waits for this: serve.json is out.
                 sys::detached_ready().context("unable to redirect output to the log")?;
             }
-            Event::Notice(Notice::Info(text)) => self.say(text),
-            Event::Notice(Notice::Warning(text)) => self.say(&format!("warning: {text}")),
+            Event::Notice(notice) => self.notice(notice),
             Event::Tick(gateway) => {
                 let s = gateway.summary();
                 let status = gateway.status();

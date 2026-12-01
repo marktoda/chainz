@@ -44,10 +44,10 @@ pub use pinned::{PinnedProxy, Via};
 /// Something the gateway reports while it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
-    /// What happened: a reload, records the request log dropped.
+    /// What happened: a reload, a migration.
     Info(String),
     /// A problem found while running, such as an endpoint a reload made
-    /// unroutable. Startup's are [`Gateway::warnings`].
+    /// unroutable. Startup's are [`Gateway::load_notices`].
     Warning(String),
 }
 

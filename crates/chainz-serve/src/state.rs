@@ -334,6 +334,8 @@ pub struct Snapshot {
     /// (websockets excluded: those are expected), and an unreadable health
     /// store.
     pub warnings: Vec<String>,
+    /// What loading did that is worth saying: a v1 config's migration.
+    pub reports: Vec<String>,
     /// The files as they were just before they were read; the health
     /// stamp moves on when capability tags are re-read.
     stamps: Mutex<Stamps>,
@@ -345,6 +347,7 @@ impl std::fmt::Debug for Snapshot {
             .field("chains", &self.chains)
             .field("labels", &self.labels)
             .field("warnings", &self.warnings)
+            .field("reports", &self.reports)
             .field("stamps", &self.stamps())
             .finish_non_exhaustive()
     }
@@ -363,12 +366,13 @@ impl Snapshot {
         let stamps = Stamps::take(paths, state_dir);
         let chainz = Chainz::open_at(paths.clone(), LoadMode::Strict)?;
         let config = chainz.config();
-        // Loading may tighten a file's permissions: say so with the rest.
-        let mut warnings: Vec<String> = chainz
-            .take_notices()
-            .iter()
-            .map(ToString::to_string)
-            .collect();
+        let (mut warnings, mut reports) = (Vec::new(), Vec::new());
+        for notice in chainz.take_notices() {
+            match notice.is_warning() {
+                true => warnings.push(notice.to_string()),
+                false => reports.push(notice.to_string()),
+            }
+        }
         let health = state_dir.and_then(|dir| {
             HealthStore::load(dir)
                 .map_err(|e| warnings.push(format!("capability tags unavailable: {e}")))
@@ -447,6 +451,7 @@ impl Snapshot {
             labels: LabelIndex::new(config),
             config: config.clone(),
             warnings,
+            reports,
             stamps: Mutex::new(stamps),
         })
     }
@@ -526,6 +531,23 @@ id = 5
 rpc = "sock"
 rpcs.sock = "ws://127.0.0.1:3"
 "#;
+
+    #[test]
+    fn a_migration_on_first_load_is_a_report_not_a_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StorePaths::in_dir(dir.path().to_path_buf());
+        let v1 = r#"{"chains": [{"name": "Ethereum", "chain_id": 1, "rpc_urls": ["https://rpc1.example"], "selected_rpc": "https://rpc1.example"}]}"#;
+        chainz_os::write_private(&dir.path().join("config.json"), v1.as_bytes()).unwrap();
+        let snap = Snapshot::load(&paths, None, None).unwrap();
+        assert!(snap.warnings.is_empty(), "{:?}", snap.warnings);
+        assert_eq!(snap.reports.len(), 1, "{:?}", snap.reports);
+        assert!(snap.reports[0].contains("igrated"), "{:?}", snap.reports);
+        assert!(
+            !snap.reports[0].starts_with("warning"),
+            "{:?}",
+            snap.reports
+        );
+    }
 
     #[test]
     fn builds_pools_and_carries_live_state_across_reloads() {

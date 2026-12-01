@@ -161,6 +161,9 @@ impl Shared {
         match loaded {
             Ok(snapshot) => {
                 let chains = snapshot.chains.len();
+                for report in &snapshot.reports {
+                    self.notice(Notice::Info(report.clone()));
+                }
                 // Only what this reload newly broke.
                 for warning in &snapshot.warnings {
                     if !previous.warnings.contains(warning) {
@@ -347,16 +350,19 @@ impl Gateway {
     }
 
     /// Notices as they happen: reloads, and warnings that come up while
-    /// running. The warnings of the config the gateway started with are
-    /// [`Gateway::warnings`].
+    /// running. Those of the config the gateway started with are
+    /// [`Gateway::load_notices`].
     pub fn notices(&self) -> broadcast::Receiver<Notice> {
         self.shared.notices.subscribe()
     }
 
-    /// Unroutable endpoints and other problems found when the config was
-    /// last loaded.
-    pub fn warnings(&self) -> Vec<String> {
-        self.shared.router.snapshot().warnings.clone()
+    /// What loading the config the gateway started with had to say: a
+    /// migration, unroutable endpoints and other problems.
+    pub fn load_notices(&self) -> Vec<Notice> {
+        let snapshot = self.shared.router.snapshot();
+        let reports = snapshot.reports.iter().cloned().map(Notice::Info);
+        let warnings = snapshot.warnings.iter().cloned().map(Notice::Warning);
+        reports.chain(warnings).collect()
     }
 
     /// Re-read the config now. On error the previous config stays.

@@ -32,7 +32,8 @@ use std::path::{Path, PathBuf};
 /// Something a load or write did that the user should hear about. Core
 /// never prints: notices queue on the [`Chainz`] until the caller takes
 /// them ([`Chainz::take_notices`]) or names a sink
-/// ([`Chainz::set_notice_sink`]). `Display` is one or more lines.
+/// ([`Chainz::set_notice_sink`]). `Display` is one or more lines, without
+/// a label: each front end marks a warning ([`Notice::is_warning`]) its own way.
 #[derive(Debug)]
 pub enum Notice {
     /// A private file has loose permissions that could not be tightened
@@ -57,7 +58,7 @@ impl Notice {
 impl fmt::Display for Notice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Notice::Permissions(warning) => write!(f, "warning: {warning}"),
+            Notice::Permissions(warning) => write!(f, "{warning}"),
             Notice::Migrated { summary, config } => f.write_str(&summary.report(config).join("\n")),
         }
     }
