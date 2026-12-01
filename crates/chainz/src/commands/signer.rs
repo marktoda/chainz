@@ -59,7 +59,7 @@ pub fn add(
     let name = args.name.as_str();
     // Refuse before asking for a key; core checks again under the lock.
     chainz.config().check_new_signer(name)?;
-    let kind = args.backend.map(Backend::from).unwrap_or_else(|| {
+    let kind = args.backend.unwrap_or_else(|| {
         if args.path.is_some() {
             Backend::Keystore
         } else if args.vault.is_some() || args.item.is_some() {
@@ -253,10 +253,7 @@ fn removal_consent(
 
 fn migrate(backend: &dyn KeyBackend, args: &SignerMigrateArgs) -> Result<i32> {
     let mut chainz = open()?;
-    let target = args
-        .to
-        .map(Backend::from)
-        .unwrap_or_else(|| signer::safe_default(backend));
+    let target = args.to.unwrap_or_else(|| signer::safe_default(backend));
     let all = args.all;
     let names: Vec<String> = match args.name.clone() {
         Some(n) => {

@@ -621,41 +621,15 @@ pub struct UpdateArgs {
     pub rm_aliases: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum BackendArg {
-    Keyring,
-    Encrypted,
-    #[value(name = "1password")]
-    OnePassword,
-    Keystore,
-    Plaintext,
-}
-
-impl From<BackendArg> for Backend {
-    fn from(arg: BackendArg) -> Self {
-        match arg {
-            BackendArg::Keyring => Backend::Keyring,
-            BackendArg::Encrypted => Backend::Encrypted,
-            BackendArg::OnePassword => Backend::OnePassword,
-            BackendArg::Keystore => Backend::Keystore,
-            BackendArg::Plaintext => Backend::Plaintext,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum MigrateTarget {
-    Keyring,
-    Encrypted,
-}
-
-impl From<MigrateTarget> for Backend {
-    fn from(arg: MigrateTarget) -> Self {
-        match arg {
-            MigrateTarget::Keyring => Backend::Keyring,
-            MigrateTarget::Encrypted => Backend::Encrypted,
-        }
-    }
+/// A `--backend`-style argument taking the config spellings of `choices`.
+fn backend(choices: &'static [Backend]) -> impl clap::builder::TypedValueParser<Value = Backend> {
+    use clap::builder::TypedValueParser;
+    clap::builder::PossibleValuesParser::new(choices.iter().map(|b| b.as_str())).map(|name| {
+        *choices
+            .iter()
+            .find(|b| b.as_str() == name)
+            .expect("a possible value")
+    })
 }
 
 #[derive(Debug, Subcommand)]
@@ -682,8 +656,14 @@ pub struct SignerAddArgs {
     #[arg(long, hide = true, conflicts_with = "stdin")]
     pub key: Option<String>,
     /// Where the key lives (default: keyring, else encrypted)
-    #[arg(long, value_enum)]
-    pub backend: Option<BackendArg>,
+    #[arg(long, value_parser = backend(&[
+        Backend::Keyring,
+        Backend::Encrypted,
+        Backend::OnePassword,
+        Backend::Keystore,
+        Backend::Plaintext,
+    ]))]
+    pub backend: Option<Backend>,
     /// Keystore file (keystore backend)
     #[arg(long)]
     pub path: Option<String>,
@@ -723,8 +703,8 @@ pub struct SignerMigrateArgs {
     #[arg(long, conflicts_with = "name")]
     pub all: bool,
     /// Destination (default: keyring, else encrypted)
-    #[arg(long, value_enum)]
-    pub to: Option<MigrateTarget>,
+    #[arg(long, value_parser = backend(&[Backend::Keyring, Backend::Encrypted]))]
+    pub to: Option<Backend>,
 }
 
 #[derive(Debug, Subcommand)]
