@@ -418,14 +418,18 @@ pub fn latency_bar(stream: Stream, ms: u32, width: usize) -> String {
 /// its [`Speed`]; a failed sample is a red `×`, a sample not yet taken a
 /// faint `·`.
 pub fn spark(samples: &[Option<u32>], width: usize) -> String {
-    chainz_core::fmt::sparkline(samples, width)
-        .into_iter()
-        .map(|cell| match cell {
+    let cells = chainz_core::fmt::sparkline(samples, width);
+    let unseen = cells.iter().take_while(|c| **c == Spark::Unseen).count();
+    let padding: String = cells[..unseen].iter().map(|c| c.glyph()).collect();
+    let mut out = if padding.is_empty() { padding } else { faint(&padding) };
+    for cell in &cells[unseen..] {
+        out.push_str(&match *cell {
             Spark::Unseen => faint(&cell.glyph().to_string()),
             Spark::Bar(bar, ms) => Speed::of(ms).paint(Stream::Out, &bar.to_string()),
             Spark::Failed => style(cell.glyph()).red().to_string(),
-        })
-        .collect()
+        });
+    }
+    out
 }
 
 /// How far a section's rule runs, in cells.
