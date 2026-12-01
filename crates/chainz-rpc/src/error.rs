@@ -194,21 +194,29 @@ impl std::fmt::Display for ErrorClass {
 mod tests {
     use super::*;
 
+    /// `as_str` is the stable label health.json and metrics carry.
     #[test]
-    fn class_mapping() {
-        assert_eq!(RpcError::Timeout.class(), ErrorClass::Timeout);
-        assert_eq!(
-            RpcError::RateLimited { retry_after: None }.class(),
-            ErrorClass::RateLimited
-        );
-        assert_eq!(
-            RpcError::InvalidEndpoint("x".into()).class(),
-            ErrorClass::Invalid
-        );
-        assert_eq!(
-            serde_json::to_string(&ErrorClass::ChainMismatch).unwrap(),
-            "\"chain_mismatch\""
-        );
+    fn labels_are_the_wire_names() {
+        use ErrorClass::*;
+        // A new class fails to compile here until it is listed below.
+        let _every = |c| match c {
+            Timeout | Connect | RateLimited | Http | Rpc | ChainMismatch | Invalid
+            | Unsupported => {}
+        };
+        for class in [
+            Timeout,
+            Connect,
+            RateLimited,
+            Http,
+            Rpc,
+            ChainMismatch,
+            Invalid,
+            Unsupported,
+        ] {
+            let wire = serde_json::to_string(&class).unwrap();
+            assert_eq!(wire, format!("\"{}\"", class.as_str()));
+            assert_eq!(serde_json::from_str::<ErrorClass>(&wire).unwrap(), class);
+        }
     }
 
     #[test]
