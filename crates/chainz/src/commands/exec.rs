@@ -130,7 +130,7 @@ pub fn exec(args: &ExecArgs, ask: &mut dyn Ask) -> Result<i32> {
     let command = command(&chainz, &mut ctx, &argv)?;
     // Opt-in (`[ui] banner = true`), and only for a person: a script's
     // stderr stays the command's own.
-    if chainz.config().ui.banner && std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+    if chainz.config().ui.banner && ui::ERR.attended() {
         eprintln!("{}", ui::banner(&ctx.explain()));
     }
     run(command, &argv[0].display)

@@ -21,7 +21,7 @@ use chainz_rpc::control::{
 use chainz_serve::{Event, Notice};
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -74,7 +74,7 @@ fn start(args: ServeArgs) -> Result<i32> {
         return detach();
     }
     let mut foreground = Foreground {
-        live: std::io::stderr().is_terminal(),
+        live: ui::ERR.attended(),
         log: args.log.clone(),
     };
     let mut config = chainz_serve::GatewayConfig::new(
@@ -346,13 +346,12 @@ fn render_status(status: &Status, minute: Option<&MetricsWindow>) -> String {
             .and_then(|w| w.chains.get(&chain.chain).copied())
             .unwrap_or_default();
         let [requests, errors, rate_limited, p50] = totals_cells(chain_totals);
-        let dash = |s: String| if s.is_empty() { "-".to_string() } else { s };
         rows.push([
             chain.chain.clone(),
             chain.chain_id.to_string(),
             chain.active.clone(),
-            dash(chain.failover.join(",")),
-            dash(chain.head.map(|h| h.to_string()).unwrap_or_default()),
+            view::or_dash(&chain.failover.join(",")),
+            view::or_dash(&chain.head.map(|h| h.to_string()).unwrap_or_default()),
             requests,
             errors,
             rate_limited,

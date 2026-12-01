@@ -5,7 +5,6 @@
 //! reaches a pipe, a log or the scrollback.
 
 use std::fmt::Write;
-use std::io::IsTerminal;
 use std::time::Duration;
 
 use chainz_rpc::{Health, ProbeResult};
@@ -15,10 +14,6 @@ use crate::{ui, view};
 
 /// How often a running bar is redrawn.
 const TICK: Duration = Duration::from_millis(60);
-
-fn attended() -> bool {
-    std::io::stderr().is_terminal()
-}
 
 /// The endpoints of one chain, racing.
 pub struct Race {
@@ -30,7 +25,7 @@ impl Race {
     /// A lane per name in `endpoints`, all started now; `None` when
     /// stderr is not a terminal.
     pub fn start(endpoints: &[&str]) -> Option<Race> {
-        if !attended() || endpoints.is_empty() {
+        if !ui::ERR.attended() || endpoints.is_empty() {
             return None;
         }
         let width = endpoints
@@ -94,7 +89,7 @@ pub struct Spinner(ProgressBar);
 impl Spinner {
     /// Start spinning; hidden when stderr is not a terminal.
     pub fn start() -> Spinner {
-        let bar = if attended() {
+        let bar = if ui::ERR.attended() {
             ProgressBar::new_spinner()
         } else {
             ProgressBar::hidden()
