@@ -119,7 +119,11 @@ impl AimdLimiter {
     pub fn on_rate_limited(&self, now: Instant) {
         let mut s = self.lock();
         s.observe(now);
-        // No burst left after a 429.
+        // No burst left after a 429, counting what built up since the last
+        // reservation.
+        if let Some(rate) = s.rate {
+            s.refill(now, rate);
+        }
         s.tokens = s.tokens.min(0.0);
         if s.rate.is_some()
             && s.decreased
@@ -138,12 +142,6 @@ impl AimdLimiter {
             s.refilled = now;
         }
         s.rate = Some(rate);
-    }
-
-    #[cfg(test)]
-    /// The current rate in requests per second; `None` when unlimited.
-    pub fn rate(&self) -> Option<f64> {
-        self.lock().rate
     }
 }
 
@@ -178,6 +176,25 @@ mod tests {
     const NO_WAIT: Duration = Duration::ZERO;
     const TWO_S: Duration = Duration::from_secs(2);
 
+    /// The spacing the bucket puts between two requests sent at `now`:
+    /// 1/rate, or zero when unlimited. Reserves both.
+    fn spacing(l: &AimdLimiter, now: Instant) -> Duration {
+        let first = l.try_acquire(now, Duration::MAX).unwrap();
+        l.try_acquire(now, Duration::MAX).unwrap() - first
+    }
+
+    fn per_second(rate: f64) -> Duration {
+        Duration::from_secs_f64(1.0 / rate)
+    }
+
+    #[track_caller]
+    fn assert_close(got: Duration, want: Duration) {
+        assert!(
+            got.abs_diff(want) < Duration::from_micros(1),
+            "{got:?} != {want:?}"
+        );
+    }
+
     #[test]
     fn starts_unlimited() {
         let t = Instant::now();
@@ -185,7 +202,6 @@ mod tests {
         for _ in 0..10_000 {
             assert_eq!(l.try_acquire(t, NO_WAIT), Ok(Duration::ZERO));
         }
-        assert_eq!(l.rate(), None);
     }
 
     #[test]
@@ -195,16 +211,15 @@ mod tests {
         for _ in 0..20 {
             l.try_acquire(t, NO_WAIT).unwrap();
         }
+        // 20 requests seen this second: 10 req/s after the 429, and no
+        // burst right after it: the next request waits 1/rate.
         l.on_rate_limited(t);
-        assert_eq!(l.rate(), Some(10.0));
-        // No burst right after a 429: the next request waits 1/rate.
-        let wait = l.try_acquire(t, TWO_S).unwrap();
-        assert_eq!(wait, Duration::from_millis(100));
-        let wait = l.try_acquire(t, TWO_S).unwrap();
-        assert_eq!(wait, Duration::from_millis(200));
+        assert_eq!(l.try_acquire(t, TWO_S), Ok(Duration::from_millis(100)));
+        assert_eq!(l.try_acquire(t, TWO_S), Ok(Duration::from_millis(200)));
         // A second 429 a second later halves again.
-        l.on_rate_limited(t + Duration::from_secs(1));
-        assert_eq!(l.rate(), Some(5.0));
+        let later = t + Duration::from_secs(1);
+        l.on_rate_limited(later);
+        assert_close(spacing(&l, later), per_second(5.0));
     }
 
     #[test]
@@ -212,8 +227,8 @@ mod tests {
         let t = Instant::now();
         let l = AimdLimiter::new(t);
         l.try_acquire(t, NO_WAIT).unwrap();
+        // One request seen: the first rate is half of FIRST_RATE, 2 req/s.
         l.on_rate_limited(t);
-        assert_eq!(l.rate(), Some(AimdLimiter::FIRST_RATE / 2.0)); // 2 req/s
         for n in 1..=4 {
             assert_eq!(l.try_acquire(t, TWO_S), Ok(Duration::from_millis(500 * n)));
         }
@@ -234,26 +249,28 @@ mod tests {
             l.try_acquire(t, NO_WAIT).unwrap();
         }
         l.on_rate_limited(t);
-        assert_eq!(l.rate(), Some(4.0));
+        // 4 req/s; four successes add most of 1 req/s.
         for _ in 0..4 {
             l.on_success();
         }
-        let rate = l.rate().unwrap();
-        assert!(rate > 4.9 && rate < 5.0, "{rate}");
+        let gap = spacing(&l, t);
+        assert!(gap > per_second(5.0) && gap < per_second(4.9), "{gap:?}");
         for _ in 0..200_000 {
             l.on_success();
         }
-        assert_eq!(l.rate(), None, "past MAX_RATE the bucket is unlimited");
+        assert_eq!(spacing(&l, t), Duration::ZERO, "unlimited past MAX_RATE");
     }
 
     #[test]
     fn rate_never_drops_below_the_floor() {
         let t = Instant::now();
         let l = AimdLimiter::new(t);
+        let mut last = t;
         for i in 0..10 {
-            l.on_rate_limited(t + AimdLimiter::DECREASE_INTERVAL * i);
+            last = t + AimdLimiter::DECREASE_INTERVAL * i;
+            l.on_rate_limited(last);
         }
-        assert_eq!(l.rate(), Some(AimdLimiter::MIN_RATE));
+        assert_close(spacing(&l, last), per_second(AimdLimiter::MIN_RATE));
     }
 
     #[test]
@@ -267,11 +284,15 @@ mod tests {
         for i in 0..32 {
             l.on_rate_limited(t + Duration::from_millis(i));
         }
-        assert_eq!(l.rate(), Some(16.0), "one halving, not 32");
         // The burst is still drained by the later 429s.
-        assert!(l.try_acquire(t + Duration::from_millis(40), TWO_S).unwrap() > NO_WAIT);
+        let end = t + Duration::from_millis(40);
+        let first = l.try_acquire(end, TWO_S).unwrap();
+        assert!(first > NO_WAIT);
+        let second = l.try_acquire(end, TWO_S).unwrap();
+        assert_close(second - first, per_second(16.0)); // one halving, not 32
         // Once the interval has passed, a 429 is a new signal.
-        l.on_rate_limited(t + AimdLimiter::DECREASE_INTERVAL);
-        assert_eq!(l.rate(), Some(8.0));
+        let next = t + AimdLimiter::DECREASE_INTERVAL;
+        l.on_rate_limited(next);
+        assert_close(spacing(&l, next), per_second(8.0));
     }
 }

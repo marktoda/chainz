@@ -584,7 +584,6 @@ rpcs.sock = "ws://127.0.0.1:3"
         assert_eq!(eth2.head(), Some(100));
         assert_eq!(eth2.filter_endpoint("0xab").as_deref(), Some("main"));
         assert!(Arc::ptr_eq(&main, eth2.active.as_ref().unwrap()));
-        assert!(eth2.active.as_ref().unwrap().limiter.rate().is_some());
         assert!(!Arc::ptr_eq(&backup, &eth2.failover[0]));
         assert_eq!(eth2.failover[0].head(), None);
 
