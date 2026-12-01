@@ -27,14 +27,15 @@ use chainz_core::names;
 use chainz_core::route::{self, Route};
 use chainz_core::runtime::Runtime;
 use chainz_core::{StorePaths, StoreStamp};
-use chainz_rpc::{ErrorClass, HealthSample, HealthStore, RpcClient, Target, probe_all};
+use chainz_rpc::health;
+use chainz_rpc::{EndpointProbe, ErrorClass, HealthStore, RpcClient, Target, probe_all};
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, mpsc, watch as channel};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::gateway::GatewayLink;
 use crate::model::{Fault, GatewayInfo, PROBE_EVERY_MS, Refresh, Update};
-use crate::plan::{self, ChainPlan, Plan, Source};
+use crate::plan::{self, ChainPlan, EndpointPlan, Plan, Source};
 use chainz_os::now_ms;
 
 use watch::GatewayWatch;
@@ -111,16 +112,11 @@ impl HealthSink {
         lock(&self.store).clone()
     }
 
-    /// Record a probe round of `chain_id`'s endpoints and save the history
-    /// (blocking: the save merges under a file lock). A save error is
-    /// returned once, not again until a save succeeds or fails differently.
-    fn record(&self, chain_id: u64, samples: Vec<(String, HealthSample)>) -> Option<String> {
-        let mut store = lock(&self.store);
-        for (endpoint, sample) in samples {
-            store.record(chain_id, &endpoint, sample);
-        }
-        let warning = store.save_or_warn();
-        drop(store);
+    /// Record a probe round and save the history (blocking: the save
+    /// merges under a file lock). A save error is returned once, not again
+    /// until a save succeeds or fails differently.
+    fn record(&self, probes: &[EndpointProbe]) -> Option<String> {
+        let warning = health::record(&mut lock(&self.store), probes);
         self.failed.report(warning)
     }
 }
@@ -642,22 +638,32 @@ async fn probe_loop(
 /// One probe round over a chain's HTTP endpoints: report it, and record it
 /// in the health history (as `doctor CHAIN` does), the same samples both.
 async fn probe_chain(shared: &Arc<Shared>, chain: &ChainPlan) {
-    let (names, targets): (Vec<&str>, Vec<Target>) = chain
+    let endpoints: Vec<(&EndpointPlan, Target)> = chain
         .endpoints
         .iter()
         .filter(|e| !e.info.websocket)
-        .filter_map(|e| Some((e.info.name.as_str(), e.target.clone()?)))
-        .unzip();
+        .filter_map(|e| Some((e, e.target.clone()?)))
+        .collect();
+    let targets = endpoints.iter().map(|(_, t)| t.clone()).collect();
     let mut round = probe_all(&shared.client, targets, chain.info.id);
-    let mut results = Vec::with_capacity(names.len());
+    let mut probes = Vec::with_capacity(endpoints.len());
     while let Some((index, result)) = round.recv().await {
-        let message = result.error.as_ref().map(ToString::to_string);
-        let sample = HealthSample::from_probe(&result);
-        results.push((names[index].to_string(), sample, message));
+        let endpoint = endpoints[index].0;
+        probes.push(EndpointProbe {
+            chain_id: chain.info.id,
+            endpoint: endpoint.info.name.clone(),
+            url: endpoint.config_url.clone(),
+            result,
+            at_ms: now_ms(),
+            capabilities: None,
+        });
     }
-    let samples = results
+    let results = probes
         .iter()
-        .map(|(name, sample, _)| (name.clone(), sample.clone()))
+        .map(|p| {
+            let message = p.result.error.as_ref().map(ToString::to_string);
+            (p.endpoint.clone(), p.sample(), message)
+        })
         .collect();
     shared.send(Update::Probes {
         chain: chain.info.name.clone(),
@@ -666,8 +672,8 @@ async fn probe_chain(shared: &Arc<Shared>, chain: &ChainPlan) {
         results,
     });
     // Saving merges under a file lock; keep it off the async workers.
-    let (sink, chain_id) = (shared.clone(), chain.info.id);
-    let saved = tokio::task::spawn_blocking(move || sink.health.record(chain_id, samples));
+    let sink = shared.clone();
+    let saved = tokio::task::spawn_blocking(move || sink.health.record(&probes));
     if let Ok(Some(warning)) = saved.await {
         shared.warn(warning);
     }

@@ -1,4 +1,7 @@
 //! Persistent per-endpoint health history (`<state_dir>/health.json`).
+//!
+//! The gateway reads the file too: it refreshes its capability tags (which
+//! steer archive and trace reads) whenever the file changes.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
@@ -30,10 +33,10 @@ pub struct HealthSample {
 }
 
 impl HealthSample {
-    /// A sample from a probe result, timestamped now.
-    pub fn from_probe(result: &ProbeResult) -> Self {
+    /// A sample from a probe result that came in at `at_ms`.
+    pub fn from_probe(result: &ProbeResult, at_ms: u64) -> Self {
         HealthSample {
-            at_ms: chainz_os::now_ms(),
+            at_ms,
             latency_ms: u32::try_from(result.latency.as_millis()).unwrap_or(u32::MAX),
             head: result.head,
             error: result.error.as_ref().map(|e| e.class()),
@@ -41,10 +44,57 @@ impl HealthSample {
     }
 }
 
+/// The endpoint a history belongs to: its chain, its name, and the URL it
+/// is configured with (as written, `${VAR}`s unexpanded). A name that comes
+/// to stand for another URL starts a new history: the old one's samples
+/// and capabilities say nothing about the new node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndpointId<'a> {
+    /// The chain ID.
+    pub chain_id: u64,
+    /// The endpoint's name.
+    pub name: &'a str,
+    /// The endpoint's configured URL.
+    pub url: &'a str,
+}
+
+impl<'a> EndpointId<'a> {
+    /// Endpoint `name` of chain `chain_id`, configured as `url`.
+    pub fn new(chain_id: u64, name: &'a str, url: &'a str) -> Self {
+        EndpointId {
+            chain_id,
+            name,
+            url,
+        }
+    }
+
+    fn key(&self) -> Key {
+        (self.chain_id, self.name.to_string())
+    }
+}
+
+/// A stable digest of a configured URL (FNV-1a, 64 bits, as hex): enough to
+/// tell two URLs apart without writing either into the file.
+fn fingerprint(url: &str) -> String {
+    let hash = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    format!("{hash:016x}")
+}
+
 #[derive(Debug, Clone, Default)]
 struct Entry {
+    /// The [`fingerprint`] of the URL the entry was recorded for; `None` in
+    /// files written before it was kept, which match any URL.
+    url: Option<String>,
     samples: VecDeque<HealthSample>,
     capabilities: Option<Capabilities>,
+}
+
+impl Entry {
+    fn is_for(&self, fingerprint: &str) -> bool {
+        self.url.as_deref().is_none_or(|url| url == fingerprint)
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -53,10 +103,17 @@ struct FileFormat {
     endpoints: Vec<FileEntry>,
 }
 
+#[derive(serde::Deserialize)]
+struct FileVersion {
+    version: u32,
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct FileEntry {
     chain_id: u64,
     endpoint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
     #[serde(default)]
     samples: Vec<HealthSample>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,8 +122,9 @@ struct FileEntry {
 
 type Key = (u64, String);
 
-/// Ring buffer ([`HealthStore::CAPACITY`] samples) per (chain ID, endpoint
-/// name) plus cached capabilities, persisted as `<state_dir>/health.json`.
+/// Ring buffer ([`HealthStore::CAPACITY`] samples) per endpoint
+/// ([`EndpointId`]) plus cached capabilities, persisted as
+/// `<state_dir>/health.json`.
 ///
 /// Saving merges with whatever other processes wrote in the meantime, so
 /// concurrent writers do not lose each other's samples.
@@ -89,7 +147,9 @@ impl HealthStore {
     /// Load the store from `state_dir`. A missing file is an empty store.
     /// A file that does not parse is moved aside to `health.json.corrupt`
     /// (so no save overwrites it unseen) and reported as an
-    /// [`io::ErrorKind::InvalidData`] error; other I/O errors (e.g.
+    /// [`io::ErrorKind::InvalidData`] error. A file of another format
+    /// version (a newer chainz wrote it) is left alone, and is an
+    /// `InvalidData` error here and on every save. Other I/O errors (e.g.
     /// permissions) are returned as they are. After an error, a caller that
     /// carries on uses [`HealthStore::new`].
     pub fn load(state_dir: &Path) -> io::Result<Self> {
@@ -141,11 +201,8 @@ impl HealthStore {
     }
 
     /// Append a sample, evicting the oldest beyond [`Self::CAPACITY`].
-    pub fn record(&mut self, chain_id: u64, endpoint: &str, sample: HealthSample) {
-        let entry = self
-            .entries
-            .entry((chain_id, endpoint.to_string()))
-            .or_default();
+    pub fn record(&mut self, id: EndpointId<'_>, sample: HealthSample) {
+        let entry = self.entry_mut(id);
         entry.samples.push_back(sample);
         while entry.samples.len() > Self::CAPACITY {
             entry.samples.pop_front();
@@ -153,34 +210,31 @@ impl HealthStore {
     }
 
     /// All samples for an endpoint, oldest first.
-    pub fn samples(&self, chain_id: u64, endpoint: &str) -> Vec<HealthSample> {
-        self.entry(chain_id, endpoint)
+    pub fn samples(&self, id: EndpointId<'_>) -> Vec<HealthSample> {
+        self.entry(id)
             .map(|e| e.samples.iter().cloned().collect())
             .unwrap_or_default()
     }
 
     /// The most recent sample for an endpoint.
-    pub fn latest(&self, chain_id: u64, endpoint: &str) -> Option<&HealthSample> {
-        self.entry(chain_id, endpoint)?.samples.back()
+    pub fn latest(&self, id: EndpointId<'_>) -> Option<&HealthSample> {
+        self.entry(id)?.samples.back()
     }
 
     /// Cached capabilities for an endpoint.
-    pub fn capabilities(&self, chain_id: u64, endpoint: &str) -> Option<&Capabilities> {
-        self.entry(chain_id, endpoint)?.capabilities.as_ref()
+    pub fn capabilities(&self, id: EndpointId<'_>) -> Option<&Capabilities> {
+        self.entry(id)?.capabilities.as_ref()
     }
 
     /// Replace the cached capabilities for an endpoint.
-    pub fn set_capabilities(&mut self, chain_id: u64, endpoint: &str, caps: Capabilities) {
-        self.entries
-            .entry((chain_id, endpoint.to_string()))
-            .or_default()
-            .capabilities = Some(caps);
+    pub fn set_capabilities(&mut self, id: EndpointId<'_>, caps: Capabilities) {
+        self.entry_mut(id).capabilities = Some(caps);
     }
 
     /// The capability tags to show for an endpoint: the cached ones, else
     /// `ws` for a websocket endpoint (which is never probed).
-    pub fn tags(&self, chain_id: u64, endpoint: &str, websocket: bool) -> Vec<String> {
-        match self.capabilities(chain_id, endpoint) {
+    pub fn tags(&self, id: EndpointId<'_>, websocket: bool) -> Vec<String> {
+        match self.capabilities(id) {
             Some(capabilities) => capabilities.tags(),
             None if websocket => vec!["ws".to_string()],
             None => Vec::new(),
@@ -226,6 +280,7 @@ impl HealthStore {
                 .map(|((chain_id, endpoint), e)| FileEntry {
                     chain_id,
                     endpoint,
+                    url: e.url,
                     samples: e.samples.into(),
                     capabilities: e.capabilities,
                 })
@@ -235,12 +290,32 @@ impl HealthStore {
         chainz_os::write_private(&path, &json)
     }
 
-    fn entry(&self, chain_id: u64, endpoint: &str) -> Option<&Entry> {
-        self.entries.get(&(chain_id, endpoint.to_string()))
+    /// The history of `id`, unless it was recorded for another URL.
+    fn entry(&self, id: EndpointId<'_>) -> Option<&Entry> {
+        let entry = self.entries.get(&id.key())?;
+        entry.is_for(&fingerprint(id.url)).then_some(entry)
+    }
+
+    /// The history of `id` to add to, started afresh when the one kept was
+    /// recorded for another URL.
+    fn entry_mut(&mut self, id: EndpointId<'_>) -> &mut Entry {
+        let url = fingerprint(id.url);
+        let entry = self.entries.entry(id.key()).or_default();
+        if !entry.is_for(&url) {
+            *entry = Entry::default();
+        }
+        entry.url = Some(url);
+        entry
     }
 }
 
 fn merge_entry(into: &mut Entry, ours: &Entry) {
+    if into.url != ours.url && ours.url.is_some() {
+        // The endpoint's URL changed since that was written: ours is the
+        // history of the URL configured now.
+        *into = ours.clone();
+        return;
+    }
     for s in &ours.samples {
         if !into.samples.contains(s) {
             into.samples.push_back(s.clone());
@@ -276,13 +351,25 @@ fn move_aside(state_dir: &Path) -> io::Result<PathBuf> {
 }
 
 /// The entries in `path`: empty when it does not exist, `None` when it
-/// does not parse.
+/// does not parse, an `InvalidData` error when another format version
+/// wrote it.
 fn read_entries(path: &Path) -> io::Result<Option<BTreeMap<Key, Entry>>> {
     let bytes = match fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Some(BTreeMap::new())),
         Err(e) => return Err(e),
     };
+    if let Ok(FileVersion { version }) = serde_json::from_slice(&bytes)
+        && version != FORMAT_VERSION
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "{} is format {version}, and this chainz reads format {FORMAT_VERSION}; left as it is",
+                path.display()
+            ),
+        ));
+    }
     let Ok(file) = serde_json::from_slice::<FileFormat>(&bytes) else {
         return Ok(None);
     };
@@ -295,6 +382,7 @@ fn read_entries(path: &Path) -> io::Result<Option<BTreeMap<Key, Entry>>> {
         entries.insert(
             (fe.chain_id, fe.endpoint),
             Entry {
+                url: fe.url,
                 samples,
                 capabilities: fe.capabilities,
             },
@@ -306,6 +394,10 @@ fn read_entries(path: &Path) -> io::Result<Option<BTreeMap<Key, Entry>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn id(chain_id: u64, name: &str) -> EndpointId<'_> {
+        EndpointId::new(chain_id, name, "https://rpc.example/")
+    }
 
     fn sample(at_ms: u64, latency_ms: u32, ok: bool) -> HealthSample {
         HealthSample {
@@ -321,30 +413,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut store = HealthStore::load(dir.path()).unwrap();
         for i in 0..100 {
-            store.record(1, "a", sample(i, 10, true));
+            store.record(id(1, "a"), sample(i, 10, true));
         }
-        let s = store.samples(1, "a");
+        let s = store.samples(id(1, "a"));
         assert_eq!(s.len(), HealthStore::CAPACITY);
         assert_eq!(s.first().unwrap().at_ms, 36);
-        assert_eq!(store.latest(1, "a").unwrap().at_ms, 99);
-        assert!(store.samples(2, "a").is_empty());
-        assert!(store.latest(1, "b").is_none());
+        assert_eq!(store.latest(id(1, "a")).unwrap().at_ms, 99);
+        assert!(store.samples(id(2, "a")).is_empty());
+        assert!(store.latest(id(1, "b")).is_none());
     }
 
     #[test]
     fn empty_and_new() {
         let mut empty = HealthStore::empty();
-        empty.record(1, "a", sample(1, 5, true));
-        assert_eq!(empty.samples(1, "a").len(), 1);
+        empty.record(id(1, "a"), sample(1, 5, true));
+        assert_eq!(empty.samples(id(1, "a")).len(), 1);
         assert!(empty.save().is_err(), "nowhere to save");
 
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("state");
         let mut store = HealthStore::new(&dir);
-        store.record(1, "a", sample(1, 5, true));
+        store.record(id(1, "a"), sample(1, 5, true));
         store.save().unwrap();
         let loaded = HealthStore::load(&dir).unwrap();
-        assert_eq!(loaded.samples(1, "a"), vec![sample(1, 5, true)]);
+        assert_eq!(loaded.samples(id(1, "a")), vec![sample(1, 5, true)]);
         assert_eq!(HealthStore::path(&dir), dir.join("health.json"));
     }
 
@@ -353,19 +445,19 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("state");
         let mut store = HealthStore::load(&dir).unwrap();
-        store.record(1, "a", sample(1, 5, true));
+        store.record(id(1, "a"), sample(1, 5, true));
         let caps = Capabilities {
             archive: Some(true),
             probed_at: Some(7),
             ..Default::default()
         };
-        store.set_capabilities(1, "a", caps.clone());
+        store.set_capabilities(id(1, "a"), caps.clone());
         store.save().unwrap();
         store.save().unwrap(); // idempotent
 
         let loaded = HealthStore::load(&dir).unwrap();
-        assert_eq!(loaded.samples(1, "a"), vec![sample(1, 5, true)]);
-        assert_eq!(loaded.capabilities(1, "a"), Some(&caps));
+        assert_eq!(loaded.samples(id(1, "a")), vec![sample(1, 5, true)]);
+        assert_eq!(loaded.capabilities(id(1, "a")), Some(&caps));
 
         use std::os::unix::fs::PermissionsExt;
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
@@ -385,10 +477,13 @@ mod tests {
             b"{not json"
         );
         let mut store = HealthStore::new(dir.path());
-        store.record(1, "a", sample(1, 5, true));
+        store.record(id(1, "a"), sample(1, 5, true));
         store.save().unwrap();
         assert_eq!(
-            HealthStore::load(dir.path()).unwrap().samples(1, "a").len(),
+            HealthStore::load(dir.path())
+                .unwrap()
+                .samples(id(1, "a"))
+                .len(),
             1
         );
 
@@ -397,7 +492,10 @@ mod tests {
         store.save().unwrap();
         assert_eq!(fs::read(dir.path().join(CORRUPT_NAME)).unwrap(), b"[]");
         assert_eq!(
-            HealthStore::load(dir.path()).unwrap().samples(1, "a").len(),
+            HealthStore::load(dir.path())
+                .unwrap()
+                .samples(id(1, "a"))
+                .len(),
             1
         );
     }
@@ -407,21 +505,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut a = HealthStore::load(dir.path()).unwrap();
         let mut b = HealthStore::load(dir.path()).unwrap();
-        a.record(1, "x", sample(1, 10, true));
-        a.record(1, "x", sample(3, 30, true));
-        b.record(1, "x", sample(2, 20, true));
-        b.record(10, "y", sample(4, 40, false));
+        a.record(id(1, "x"), sample(1, 10, true));
+        a.record(id(1, "x"), sample(3, 30, true));
+        b.record(id(1, "x"), sample(2, 20, true));
+        b.record(id(10, "y"), sample(4, 40, false));
         a.set_capabilities(
-            1,
-            "x",
+            id(1, "x"),
             Capabilities {
                 probed_at: Some(5),
                 ..Default::default()
             },
         );
         b.set_capabilities(
-            1,
-            "x",
+            id(1, "x"),
             Capabilities {
                 probed_at: Some(1),
                 archive: Some(true),
@@ -432,11 +528,11 @@ mod tests {
         b.save().unwrap();
 
         let merged = HealthStore::load(dir.path()).unwrap();
-        let at: Vec<u64> = merged.samples(1, "x").iter().map(|s| s.at_ms).collect();
+        let at: Vec<u64> = merged.samples(id(1, "x")).iter().map(|s| s.at_ms).collect();
         assert_eq!(at, vec![1, 2, 3]);
-        assert_eq!(merged.samples(10, "y").len(), 1);
+        assert_eq!(merged.samples(id(10, "y")).len(), 1);
         // Newer capabilities (a's, probed_at 5) win over b's older ones.
-        assert_eq!(merged.capabilities(1, "x").unwrap().probed_at, Some(5));
+        assert_eq!(merged.capabilities(id(1, "x")).unwrap().probed_at, Some(5));
     }
 
     #[test]
@@ -445,14 +541,75 @@ mod tests {
         let mut a = HealthStore::load(dir.path()).unwrap();
         let mut b = HealthStore::load(dir.path()).unwrap();
         for i in 0..50 {
-            a.record(1, "x", sample(i * 2, 1, true));
-            b.record(1, "x", sample(i * 2 + 1, 1, true));
+            a.record(id(1, "x"), sample(i * 2, 1, true));
+            b.record(id(1, "x"), sample(i * 2 + 1, 1, true));
         }
         a.save().unwrap();
         b.save().unwrap();
-        let s = HealthStore::load(dir.path()).unwrap().samples(1, "x");
+        let s = HealthStore::load(dir.path()).unwrap().samples(id(1, "x"));
         assert_eq!(s.len(), HealthStore::CAPACITY);
         assert_eq!(s.first().unwrap().at_ms, 36);
         assert_eq!(s.last().unwrap().at_ms, 99);
+    }
+
+    #[test]
+    fn a_name_reused_for_another_url_starts_a_new_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = EndpointId::new(1, "a", "https://old.example/");
+        let new = EndpointId::new(1, "a", "https://new.example/");
+        let mut store = HealthStore::load(dir.path()).unwrap();
+        store.record(old, sample(1, 5, true));
+        let archive = Capabilities {
+            archive: Some(true),
+            probed_at: Some(1),
+            ..Default::default()
+        };
+        store.set_capabilities(old, archive);
+        store.save().unwrap();
+
+        // Another process, with the name now on another URL: nothing of
+        // the old node is taken for the new one's.
+        let mut loaded = HealthStore::load(dir.path()).unwrap();
+        assert!(loaded.capabilities(new).is_none());
+        assert!(loaded.samples(new).is_empty());
+        assert!(loaded.capabilities(old).is_some());
+        loaded.record(new, sample(2, 7, true));
+        loaded.save().unwrap();
+        let reloaded = HealthStore::load(dir.path()).unwrap();
+        assert_eq!(reloaded.samples(new), vec![sample(2, 7, true)]);
+        assert!(reloaded.capabilities(new).is_none());
+        assert!(reloaded.capabilities(old).is_none());
+        assert!(
+            !fs::read_to_string(dir.path().join(FILE_NAME))
+                .unwrap()
+                .contains("example")
+        );
+    }
+
+    #[test]
+    fn a_file_without_url_fingerprints_matches_any_url() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(FILE_NAME),
+            r#"{"version":1,"endpoints":[{"chain_id":1,"endpoint":"a","samples":[{"at_ms":1,"latency_ms":5,"head":100,"error":null}]}]}"#,
+        )
+        .unwrap();
+        let store = HealthStore::load(dir.path()).unwrap();
+        assert_eq!(store.samples(id(1, "a")), vec![sample(1, 5, true)]);
+    }
+
+    #[test]
+    fn another_format_version_is_never_moved_aside_or_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let newer = br#"{"version":2,"endpoints":{"something":"else"}}"#;
+        fs::write(dir.path().join(FILE_NAME), newer).unwrap();
+        let err = HealthStore::load(dir.path()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("format 2"), "{err}");
+        let mut store = HealthStore::new(dir.path());
+        store.record(id(1, "a"), sample(1, 5, true));
+        assert!(store.save().is_err());
+        assert_eq!(fs::read(dir.path().join(FILE_NAME)).unwrap(), newer);
+        assert!(!dir.path().join(CORRUPT_NAME).exists());
     }
 }

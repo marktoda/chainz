@@ -3,6 +3,7 @@
 //! Only methods known to be idempotent reads may leave the active endpoint.
 //! Everything unknown is treated like a send: active endpoint only.
 
+use chainz_rpc::capabilities::Needs;
 use serde_json::Value;
 
 /// One JSON-RPC call.
@@ -216,46 +217,14 @@ pub fn kind(method: &str) -> Kind {
     }
 }
 
-/// Capabilities a request needs from its endpoint.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Needs {
-    /// `debug_*`.
-    pub debug: bool,
-    /// `trace_*`.
-    pub trace: bool,
-    /// A state read at a block older than [`ARCHIVE_DEPTH`].
-    pub archive: bool,
-}
-
-impl Needs {
-    /// Whether anything is needed.
-    pub fn any(&self) -> bool {
-        self.debug || self.trace || self.archive
-    }
-
-    /// Both sets of needs.
-    pub fn union(self, other: Needs) -> Needs {
-        Needs {
-            debug: self.debug || other.debug,
-            trace: self.trace || other.trace,
-            archive: self.archive || other.archive,
-        }
-    }
-}
-
-/// Non-archive nodes keep state for about this many recent blocks.
-pub const ARCHIVE_DEPTH: u64 = 128;
-
 /// What one call needs. `head` is the chain's head high-water mark.
 pub fn needs(call: &Call, head: Option<u64>) -> Needs {
-    Needs {
-        debug: call.method.starts_with("debug_"),
-        trace: call.method.starts_with("trace_"),
-        archive: match (state_block(call), head) {
-            (Some(block), Some(head)) => block.saturating_add(ARCHIVE_DEPTH) < head,
-            _ => false,
-        },
-    }
+    let mut needs = Needs::of_method(&call.method);
+    needs.archive = match (state_block(call), head) {
+        (Some(block), Some(head)) => Needs::is_historical(block, head),
+        _ => false,
+    };
+    needs
 }
 
 /// The block number a state read is pinned to, when it names one.

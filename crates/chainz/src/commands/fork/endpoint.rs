@@ -9,7 +9,8 @@ use chainz_core::model::{Chain, RpcChoice};
 use chainz_core::redact;
 use chainz_core::route::RouteOpts;
 use chainz_core::runtime::Runtime;
-use chainz_rpc::{Capabilities, RpcClient, Target, probe_capabilities};
+use chainz_rpc::health::{self, Depth};
+use chainz_rpc::{EndpointId, RpcClient, Target};
 use chainz_serve::Via;
 
 /// The upstream a fork pins.
@@ -99,17 +100,17 @@ pub async fn find_archive(
     block: u64,
     client: &RpcClient,
 ) -> Result<Pinned> {
-    let mut candidates: Vec<(String, Target)> = Vec::new();
+    let mut candidates: Vec<(&str, &str, Target)> = Vec::new();
     for (name, endpoint) in chain.endpoints_by_preference(true) {
         match net::target(chainz, parent, chain.id, name, endpoint) {
-            Ok(target) => candidates.push((name.to_string(), target)),
+            Ok(target) => candidates.push((name, &endpoint.url, target)),
             Err(e) => eprintln!("{}", ui::warn(&format!("{e:#}"))),
         }
     }
     let mut store = crate::load::health_store();
-    for (name, target) in &candidates {
+    for (name, url, target) in &candidates {
         let cached = store
-            .capabilities(chain.id, name)
+            .capabilities(EndpointId::new(chain.id, name, url))
             .is_some_and(|c| c.archive == Some(true));
         if cached && client.check_chain_id(target, chain.id).await.is_ok() {
             return Ok(Pinned::endpoint(name));
@@ -123,30 +124,23 @@ pub async fn find_archive(
             ui::count(candidates.len(), "endpoint")
         ))
     );
-    let probes = candidates.iter().map(|(_, target)| {
-        let (client, target, id) = (client.clone(), target.clone(), chain.id);
-        async move {
-            match client.check_chain_id(&target, id).await {
-                Ok(()) => Some(probe_capabilities(&client, &target).await),
-                Err(_) => None,
+    let probes =
+        candidates.iter().map(|(_, url, target)| {
+            let (client, target, url) = (client.clone(), target.clone(), url.to_string());
+            async move {
+                health::probe_endpoint(&client, &target, &url, Depth::Capabilities, |_| {}).await
             }
-        }
-    });
-    let probed: Vec<Option<Capabilities>> = net::join_indexed(probes.collect()).await?;
-    let mut chosen = None;
-    for ((name, _), capabilities) in candidates.iter().zip(probed) {
-        let Some(capabilities) = capabilities else {
-            continue;
-        };
-        if chosen.is_none() && capabilities.archive == Some(true) {
-            chosen = Some(name.clone());
-        }
-        store.set_capabilities(chain.id, name, capabilities);
-    }
-    if let Some(warning) = store.save_or_warn() {
+        });
+    let probed = net::join_indexed(probes.collect()).await?;
+    if let Some(warning) = health::record(&mut store, &probed) {
         eprintln!("{}", ui::warn(&warning));
     }
-    chosen.map(|name| Pinned::endpoint(&name)).ok_or_else(|| {
+    let archive = probed.iter().find(|p| {
+        p.capabilities
+            .as_ref()
+            .is_some_and(|c| c.archive == Some(true))
+    });
+    archive.map(|p| Pinned::endpoint(&p.endpoint)).ok_or_else(|| {
         anyhow!(
             "--block {block} needs an archive endpoint, and none of the {} of '{parent}' serves historical state; add one with `chainz update {parent} --add-rpc URL`",
             ui::count(candidates.len(), "HTTP endpoint")

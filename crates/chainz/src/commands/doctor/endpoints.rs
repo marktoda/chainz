@@ -1,14 +1,15 @@
 //! `doctor`'s endpoint section: the active endpoint of every chain, or,
 //! for one chain, every endpoint ranked.
 
+use super::probes::{self as probe, Repair, Show, health_problem};
 use super::{Finding, Groups, Report};
 use crate::net;
-use crate::probe::{self, Depth, Repair, Show, health_problem};
 use crate::prompt::{self, Tty};
 use crate::ui;
 use crate::view;
 use anyhow::Result;
 use chainz_core::Chainz;
+use chainz_rpc::health::Depth;
 
 /// `doctor` with no chain: probe the active endpoint of every chain;
 /// with `fix`, switch a failing one to a healthy endpoint.

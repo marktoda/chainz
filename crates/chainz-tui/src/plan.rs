@@ -120,6 +120,9 @@ impl ChainPlan {
 pub struct EndpointPlan {
     /// What the dashboard shows about it.
     pub info: EndpointInfo,
+    /// The URL as configured, `${VAR}`s unexpanded: its health history's
+    /// ([`chainz_rpc::EndpointId::url`]). Never shown.
+    pub config_url: String,
     /// The resolved target; `None` when `info.invalid` says why not.
     pub target: Option<Target>,
 }
@@ -154,6 +157,7 @@ impl EndpointPlan {
             .map_err(|e| e.root_cause().to_string())
             .and_then(|route| target(&route));
         EndpointPlan {
+            config_url: endpoint.url.clone(),
             info: EndpointInfo {
                 name: name.to_string(),
                 url: if reveal {

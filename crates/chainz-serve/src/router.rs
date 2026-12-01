@@ -28,13 +28,14 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use chainz_rpc::capabilities::Needs;
 use chainz_rpc::control::{MetricsSnapshot, RecordStatus, RequestRecord};
 use chainz_rpc::error::SERVER_ERROR;
 use chainz_rpc::upstream::{Answer, MAX_INSPECTED_BODY, SAME_ENDPOINT_WAIT};
 use chainz_rpc::{ErrorClass, HttpUpstream, RpcError};
 use serde_json::Value;
 
-use crate::classify::{self, Kind, Needs, Params, Parsed};
+use crate::classify::{self, Kind, Params, Parsed};
 use crate::events::EventRing;
 use crate::http::{GATEWAY, Reply};
 use crate::inspector::Inspector;

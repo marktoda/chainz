@@ -6,6 +6,7 @@
 
 mod discover;
 mod endpoints;
+mod probes;
 mod tokens;
 
 use crate::cli::DoctorArgs;

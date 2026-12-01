@@ -11,7 +11,7 @@ use crate::common::{
 };
 use chainz_core::runtime::GatewayState;
 use chainz_rpc::control::{Backlog, EventsOptions, RecordStatus, Window};
-use chainz_rpc::{Capabilities, ErrorClass, HealthStore};
+use chainz_rpc::{Capabilities, EndpointId, ErrorClass, HealthStore};
 use serde_json::{Value, json};
 
 const RAW_TX: &str = "0x02f86c0180843b9aca00847735940082520894f39fd6e51aad88f6f4ce6ab8827279cfffb92266865af3107a400080c001a0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -617,8 +617,9 @@ async fn capability_tags_steer_debug_trace_and_old_block_reads() {
     Rig::write_config(dir.path(), &toml);
     let state = dir.path().join("state");
     let tag = |endpoint: &str, caps: Capabilities| {
+        let url = [&a, &b, &c][usize::from(endpoint.as_bytes()[0] - b'a')].url();
         let mut store = HealthStore::load(&state).unwrap();
-        store.set_capabilities(1, endpoint, caps);
+        store.set_capabilities(EndpointId::new(1, endpoint, &url), caps);
         store.save().unwrap();
     };
     // a: a pruned node without debug. b: archive + debug. c: untagged.

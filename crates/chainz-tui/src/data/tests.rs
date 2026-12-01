@@ -671,7 +671,14 @@ async fn endpoints_are_probed_only_while_focused_and_lag_is_classified() {
     );
     // What the dashboard shows is what the history keeps.
     for (endpoint, sample, _) in results {
-        let recorded = || shared.store().samples(1, endpoint).last() == Some(sample);
+        let planned = plan.chains[0].endpoints.iter();
+        let url = &planned
+            .into_iter()
+            .find(|e| e.info.name == *endpoint)
+            .unwrap()
+            .config_url;
+        let id = chainz_rpc::EndpointId::new(1, endpoint, url);
+        let recorded = || shared.store().samples(id).last() == Some(sample);
         wait_until("the round in the history", recorded).await;
     }
     state.apply(round);
@@ -717,9 +724,11 @@ async fn endpoints_are_probed_only_while_focused_and_lag_is_classified() {
 
     // Probes are written to the health history, as `doctor CHAIN` does.
     let stored = chainz_rpc::HealthStore::load(dir.path()).unwrap();
-    assert_eq!(stored.latest(1, "best").unwrap().head, Some(1_000));
+    let best_id = chainz_rpc::EndpointId::new(1, "best", &best.url);
+    let down_id = chainz_rpc::EndpointId::new(1, "down", &down.url);
+    assert_eq!(stored.latest(best_id).unwrap().head, Some(1_000));
     assert_eq!(
-        stored.latest(1, "down").unwrap().error,
+        stored.latest(down_id).unwrap().error,
         Some(ErrorClass::Http)
     );
 }
