@@ -229,10 +229,7 @@ fn chain_of<'c>(
         ChainRef::Configured(name) => (name.clone(), None),
         ChainRef::Fork(fork) => (fork.parent.clone(), Some(fork.clone())),
     };
-    let chain = config
-        .chains
-        .get(&chain_name)
-        .ok_or_else(|| anyhow!("chain '{chain_name}' is not configured"))?;
+    let chain = config.chain(&chain_name)?;
     Ok((chain_name, chain, fork))
 }
 
@@ -312,10 +309,7 @@ fn rpc_context(
 /// The signer named `name`, if any.
 fn signer_context(config: &Config, name: Option<&str>) -> Result<Option<SignerContext>> {
     let Some(name) = name else { return Ok(None) };
-    let signer = config
-        .signers
-        .get(name)
-        .ok_or_else(|| anyhow!("signer '{name}' not found"))?;
+    let signer = config.signer(name)?;
     Ok(Some(SignerContext {
         keystore: (signer.backend == Backend::Keystore)
             .then(|| signer.path.as_deref().map(crate::paths::expand_tilde))
@@ -337,11 +331,7 @@ fn explorer_context(
     let Some(name) = &chain.explorer else {
         return Ok(None);
     };
-    let explorer = chainz
-        .config()
-        .explorers
-        .get(name)
-        .ok_or_else(|| anyhow!("explorer '{name}' not found"))?;
+    let explorer = chainz.config().explorer(name)?;
     let vars = chainz.vars_for(chain_name, chain.id);
     let api = vars
         .expand(&explorer.api)
@@ -404,11 +394,7 @@ impl Context {
         let Some(name) = self.signer.as_ref().map(|s| s.name.as_str()) else {
             bail!(no_signer(&self.chain));
         };
-        let signer = chainz
-            .config()
-            .signers
-            .get(name)
-            .ok_or_else(|| anyhow!("signer '{name}' not found"))?;
+        let signer = chainz.config().signer(name)?;
         self.key = Some(crate::signer::unlock(
             keys,
             prompter,

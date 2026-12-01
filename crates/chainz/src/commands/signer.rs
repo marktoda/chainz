@@ -186,9 +186,7 @@ fn ls(args: &JsonArgs) -> Result<i32> {
 fn rm(backend: &dyn KeyBackend, args: &SignerRmArgs) -> Result<i32> {
     let name = args.name.as_str();
     let mut chainz = open()?;
-    let Some(record) = chainz.config().signers.get(name).cloned() else {
-        bail!("signer '{name}' not found");
-    };
+    let record = chainz.config().signer(name)?.clone();
     let users = chainz.config().chains_using_signer(name).join(", ");
     let unassign = removal_consent(&mut prompt::Tty, name, &record, &users, args)?;
     let users = if unassign {
@@ -262,9 +260,7 @@ fn migrate(backend: &dyn KeyBackend, args: &SignerMigrateArgs) -> Result<i32> {
     let all = args.all;
     let names: Vec<String> = match args.name.clone() {
         Some(n) => {
-            if !chainz.config().signers.contains_key(&n) {
-                bail!("signer '{n}' not found");
-            }
+            chainz.config().signer(&n)?;
             vec![n]
         }
         None => {

@@ -657,6 +657,27 @@ impl Config {
         out
     }
 
+    /// Chain `name`, or the error that it is not configured.
+    pub fn chain(&self, name: &str) -> anyhow::Result<&Chain> {
+        self.chains
+            .get(name)
+            .ok_or_else(|| not_found("chain", name))
+    }
+
+    /// Signer `name`, or the error that it is not configured.
+    pub fn signer(&self, name: &str) -> anyhow::Result<&Signer> {
+        self.signers
+            .get(name)
+            .ok_or_else(|| not_found("signer", name))
+    }
+
+    /// Explorer `name`, or the error that it is not configured.
+    pub fn explorer(&self, name: &str) -> anyhow::Result<&Explorer> {
+        self.explorers
+            .get(name)
+            .ok_or_else(|| not_found("explorer", name))
+    }
+
     /// The chain with ID `id`.
     pub fn chain_by_id(&self, id: u64) -> Option<(&str, &Chain)> {
         self.chains
@@ -748,7 +769,33 @@ impl Config {
     }
 }
 
+/// The one wording for a configured name that isn't there:
+/// `chain 'x' not found`.
+pub(crate) fn not_found(kind: &str, name: &str) -> anyhow::Error {
+    anyhow::anyhow!("{kind} '{name}' not found")
+}
+
 impl Chain {
+    /// Endpoint `name` of this chain (named `chain`), or the error that
+    /// lists the endpoints it has.
+    pub fn endpoint(&self, chain: &str, name: &str) -> anyhow::Result<&Endpoint> {
+        self.rpcs
+            .get(name)
+            .ok_or_else(|| self.no_endpoint(chain, name))
+    }
+
+    /// The error for a missing endpoint `name` (this chain is `chain`).
+    pub(crate) fn no_endpoint(&self, chain: &str, name: &str) -> anyhow::Error {
+        anyhow::anyhow!(
+            "chain '{chain}' has no endpoint '{name}' (endpoints: {})",
+            self.rpcs
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
     /// What changed from `old` to `new` (one chain, before and after a
     /// write), one line per change, in a fixed order: chain ID, aliases,
     /// endpoints, active endpoint, failover, signer, explorer. Empty when
@@ -914,14 +961,7 @@ impl Chain {
             return Ok(RpcChoice::Existing(existing.to_string()));
         }
         if !rpc.contains("://") {
-            anyhow::bail!(
-                "chain '{name}' has no endpoint '{rpc}' (endpoints: {})",
-                self.rpcs
-                    .keys()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
+            return Err(self.no_endpoint(name, rpc));
         }
         let ep_name = self.new_endpoint(name, rpc, None, vars)?;
         Ok(RpcChoice::New(ep_name, Endpoint::new(rpc)))

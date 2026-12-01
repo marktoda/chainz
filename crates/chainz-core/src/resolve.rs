@@ -46,7 +46,7 @@ impl ChainRef {
         match config.chains.get_key_value(name) {
             Some((name, chain)) => Ok((name, chain.id)),
             None => match self {
-                ChainRef::Configured(_) => bail!("chain '{name}' is not configured"),
+                ChainRef::Configured(_) => Err(crate::model::not_found("chain", name)),
                 ChainRef::Fork(fork) => bail!(
                     "fork '{}' has no configured parent chain ('{name}')",
                     fork.name

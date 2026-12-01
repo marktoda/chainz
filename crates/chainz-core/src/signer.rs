@@ -455,12 +455,7 @@ impl Chainz {
         name: &str,
         target: Backend,
     ) -> Result<Moved> {
-        let old = self
-            .config()
-            .signers
-            .get(name)
-            .cloned()
-            .ok_or_else(|| anyhow!("signer '{name}' not found"))?;
+        let old = self.config().signer(name)?.clone();
         if old.backend.is_reference() {
             bail!(
                 "signer '{name}' is a {} reference; chainz does not move it",
@@ -504,12 +499,7 @@ impl Chainz {
         prompter: &dyn Prompter,
         name: &str,
     ) -> Result<Address> {
-        let mut signer = self
-            .config()
-            .signers
-            .get(name)
-            .cloned()
-            .ok_or_else(|| anyhow!("signer '{name}' not found"))?;
+        let mut signer = self.config().signer(name)?.clone();
         let key = unlock(keys, prompter, name, &signer, self.secrets()?)?;
         let address = Address::from_private_key(&key)?;
         signer.address = Some(address);
@@ -525,12 +515,7 @@ impl Chainz {
         name: &str,
         users: Users,
     ) -> Result<Removed> {
-        let record = self
-            .config()
-            .signers
-            .get(name)
-            .cloned()
-            .ok_or_else(|| anyhow!("signer '{name}' not found"))?;
+        let record = self.config().signer(name)?.clone();
         let unassigned = self.transact(|tx| tx.remove_signer(name, users))?;
         Ok(Removed {
             unassigned,
