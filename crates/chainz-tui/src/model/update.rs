@@ -142,6 +142,20 @@ impl From<&ServeInfo> for GatewayInfo {
     }
 }
 
+/// One endpoint's result in a probe round.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Probed {
+    /// The endpoint's name.
+    pub endpoint: String,
+    /// Its URL as configured when probed: an endpoint whose URL has
+    /// changed since is another node, and the result is not its.
+    pub url: String,
+    /// The sample the health history records.
+    pub sample: HealthSample,
+    /// Why it failed (safe to show), if it did.
+    pub message: Option<String>,
+}
+
 /// A message from a worker to the UI.
 #[derive(Debug, Clone)]
 pub enum Update {
@@ -168,9 +182,8 @@ pub enum Update {
         source: Source,
         /// When, unix milliseconds.
         at_ms: u64,
-        /// For every probed endpoint: its name, the sample the health
-        /// history records, and why it failed (safe to show), if it did.
-        results: Vec<(String, HealthSample, Option<String>)>,
+        /// For every probed endpoint.
+        results: Vec<Probed>,
     },
     /// A chain's balances were read.
     Balances {

@@ -100,6 +100,11 @@ fn probes(results: &[(&str, Option<u64>, Option<ErrorClass>)]) -> Update {
 }
 
 fn probes_at(at_ms: u64, results: &[(&str, Option<u64>, Option<ErrorClass>)]) -> Update {
+    let eth = &state().chains[0];
+    let url = |name: &str| {
+        let endpoint = eth.endpoints.iter().find(|e| e.info.name == name);
+        endpoint.unwrap().config_url.clone()
+    };
     Update::Probes {
         chain: "eth".into(),
         source: Source::named("eth"),
@@ -113,7 +118,12 @@ fn probes_at(at_ms: u64, results: &[(&str, Option<u64>, Option<ErrorClass>)]) ->
                     head: *head,
                     error: *error,
                 };
-                (name.to_string(), sample, error.map(|_| "failed".into()))
+                Probed {
+                    endpoint: name.to_string(),
+                    url: url(name),
+                    sample,
+                    message: error.map(|_| "failed".into()),
+                }
             })
             .collect(),
     }
@@ -341,6 +351,33 @@ fn a_reloaded_plan_keeps_what_is_still_true() {
     assert_eq!(rebuilt.chains[1].head.as_ref().unwrap().number, 2_000);
     assert!(rebuilt.chains[2].head.is_none());
     assert_eq!(rebuilt.gateway, Some(GatewayInfo { port: 18545 }));
+}
+
+#[test]
+fn an_endpoint_whose_url_changed_starts_a_new_history() {
+    let mut state = state();
+    state.apply(probes(&[("a", Some(1_000), None), ("b", Some(1_000), None)]));
+    let round_before = probes(&[("b", Some(1_001), None)]);
+
+    // b now points at another node.
+    let next = plan(vec![chain(
+        "eth",
+        1,
+        &[
+            ("a", "http://127.0.0.1:1"),
+            ("b", "http://127.0.0.1:9"),
+            ("c", "http://127.0.0.1:3"),
+            ("d", "ws://127.0.0.1:4"),
+        ],
+    )]);
+    let mut state = state.rebuilt(&next, &HealthStore::empty());
+    let eth = &state.chains[0];
+    assert!(eth.endpoints[0].live && eth.endpoints[0].latest().is_some());
+    assert!(!eth.endpoints[1].live && eth.endpoints[1].latest().is_none());
+
+    // A round that started before the change is about the old node.
+    state.apply(round_before);
+    assert!(state.chains[0].endpoints[1].latest().is_none());
 }
 
 #[test]

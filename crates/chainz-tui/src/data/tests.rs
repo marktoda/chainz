@@ -670,15 +670,9 @@ async fn endpoints_are_probed_only_while_focused_and_lag_is_classified() {
         "the websocket endpoint is listed, not probed"
     );
     // What the dashboard shows is what the history keeps.
-    for (endpoint, sample, _) in results {
-        let planned = plan.chains[0].endpoints.iter();
-        let url = &planned
-            .into_iter()
-            .find(|e| e.info.name == *endpoint)
-            .unwrap()
-            .config_url;
-        let id = chainz_rpc::EndpointId::new(1, endpoint, url);
-        let recorded = || shared.store().samples(id).last() == Some(sample);
+    for probed in results {
+        let id = chainz_rpc::EndpointId::new(1, &probed.endpoint, &probed.url);
+        let recorded = || shared.store().samples(id).last() == Some(&probed.sample);
         wait_until("the round in the history", recorded).await;
     }
     state.apply(round);

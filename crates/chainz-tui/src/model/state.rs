@@ -21,6 +21,9 @@ pub struct EndpointState {
     /// Name, displayable URL (redacted unless `--reveal`), websocket, and
     /// why it cannot be used.
     pub info: EndpointInfo,
+    /// Its URL as configured (`${VAR}`s unexpanded): with its name, which
+    /// node's history this is.
+    pub config_url: String,
     /// Whether it is the chain's active endpoint in the config (the one
     /// `s` replaces; not necessarily the one serving, see
     /// [`State::serving`]).
@@ -104,6 +107,7 @@ impl ChainState {
                 let history = EndpointId::new(id, &e.info.name, &e.config_url);
                 EndpointState {
                     info: e.info.clone(),
+                    config_url: e.config_url.clone(),
                     active: e.info.name == plan.info.active,
                     tags: store.tags(history, e.info.websocket),
                     samples: store.samples(history).into(),
@@ -235,11 +239,9 @@ impl State {
             }
             chain.probed_at_ms = old.probed_at_ms;
             for endpoint in &mut chain.endpoints {
-                if let Some(previous) = old
-                    .endpoints
-                    .iter()
-                    .find(|e| e.info.name == endpoint.info.name)
-                {
+                if let Some(previous) = old.endpoints.iter().find(|e| {
+                    e.info.name == endpoint.info.name && e.config_url == endpoint.config_url
+                }) {
                     endpoint.samples = previous.samples.clone();
                     endpoint.live = previous.live;
                     endpoint.message = previous.message.clone();
@@ -346,13 +348,17 @@ impl State {
                     return;
                 };
                 c.probed_at_ms = Some(at_ms);
-                for (name, sample, message) in results {
-                    let Some(e) = c.endpoints.iter_mut().find(|e| e.info.name == name) else {
+                for probed in results {
+                    let Some(e) = c
+                        .endpoints
+                        .iter_mut()
+                        .find(|e| e.info.name == probed.endpoint && e.config_url == probed.url)
+                    else {
                         continue;
                     };
                     e.live = true;
-                    e.message = message;
-                    push_capped(&mut e.samples, sample, HealthStore::CAPACITY);
+                    e.message = probed.message;
+                    push_capped(&mut e.samples, probed.sample, HealthStore::CAPACITY);
                 }
             }
             Update::Balances {

@@ -34,7 +34,7 @@ use tokio::sync::{Notify, mpsc, watch as channel};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::gateway::GatewayLink;
-use crate::model::{Fault, GatewayInfo, PROBE_EVERY_MS, Refresh, Update};
+use crate::model::{Fault, GatewayInfo, PROBE_EVERY_MS, Probed, Refresh, Update};
 use crate::plan::{self, ChainPlan, EndpointPlan, Plan, Source};
 use chainz_os::now_ms;
 
@@ -658,9 +658,11 @@ async fn probe_chain(shared: &Arc<Shared>, chain: &ChainPlan) {
     let probes: Vec<EndpointProbe> = probes.into_iter().map(|(_, p)| p).collect();
     let results = probes
         .iter()
-        .map(|p| {
-            let message = p.result.error.as_ref().map(ToString::to_string);
-            (p.endpoint.clone(), p.sample(), message)
+        .map(|p| Probed {
+            endpoint: p.endpoint.clone(),
+            url: p.url.clone(),
+            sample: p.sample(),
+            message: p.result.error.as_ref().map(ToString::to_string),
         })
         .collect();
     shared.send(Update::Probes {

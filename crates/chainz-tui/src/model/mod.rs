@@ -20,7 +20,7 @@ pub use traffic::{
 };
 #[cfg(test)]
 pub use update::FaultClass;
-pub use update::{Fault, GatewayInfo, Head, Holding, Refresh, Sheet, Update, Via};
+pub use update::{Fault, GatewayInfo, Head, Holding, Probed, Refresh, Sheet, Update, Via};
 
 fn push_capped<T>(queue: &mut VecDeque<T>, item: T, cap: usize) {
     queue.push_back(item);
