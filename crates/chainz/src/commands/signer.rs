@@ -93,7 +93,6 @@ pub fn add(
             },
             Backend::Keyring | Backend::Encrypted | Backend::Plaintext => {
                 key = read_key(prompter, name, args.stdin, args.key.as_deref())?;
-                Address::from_private_key(&key)?;
                 NewSigner::Key {
                     key: &key,
                     backend: kind,

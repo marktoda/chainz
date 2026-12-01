@@ -399,7 +399,7 @@ fn migrate_key(
             }
             address = Some(derived);
             let mut s = SignerSecret::default();
-            s.private_key = Some(value.trim().to_string());
+            s.private_key = Some(crate::signer::normalize_key(value).to_string());
             secret = Some(s);
             attention.push(format!(
                 "signer '{name}' is plaintext; move it with `chainz signer migrate {name}`"
@@ -419,7 +419,7 @@ fn migrate_key(
             s.ciphertext = Some(value.clone());
             s.nonce = Some(nonce.clone());
             s.salt = Some(salt.clone());
-            s.version = Some(version.unwrap_or(crate::envelope::VERSION));
+            s.version = Some(version.unwrap_or(crate::envelope::UNVERSIONED));
             s.kdf_memory_kib = *kdf_memory_kib;
             s.kdf_iterations = *kdf_iterations;
             s.kdf_parallelism = *kdf_parallelism;
