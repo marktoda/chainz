@@ -20,8 +20,6 @@
 //! the binary can be installed: there is no stable API, and any release may
 //! break it.
 
-#![warn(missing_docs)]
-
 #[cfg(not(unix))]
 compile_error!("chainz supports Linux and macOS only");
 
@@ -33,9 +31,7 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The mode of a private directory.
 pub const PRIVATE_DIR_MODE: u32 = 0o700;
-/// The mode of a private file.
 pub const PRIVATE_FILE_MODE: u32 = 0o600;
 
 /// Whether permission bits `mode` give nothing to group or other.
@@ -128,7 +124,6 @@ fn resolve_symlinks(path: &Path) -> io::Result<PathBuf> {
 /// The text of a file read by [`read_private`].
 #[derive(Debug)]
 pub struct PrivateText {
-    /// The file's contents.
     pub text: String,
     /// Set when the file was too open and could not be tightened to 0600.
     pub warning: Option<PermissionWarning>,
@@ -138,7 +133,6 @@ pub struct PrivateText {
 /// error: the file was still read.
 #[derive(Debug)]
 pub struct PermissionWarning {
-    /// The file.
     pub path: PathBuf,
     /// Why `chmod` failed.
     pub error: io::Error,
@@ -327,7 +321,6 @@ pub struct SocketFile {
 }
 
 impl SocketFile {
-    /// Where the socket is.
     pub fn path(&self) -> &Path {
         &self.path
     }
