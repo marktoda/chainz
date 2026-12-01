@@ -84,17 +84,72 @@ impl fmt::Debug for ExplorerContext {
     }
 }
 
-/// Everything `exec` hands a tool.
+/// What a chain reference is, worked out once: where an exec context and a
+/// `:chain` qualifier both start.
 #[derive(Debug, Clone)]
-pub struct Context {
+struct ChainFacts {
     /// `CHAINZ_CHAIN`: short name, or fork name.
-    chain: String,
+    name: String,
+    /// The configured chain's name (a fork's parent).
+    configured: String,
+    /// The chain ID it runs as ([`ChainRef::chain_id`]).
     chain_id: u64,
     /// The chain ID `@label`s resolve on: the configured chain's, also for
     /// a fork (see [`ChainRef::label_chain`]).
     labels_on: u64,
     /// The fork, when the chain is a live fork.
     fork: Option<ForkRecord>,
+}
+
+impl ChainFacts {
+    fn of<'c>(config: &'c Config, target: &ChainRef) -> Result<(Self, &'c Chain)> {
+        let (configured, chain) = target.configured(config)?;
+        let facts = ChainFacts {
+            name: target.name().to_string(),
+            configured: configured.to_string(),
+            chain_id: target.chain_id(chain),
+            labels_on: chain.id,
+            fork: match target {
+                ChainRef::Fork(fork) => Some(fork.clone()),
+                ChainRef::Configured(_) => None,
+            },
+        };
+        Ok((facts, chain))
+    }
+
+    /// Its explorer: the configured chain's, never a fork's (a fork's
+    /// contracts aren't on it).
+    fn explorer(&self, chainz: &Chainz, chain: &Chain) -> Result<Option<ExplorerContext>> {
+        match self.fork {
+            Some(_) => Ok(None),
+            None => explorer_context(chainz, &self.configured, chain),
+        }
+    }
+
+    /// Its RPC: a fork's anvil, the gateway, or the endpoint expanded. A
+    /// fork's route names no endpoint.
+    fn rpc(&self, chainz: &Chainz, runtime: &Runtime, opts: &ExecOptions) -> Result<Route> {
+        if let Some(fork) = &self.fork {
+            if opts.rpc.is_some() {
+                bail!("--rpc does not apply to a fork; it always uses its local anvil");
+            }
+            return Ok(Route::fork(fork));
+        }
+        chainz.route(
+            &self.configured,
+            &RouteOpts {
+                endpoint: opts.rpc.clone(),
+                direct: opts.direct,
+            },
+            runtime,
+        )
+    }
+}
+
+/// Everything `exec` hands a tool.
+#[derive(Debug, Clone)]
+pub struct Context {
+    facts: ChainFacts,
     /// Where the RPC requests go (a fork's anvil, the gateway or the
     /// endpoint).
     rpc: Route,
@@ -220,20 +275,6 @@ pub struct Explain<'a> {
     pub explorer: Option<&'a str>,
 }
 
-/// The configured chain behind `target`: its config key (the parent, for a
-/// fork), the chain, and the fork record if any.
-fn chain_of<'c>(
-    config: &'c Config,
-    target: &ChainRef,
-) -> Result<(String, &'c Chain, Option<ForkRecord>)> {
-    let (chain_name, fork) = match target {
-        ChainRef::Configured(name) => (name.clone(), None),
-        ChainRef::Fork(fork) => (fork.parent.clone(), Some(fork.clone())),
-    };
-    let chain = config.chain(&chain_name)?;
-    Ok((chain_name, chain, fork))
-}
-
 /// Build the context for a resolved chain reference.
 pub fn build(
     chainz: &Chainz,
@@ -241,32 +282,25 @@ pub fn build(
     target: &ChainRef,
     opts: &ExecOptions,
 ) -> Result<Context> {
-    let (chain_name, chain, fork) = chain_of(chainz.config(), target)?;
-    let rpc = rpc_context(chainz, runtime, &chain_name, fork.as_ref(), opts)?;
+    let (facts, chain) = ChainFacts::of(chainz.config(), target)?;
+    let rpc = facts.rpc(chainz, runtime, opts)?;
     let signer = signer_context(
         chainz.config(),
         opts.signer.as_deref().or(chain.signer.as_deref()),
     )?;
-    let explorer = match fork {
-        None => explorer_context(chainz, &chain_name, chain)?,
-        Some(_) => None,
-    };
-    let name = target.name();
+    let explorer = facts.explorer(chainz, chain)?;
     if opts.expose_key {
-        if fork.is_some() {
+        if facts.fork.is_some() {
             bail!(
                 "--expose-key is refused on a fork: a fork shares the real chain ID, so its signatures replay on the real chain. Use `cast send --unlocked` (anvil impersonates ETH_FROM)"
             );
         }
         if signer.is_none() {
-            bail!(no_signer(name));
+            bail!(no_signer(&facts.name));
         }
     }
     Ok(Context {
-        chain: name.to_string(),
-        chain_id: fork.as_ref().map_or(chain.id, |f| f.chain_id),
-        labels_on: chain.id,
-        fork,
+        facts,
         rpc,
         signer,
         explorer,
@@ -280,31 +314,6 @@ pub fn build(
 fn no_signer(chain: &str) -> String {
     format!(
         "chain '{chain}' has no signer: pass --signer NAME, or attach one with `chainz update {chain} --signer NAME`"
-    )
-}
-
-/// The RPC: a fork's anvil, the gateway, or the endpoint expanded. A
-/// fork's route names no endpoint.
-fn rpc_context(
-    chainz: &Chainz,
-    runtime: &Runtime,
-    chain_name: &str,
-    fork: Option<&ForkRecord>,
-    opts: &ExecOptions,
-) -> Result<Route> {
-    if let Some(fork) = fork {
-        if opts.rpc.is_some() {
-            bail!("--rpc does not apply to a fork; it always uses its local anvil");
-        }
-        return Ok(Route::fork(fork));
-    }
-    chainz.route(
-        chain_name,
-        &RouteOpts {
-            endpoint: opts.rpc.clone(),
-            direct: opts.direct,
-        },
-        runtime,
     )
 }
 
@@ -355,21 +364,29 @@ fn explorer_context(
 impl Context {
     /// `CHAINZ_CHAIN`: the chain's short name, or the fork's name.
     pub fn chain(&self) -> &str {
-        &self.chain
+        &self.facts.name
     }
 
     /// The chain ID.
     pub fn chain_id(&self) -> u64 {
-        self.chain_id
+        self.facts.chain_id
     }
 
     /// What `--explain` reports.
     pub fn explain(&self) -> Explain<'_> {
         Explain {
-            chain: &self.chain,
-            chain_id: self.chain_id,
-            fork: self.fork.as_ref().map(|f| (f.parent.as_str(), f.port)),
-            endpoint: self.fork.is_none().then_some(self.rpc.endpoint.as_str()),
+            chain: &self.facts.name,
+            chain_id: self.facts.chain_id,
+            fork: self
+                .facts
+                .fork
+                .as_ref()
+                .map(|f| (f.parent.as_str(), f.port)),
+            endpoint: self
+                .facts
+                .fork
+                .is_none()
+                .then_some(self.rpc.endpoint.as_str()),
             rpc: &self.rpc.display,
             via_gateway: self.rpc.via_gateway,
             signer: self
@@ -403,7 +420,7 @@ impl Context {
     ) -> Result<Vec<String>> {
         if self.expose_key && self.key.is_none() {
             let Some(signer) = &self.signer else {
-                bail!(no_signer(&self.chain));
+                bail!(no_signer(&self.facts.name));
             };
             self.key = Some(crate::signer::unlock(
                 keys,
@@ -430,9 +447,9 @@ impl Context {
             let encoded = crate::contract::headers::encode(&self.rpc.headers)?;
             push(ETH_RPC_HEADERS, encoded, Shown::Headers);
         }
-        push(CHAIN_ID, self.chain_id.to_string(), Shown::Plain);
-        push(CHAINZ_CHAIN, self.chain.clone(), Shown::Plain);
-        push(CHAIN_NAME, self.chain.clone(), Shown::Plain);
+        push(CHAIN_ID, self.facts.chain_id.to_string(), Shown::Plain);
+        push(CHAINZ_CHAIN, self.facts.name.clone(), Shown::Plain);
+        push(CHAIN_NAME, self.facts.name.clone(), Shown::Plain);
         if let Some(explorer) = &self.explorer {
             if let Some(error) = &explorer.key_error {
                 warnings.push(format!("not exporting the explorer key: {error}"));
@@ -453,7 +470,7 @@ impl Context {
                 push(ETH_FROM, address.to_string(), Shown::Plain);
                 push(WALLET_ADDRESS, address.to_string(), Shown::Plain);
             }
-            if self.fork.is_none()
+            if self.facts.fork.is_none()
                 && let Some(path) = &signer.keystore
             {
                 push(ETH_KEYSTORE, path.display().to_string(), Shown::Plain);
@@ -517,10 +534,7 @@ struct Expander<'a> {
 /// use by `@rpc:x`, `@explorer:x` or `@explorer_key:x`, so `@myrouter:x`
 /// never expands (or fails on) that chain's endpoint secrets.
 struct Other {
-    target: ChainRef,
-    chain: String,
-    chain_id: u64,
-    labels_on: u64,
+    facts: ChainFacts,
     signer: Option<SignerContext>,
     rpc: OnceCell<Route>,
     explorer: OnceCell<Option<ExplorerContext>>,
@@ -536,25 +550,23 @@ enum Scope<'s> {
 }
 
 impl<'s> Scope<'s> {
-    fn chain(self) -> &'s str {
+    fn facts(self) -> &'s ChainFacts {
         match self {
-            Scope::Own(ctx) => &ctx.chain,
-            Scope::Other(other) => &other.chain,
+            Scope::Own(ctx) => &ctx.facts,
+            Scope::Other(other) => &other.facts,
         }
+    }
+
+    fn chain(self) -> &'s str {
+        &self.facts().name
     }
 
     fn chain_id(self) -> u64 {
-        match self {
-            Scope::Own(ctx) => ctx.chain_id,
-            Scope::Other(other) => other.chain_id,
-        }
+        self.facts().chain_id
     }
 
     fn labels_on(self) -> u64 {
-        match self {
-            Scope::Own(ctx) => ctx.labels_on,
-            Scope::Other(other) => other.labels_on,
-        }
+        self.facts().labels_on
     }
 
     fn signer(self) -> Option<&'s SignerContext> {
@@ -680,15 +692,12 @@ impl<'a> Expander<'a> {
             return Ok(Rc::clone(other));
         }
         let config = self.chainz.config();
-        let (_, chain, fork) = chain_of(config, &target)?;
+        let (facts, chain) = ChainFacts::of(config, &target)?;
         let other = Rc::new(Other {
-            chain: key.clone(),
-            chain_id: fork.as_ref().map_or(chain.id, |f| f.chain_id),
-            labels_on: chain.id,
+            facts,
             signer: signer_context(config, chain.signer.as_deref())?,
             rpc: OnceCell::new(),
             explorer: OnceCell::new(),
-            target,
         });
         self.others.borrow_mut().insert(key, Rc::clone(&other));
         Ok(other)
@@ -700,13 +709,13 @@ impl<'a> Expander<'a> {
             Scope::Other(other) => other,
         };
         if other.rpc.get().is_none() {
-            let (chain_name, _, fork) = chain_of(self.chainz.config(), &other.target)?;
             let opts = ExecOptions {
                 direct: self.ctx.direct,
                 ..ExecOptions::default()
             };
-            let rpc = rpc_context(self.chainz, self.runtime, &chain_name, fork.as_ref(), &opts)?;
-            let _ = other.rpc.set(rpc);
+            let _ = other
+                .rpc
+                .set(other.facts.rpc(self.chainz, self.runtime, &opts)?);
         }
         Ok(other.rpc.get().expect("set above"))
     }
@@ -717,14 +726,10 @@ impl<'a> Expander<'a> {
             Scope::Other(other) => other,
         };
         if other.explorer.get().is_none() {
-            let explorer = match &other.target {
-                ChainRef::Fork(_) => None,
-                ChainRef::Configured(_) => {
-                    let (chain_name, chain, _) = chain_of(self.chainz.config(), &other.target)?;
-                    explorer_context(self.chainz, &chain_name, chain)?
-                }
-            };
-            let _ = other.explorer.set(explorer);
+            let chain = self.chainz.config().chain(&other.facts.configured)?;
+            let _ = other
+                .explorer
+                .set(other.facts.explorer(self.chainz, chain)?);
         }
         Ok(other.explorer.get().expect("set above").as_ref())
     }

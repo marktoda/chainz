@@ -284,6 +284,17 @@ fn a_fork_with_its_own_chain_id_uses_its_parents_labels() {
 }
 
 #[test]
+fn a_fork_whose_parent_is_gone_says_so_everywhere() {
+    let f = fixture();
+    let orphan = ChainRef::Fork(ForkRecord::sample("dev", "gone", 8604));
+    let expected = "fork 'dev' has no configured parent chain ('gone')";
+    let err = build(&f.chainz, &f.runtime, &orphan, &ExecOptions::default()).unwrap_err();
+    assert_eq!(err.to_string(), expected);
+    let err = orphan.label_chain(f.chainz.config()).unwrap_err();
+    assert_eq!(err.to_string(), expected);
+}
+
+#[test]
 fn tokens_expand_with_qualifiers_labels_and_signers() {
     let f = fixture();
     let out = expand(

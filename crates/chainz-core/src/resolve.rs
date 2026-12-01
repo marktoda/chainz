@@ -37,14 +37,12 @@ impl ChainRef {
         }
     }
 
-    /// The configured chain whose labels apply, by name and chain ID: the
-    /// chain itself, or a fork's parent, since a fork runs its parent's
-    /// state (even under its own `--chain-id`). An error when `config` no
-    /// longer has it.
-    pub fn label_chain<'c>(&self, config: &'c Config) -> Result<(&'c str, u64)> {
+    /// The configured chain behind the reference (itself, or a fork's
+    /// parent), by name. An error when `config` no longer has it.
+    pub fn configured<'c>(&self, config: &'c Config) -> Result<(&'c str, &'c Chain)> {
         let name = self.configured_name();
         match config.chains.get_key_value(name) {
-            Some((name, chain)) => Ok((name, chain.id)),
+            Some((name, chain)) => Ok((name, chain)),
             None => match self {
                 ChainRef::Configured(_) => Err(crate::model::not_found("chain", name)),
                 ChainRef::Fork(fork) => bail!(
@@ -52,6 +50,23 @@ impl ChainRef {
                     fork.name
                 ),
             },
+        }
+    }
+
+    /// The configured chain whose labels apply, by name and chain ID: the
+    /// chain itself, or a fork's parent, since a fork runs its parent's
+    /// state (even under its own `--chain-id`).
+    pub fn label_chain<'c>(&self, config: &'c Config) -> Result<(&'c str, u64)> {
+        self.configured(config)
+            .map(|(name, chain)| (name, chain.id))
+    }
+
+    /// The chain ID the reference runs as: a fork's own (`--chain-id`),
+    /// else the configured chain's.
+    pub fn chain_id(&self, chain: &Chain) -> u64 {
+        match self {
+            ChainRef::Configured(_) => chain.id,
+            ChainRef::Fork(fork) => fork.chain_id,
         }
     }
 
