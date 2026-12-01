@@ -9,7 +9,7 @@
 //! - [`abi`]: the few ABI encodings the mocks need, with selectors written
 //!   out by hand so a wrong constant in chainz is not echoed back.
 //! - [`golden!`]: compare text with a file under `tests/golden/`.
-//! - [`wait_until`], [`wait_until_async`], [`short_tempdir`],
+//! - [`wait_until`], [`wait_until_async`], [`short_tempdir`], [`REFUSED`],
 //!   [`require_tool`], [`ChildGuard`], and the anvil test keys.
 
 pub mod abi;
@@ -24,6 +24,11 @@ use std::ops::{Deref, DerefMut};
 use std::path::Path;
 use std::process::Child;
 use std::time::{Duration, Instant};
+
+/// An HTTP origin that refuses connections: port 1 needs privileges to
+/// listen on, so nothing does, and a connect fails at once (no retry
+/// backoff, no timeout).
+pub const REFUSED: &str = "http://127.0.0.1:1";
 
 /// Anvil's (and Hardhat's) well-known test key #0 and its address.
 pub const TEST_KEY: &str = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";

@@ -30,13 +30,10 @@ impl Upstream for Mock {
 
 /// A target on a local port nothing listens on.
 pub fn dead_target() -> Target {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = l.local_addr().unwrap().port();
-    drop(l);
     Target::new(
         1,
         "dead",
-        &format!("http://127.0.0.1:{port}/v3/{URL_SECRET}"),
+        &format!("{}/v3/{URL_SECRET}", chainz_testkit::REFUSED),
         &[],
     )
     .unwrap()

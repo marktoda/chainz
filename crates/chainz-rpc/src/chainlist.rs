@@ -257,12 +257,8 @@ mod tests {
       {"name":"Broken","chainId":"not-a-number"}
     ]"#;
 
-    /// A local URL that refuses connections (nothing listens there).
     fn dead_url() -> String {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        drop(l);
-        format!("http://127.0.0.1:{port}/chains.json")
+        format!("{}/chains.json", chainz_testkit::REFUSED)
     }
 
     #[test]
@@ -353,28 +349,15 @@ mod tests {
         assert!(read_cache(dir.path()).is_none());
     }
 
-    /// Serve `SAMPLE` once; returns the URL.
-    async fn serve_sample_once() -> String {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (mut s, _) = listener.accept().await.unwrap();
-            let mut buf = [0u8; 4096];
-            let _ = s.read(&mut buf).await;
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                SAMPLE.len(),
-                SAMPLE
-            );
-            s.write_all(resp.as_bytes()).await.unwrap();
-        });
-        format!("http://{addr}/chains.json")
+    /// Serve `SAMPLE`; the URL to fetch it from, and the server.
+    fn serve_sample() -> (String, chainz_testkit::Mock) {
+        let mock = chainz_testkit::Mock::http(|_, _| chainz_testkit::Reply::raw(200, SAMPLE));
+        (format!("{}/chains.json", mock.url()), mock)
     }
 
     #[tokio::test]
     async fn download_writes_cache() {
-        let url = serve_sample_once().await;
+        let (url, _server) = serve_sample();
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("nested");
         let registry = fetch_all_from(&url, &cache, false, CACHE_TTL)
@@ -387,7 +370,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_cache_write_keeps_the_download() {
-        let url = serve_sample_once().await;
+        let (url, _server) = serve_sample();
         let dir = tempfile::tempdir().unwrap();
         // The cache dir is a file: the cache can't be written.
         let cache = dir.path().join("not-a-dir");

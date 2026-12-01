@@ -409,7 +409,7 @@ async fn a_429_waits_on_the_same_endpoint_then_shifts() {
     let counter = hits.clone();
     let a = Mock::start_probed(move |_| {
         if counter.fetch_add(1, Ordering::SeqCst) == 0 {
-            Answer::Http(429, Some("1"))
+            Answer::Http(429, Some("0.3"))
         } else {
             Answer::Result(json!("a"))
         }
@@ -420,7 +420,7 @@ async fn a_429_waits_on_the_same_endpoint_then_shifts() {
     let reply = rig.call("eth", "eth_getTransactionCount", json!([])).await;
     let took = started.elapsed();
     assert_eq!(reply.json()["result"], "a", "{reply:?}");
-    assert!(took >= Duration::from_millis(950), "did not wait: {took:?}");
+    assert!(took >= Duration::from_millis(300), "did not wait: {took:?}");
     assert_eq!(a.calls().len(), 2, "one 429, then one retry");
     assert!(b.calls().is_empty(), "shifted instead of waiting");
 
@@ -1184,6 +1184,13 @@ async fn a_change_already_reloaded_is_not_reloaded_again_by_the_watch() {
     assert!(reloads() >= 1);
     tokio::time::sleep(watch * 3).await;
     assert_eq!(reloads(), 0, "the watch reloaded an unchanged config");
+    // And the watch was looking all along: a real change is reloaded once.
+    Rig::write_config(
+        rig.dir.path(),
+        &eth_config("b", &[], &[("a", a.url()), ("b", a.url())]),
+    );
+    eventually(|| rig.gateway().status().chains[0].active == "b").await;
+    assert_eq!(reloads(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
