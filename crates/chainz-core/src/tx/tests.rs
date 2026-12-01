@@ -411,8 +411,19 @@ fn variables_go_to_secrets_only() {
     let (config, secrets) = tx.texts();
     assert_eq!(config, DOC);
     assert_eq!(secrets, "[vars]\nK = \"value\"\n");
-    assert!(tx.remove_var("K"));
-    assert!(!tx.remove_var("K"));
+    tx.remove_var("K").unwrap();
+    let err = tx.remove_var("K").unwrap_err().to_string();
+    assert!(err.contains("is not set"), "{err}");
+    let err = tx.set_var("K", "").unwrap_err().to_string();
+    assert!(err.contains("cannot be empty"), "{err}");
+}
+
+#[test]
+fn a_variable_in_use_is_not_removed() {
+    let mut tx = tx(&DOC.replace("https://b.example", "https://b.example/${KEY}"));
+    tx.set_var("KEY", "k").unwrap();
+    let err = tx.remove_var("KEY").unwrap_err().to_string();
+    assert!(err.contains("used by chains.eth.rpcs.b"), "{err}");
 }
 
 #[test]

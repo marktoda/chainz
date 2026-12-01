@@ -315,7 +315,7 @@ pub(crate) fn plan(v1_json: &str) -> Result<Plan> {
         }
     }
     for (name, value) in vars.iter() {
-        tx.set_var(name, value)?;
+        tx.put_var(name, value)?;
     }
     summary.extracted = vars.created().to_vec();
     if !tx.secrets_is_empty() {

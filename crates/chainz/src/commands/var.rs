@@ -67,15 +67,6 @@ fn summary(uses: &[Record<'_>]) -> String {
     }
 }
 
-/// Redacted presentation: never any part of the value.
-fn masked(value: &str) -> String {
-    format!(
-        "{} ({} chars)",
-        chainz_core::redact::REDACTED,
-        value.chars().count()
-    )
-}
-
 fn set(args: &VarSetArgs) -> Result<i32> {
     let name = args.name.as_str();
     check_var_name(name)?;
@@ -96,9 +87,6 @@ fn set(args: &VarSetArgs) -> Result<i32> {
             terminal.secret(&format!("Value for {name}: "))?
         }
     };
-    if value.is_empty() {
-        bail!("variable value cannot be empty");
-    }
     let mut chainz = open()?;
     let existed = chainz.secrets()?.vars.contains_key(name);
     chainz.transact(|tx| tx.set_var(name, &value))?;
@@ -121,7 +109,13 @@ fn ls(args: &VarLsArgs) -> Result<i32> {
     let chainz = open()?;
     let config = chainz.config();
     let secrets = chainz.secrets()?;
-    let value = |v: &str| if reveal { v.to_string() } else { masked(v) };
+    let value = |v: &str| {
+        if reveal {
+            v.to_string()
+        } else {
+            chainz_core::redact::secret(v)
+        }
+    };
     for name in &args.names {
         if !secrets.vars.contains_key(name) {
             bail!("variable '{name}' is not set");
@@ -168,16 +162,8 @@ fn ls(args: &VarLsArgs) -> Result<i32> {
 fn rm(args: &VarRmArgs) -> Result<i32> {
     let name = args.name.as_str();
     let mut chainz = open()?;
-    let used = references(chainz.config(), name);
-    if !used.is_empty() {
-        bail!(
-            "variable '{name}' is used by {}; change those first",
-            used.join(", ")
-        );
-    }
-    if !chainz.secrets()?.vars.contains_key(name) {
-        bail!("variable '{name}' is not set");
-    }
+    // Refuse before asking: the same rules run again under the lock.
+    chainz.preview(|tx| tx.remove_var(name))?;
     prompt::confirm_removal(
         &mut prompt::Tty,
         args.yes,
@@ -187,7 +173,7 @@ fn rm(args: &VarRmArgs) -> Result<i32> {
             &format!("variable '{name}' (its value is kept nowhere else)"),
         ),
     )?;
-    chainz.transact(|tx| Ok(tx.remove_var(name)))?;
+    chainz.transact(|tx| tx.remove_var(name))?;
     println!("Removed variable '{name}'");
     Ok(0)
 }

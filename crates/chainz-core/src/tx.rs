@@ -628,8 +628,17 @@ impl Tx {
 
     // -------------------------------------------------------- variables
 
-    /// Set a variable in `secrets.toml`.
+    /// Set a variable in `secrets.toml`. The value may not be empty: a
+    /// `${NAME}` that expands to nothing is a broken URL or key.
     pub fn set_var(&mut self, name: &str, v: &str) -> Result<()> {
+        if v.is_empty() {
+            bail!("variable value cannot be empty");
+        }
+        self.put_var(name, v)
+    }
+
+    /// Set a variable as given (v1 migration keeps an empty value).
+    pub(crate) fn put_var(&mut self, name: &str, v: &str) -> Result<()> {
         crate::secrets::check_var_name(name)?;
         let vars = implicit_table(&mut self.secrets, "vars")?;
         vars.set_implicit(false);
@@ -637,13 +646,26 @@ impl Tx {
         Ok(())
     }
 
-    /// Remove a variable; returns whether it existed.
-    pub fn remove_var(&mut self, name: &str) -> bool {
+    /// Remove a variable nothing references.
+    pub fn remove_var(&mut self, name: &str) -> Result<()> {
+        let used: Vec<String> = self
+            .config()?
+            .var_uses(name)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        if !used.is_empty() {
+            bail!(
+                "variable '{name}' is used by {}; change those first",
+                used.join(", ")
+            );
+        }
         self.secrets
             .get_mut("vars")
             .and_then(Item::as_table_like_mut)
             .and_then(|v| v.remove(name))
-            .is_some()
+            .map(drop)
+            .ok_or_else(|| anyhow!("variable '{name}' is not set"))
     }
 
     /// Write the variables `vars` created (extracted secrets).
