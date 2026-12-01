@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chainz_core::names;
-use chainz_core::route::Route;
+use chainz_core::route::{GatewayTarget, Route};
 use chainz_core::runtime::Runtime;
 use chainz_core::{StorePaths, StoreStamp};
 use chainz_rpc::health;
@@ -303,8 +303,7 @@ impl Shared {
                 chain.info.id,
                 &active.info.name,
                 active.info.websocket,
-                false,
-                false,
+                GatewayTarget::Chain,
             )
         });
         if let Some(route) = gateway {
