@@ -4,7 +4,6 @@
 
 use crate::cli::{UpdateArgs, usage_error};
 use crate::load::open;
-use crate::probe::check;
 use crate::prompt::{Ask, Esc, SecretInput, StdinTrim, Tty};
 use crate::select::pick_chain;
 use crate::{ui, view};
@@ -50,7 +49,7 @@ pub fn update(args: &UpdateArgs) -> Result<i32> {
         return Ok(0);
     }
     if !args.no_check {
-        check_new_urls(&chainz, &name, &edit)?;
+        super::check_added(&chainz, &name, chainz.config().chain(&name)?, &edit, None)?;
     }
     let report = chainz.transact(|tx| tx.edit_chain(&name, &edit))?;
     print_report(&report);
@@ -98,19 +97,6 @@ fn build_edit(args: &UpdateArgs, headers: Vec<(String, String)>) -> ChainEdit {
         add_aliases: args.aliases.clone(),
         remove_aliases: args.rm_aliases.clone(),
     }
-}
-
-/// Every endpoint the edit adds (a `--rpc` URL, `--add-rpc`) must answer
-/// with the chain's ID (with the headers the edit gives it); websockets
-/// are not checked.
-fn check_new_urls(chainz: &chainz_core::Chainz, name: &str, edit: &ChainEdit) -> Result<()> {
-    let chain = &chainz.config().chains[name];
-    for (ep, endpoint, _) in edit.added_endpoints(name, chain, &chainz.secrets()?.vars)? {
-        if !endpoint.is_websocket() {
-            check(chainz, name, chain.id, &ep, &endpoint)?;
-        }
-    }
-    Ok(())
 }
 
 fn print_report(report: &EditReport) {

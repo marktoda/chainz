@@ -6,8 +6,7 @@ use crate::prompt::{Ask, Tty};
 use crate::ui;
 use anyhow::Result;
 use chainz_core::Chainz;
-use chainz_core::model::Endpoint;
-use chainz_core::tx::EndpointRole;
+use chainz_core::tx::ChainEdit;
 use chainz_rpc::chainlist;
 
 /// `doctor CHAIN --discover`: the public chainlist endpoints `chain`
@@ -55,22 +54,19 @@ pub fn run(chainz: &mut Chainz, chain: &str, refresh: bool, yes: bool) -> Result
         println!("Nothing added");
         return Ok(());
     }
-    let (added, moved) = chainz.transact(|tx| {
-        let (mut added, mut moved) = (Vec::new(), Vec::new());
-        for p in &picked {
-            let url = &probed[order[*p]].0;
-            let endpoint = Endpoint::new(url.as_str());
-            let (ep, m) = tx.add_endpoint_url(chain, None, &endpoint, EndpointRole::Spare)?;
-            added.push(ep);
-            moved.extend(m);
-        }
-        Ok((added, moved))
-    })?;
+    let edit = ChainEdit {
+        add_rpcs: picked
+            .iter()
+            .map(|p| (None, probed[order[*p]].0.clone()))
+            .collect(),
+        ..ChainEdit::default()
+    };
+    let report = chainz.transact(|tx| tx.edit_chain(chain, &edit))?;
     println!(
         "Added {} to '{chain}': {}",
-        chainz_core::fmt::count(added.len(), "endpoint"),
-        added.join(", ")
+        chainz_core::fmt::count(report.added_endpoints.len(), "endpoint"),
+        report.added_endpoints.join(", ")
     );
-    ui::report_moved(&moved);
+    ui::report_moved(&report.moved);
     Ok(())
 }

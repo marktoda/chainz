@@ -14,7 +14,7 @@ use chainz_core::Chainz;
 use chainz_core::model::{Chain, Endpoint};
 use chainz_core::names;
 use chainz_core::resolve::{self, Policy};
-use chainz_core::tx::{Attach, EndpointRole};
+use chainz_core::tx::{Attach, ChainEdit, EndpointRole};
 use chainz_rpc::ProbeResult;
 use chainz_rpc::chainlist::{self, ChainlistEntry, ChainlistError, Registry};
 
@@ -227,7 +227,8 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
         .config()
         .check_new_chain(&short, id, args.signer.as_deref())?;
 
-    // The URLs, active first; a URL listed twice is added once.
+    // The URLs, active first; a URL listed twice is added once. The
+    // active one is checked unless it answered the ranking probe.
     let mut urls: Vec<String> = Vec::new();
     let vars = &chainz.secrets()?.vars;
     let push = |urls: &mut Vec<String>, url: &str| {
@@ -235,7 +236,7 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
             urls.push(url.to_string());
         }
     };
-    match &found {
+    let check_active = match &found {
         Found::Listed(entry) if args.urls.is_empty() => {
             // Websockets are added too, but not probed.
             let http = chainlist::public_http_rpcs(entry);
@@ -251,30 +252,35 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
                 );
                 probe_urls(id, &http)
             };
-            match choose_active(&probed, &entry.name, ask)? {
-                Active::Listed(url) => push(&mut urls, url),
+            let entered = match choose_active(&probed, &entry.name, ask)? {
+                Active::Listed(url) => {
+                    push(&mut urls, url);
+                    false
+                }
                 Active::Entered(url) => {
                     Endpoint::check_url(&url)?;
-                    if !args.no_check {
-                        check_active(chainz, &short, id, &url)?;
-                    }
                     push(&mut urls, &url);
+                    true
                 }
-            }
+            };
             for url in &chainlist::public_rpcs(entry) {
                 push(&mut urls, url);
             }
+            entered
         }
         _ => {
             for url in &args.urls {
                 Endpoint::check_url(url)?;
                 push(&mut urls, url);
             }
-            if !args.no_check {
-                check_active(chainz, &short, id, &urls[0])?;
-            }
+            true
         }
-    }
+    };
+    let endpoints = ChainEdit {
+        rpc: Some(urls[0].clone()),
+        add_rpcs: urls[1..].iter().map(|url| (None, url.clone())).collect(),
+        ..ChainEdit::default()
+    };
 
     let aliases: Vec<String> = found
         .entry()
@@ -290,35 +296,26 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
     } else {
         Attach::Defaults
     };
-    let count = urls.len();
-    let (active, moved, attached) = chainz.transact(|tx| {
-        let new = Chain {
-            id,
-            aliases,
-            signer: args.signer.clone(),
-            explorer: None,
-            rpc: String::new(),
-            failover: vec![],
-            rpcs: Default::default(),
-        };
+    let new = Chain {
+        id,
+        aliases,
+        signer: args.signer.clone(),
+        explorer: None,
+        rpc: String::new(),
+        failover: vec![],
+        rpcs: Default::default(),
+    };
+    if check_active && !args.no_check {
+        check_added(chainz, &short, &new, &endpoints, Some(EndpointRole::Active))?;
+    }
+    let (report, attached) = chainz.transact(|tx| {
         let attached = tx.insert_chain(&short, &new, attach)?;
-        let (mut active, mut moved) = (String::new(), Vec::new());
-        for (i, url) in urls.iter().enumerate() {
-            let role = match i {
-                0 => EndpointRole::Active,
-                _ => EndpointRole::Spare,
-            };
-            let (ep, m) = tx.add_endpoint_url(&short, None, &Endpoint::new(url.as_str()), role)?;
-            if i == 0 {
-                active = ep;
-            }
-            moved.extend(m);
-        }
-        Ok((active, moved, attached))
+        Ok((tx.edit_chain(&short, &endpoints)?, attached))
     })?;
     println!(
-        "Added chain '{short}' ({id}) with {}; active: {active}",
-        chainz_core::fmt::count(count, "endpoint")
+        "Added chain '{short}' ({id}) with {}; active: {}",
+        chainz_core::fmt::count(report.added_endpoints.len(), "endpoint"),
+        report.added_endpoints[0]
     );
     if let Some(signer) = &attached.signer {
         println!("  signer: {signer} (the only signer; --no-signer to skip)");
@@ -329,27 +326,32 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
     if let Some(gap) = &attached.explorer_skipped {
         println!("  explorer: none ({gap})");
     }
-    ui::report_moved(&moved);
+    ui::report_moved(&report.moved);
     if let Some(why) = &attached.signer_skipped {
         ui::warn_signerless(std::slice::from_ref(&short), why);
     }
     Ok(0)
 }
 
-/// Check that `url`, the new chain's active endpoint, answers with chain
-/// ID `id` (a websocket is not checked).
-fn check_active(chainz: &Chainz, short: &str, id: u64, url: &str) -> Result<()> {
-    let endpoint = Endpoint::new(url);
-    if endpoint.is_websocket() {
-        return Ok(());
+/// Check that each endpoint `edit` adds to chain `name` (`chain`, which
+/// need not be configured yet) answers with the chain's ID: every one, or
+/// only those in `role`. A websocket is not checked. The endpoints are
+/// [`ChainEdit::added_endpoints`], the ones the edit then writes.
+fn check_added(
+    chainz: &Chainz,
+    name: &str,
+    chain: &Chain,
+    edit: &ChainEdit,
+    role: Option<EndpointRole>,
+) -> Result<()> {
+    let added = edit.added_endpoints(name, chain, &chainz.secrets()?.vars)?;
+    for (ep, endpoint, _) in added
+        .iter()
+        .filter(|(_, e, r)| role.is_none_or(|role| *r == role) && !e.is_websocket())
+    {
+        check(chainz, name, chain.id, ep, endpoint)?;
     }
-    check(
-        chainz,
-        short,
-        id,
-        &names::endpoint_name_for_url(url),
-        &endpoint,
-    )
+    Ok(())
 }
 
 /// The new chain's active RPC: one of the probed public URLs, or one the

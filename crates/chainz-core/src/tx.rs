@@ -339,7 +339,7 @@ impl Tx {
     /// has, by [`Endpoint::same_url`] over `secrets.toml`'s variables), and
     /// literal secrets in the URL and headers move into variables. Returns
     /// the endpoint's name and what moved.
-    pub fn add_endpoint_url(
+    pub(crate) fn add_endpoint_url(
         &mut self,
         chain: &str,
         name: Option<&str>,
