@@ -47,6 +47,14 @@ pub enum Notice {
     },
 }
 
+impl Notice {
+    /// Whether it warns of something wrong (a permission it could not
+    /// fix), rather than reporting what was done (a migration).
+    pub fn is_warning(&self) -> bool {
+        matches!(self, Notice::Permissions(_))
+    }
+}
+
 impl fmt::Display for Notice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

@@ -147,10 +147,11 @@ fn reveal_controls_url_redaction() {
 fn the_live_view_needs_a_terminal_and_json_needs_once() {
     let sandbox = Sandbox::new();
     sandbox.seed(&[("eth", 1)]);
-    // Under the test harness stdout is a pipe: refuse, and say what to use.
+    // Under the test harness stdout is a pipe: refuse with a usage error,
+    // and say what to use.
     top(&sandbox, &[])
         .assert()
-        .code(1)
+        .code(2)
         .stderr(predicates::str::contains("needs a terminal"))
         .stderr(predicates::str::contains("chainz top --once --json"));
     // clap refuses `--json` without `--once` (a usage error).

@@ -44,9 +44,7 @@ mod term;
 pub(crate) mod ui;
 pub(crate) mod view;
 
-use std::io::IsTerminal;
-
-use anyhow::{Result, bail};
+use anyhow::Result;
 use chainz_core::Chainz;
 use chainz_core::runtime::Runtime;
 use chainz_rpc::HealthStore;
@@ -80,15 +78,12 @@ pub enum Mode {
 
 /// Entry point for `chainz top`, with the persisted health history
 /// (`store`) the dashboard shows and extends. Returns the process exit
-/// code.
+/// code. The live dashboard needs stdin and stdout on a terminal; `chainz`
+/// may hand it no notice sink, since the dashboard shows the notices of
+/// its own writes in its footer (they would print over the screen).
 pub fn run(chainz: Chainz, runtime: Runtime, store: HealthStore, options: Options) -> Result<i32> {
     match options.mode {
         Mode::Once { json, warn } => once::run(&chainz, runtime, store, options.reveal, json, warn),
-        Mode::Live { shell } => {
-            if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
-                bail!("`chainz top` needs a terminal; in a script use `chainz top --once --json`");
-            }
-            term::run(chainz, runtime, store, options.reveal, shell)
-        }
+        Mode::Live { shell } => term::run(chainz, runtime, store, options.reveal, shell),
     }
 }

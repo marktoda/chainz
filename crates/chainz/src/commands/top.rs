@@ -1,11 +1,12 @@
 //! `chainz top`: the live dashboard (`chainz-tui`).
 
 use crate::cli::TopArgs;
-use crate::load::open;
+use crate::load::{open, open_queued};
 use crate::ui;
 use anyhow::Result;
 use chainz_core::runtime::Runtime;
 use chainz_tui::{Mode, Options};
+use std::io::IsTerminal;
 
 /// `e` in the dashboard: `chainz exec <chain>` (a subshell), as the user
 /// would run it.
@@ -30,7 +31,13 @@ fn exited(status: std::process::ExitStatus) -> std::io::Result<()> {
 
 /// `top [--once [--json]] [--reveal]`.
 pub fn run(args: &TopArgs) -> Result<i32> {
-    let chainz = open()?;
+    if !args.once && !(std::io::stdout().is_terminal() && std::io::stdin().is_terminal()) {
+        return Err(crate::cli::usage_error(
+            &["top"],
+            "`chainz top` needs a terminal; in a script use `chainz top --once --json`",
+        ));
+    }
+    let chainz = if args.once { open()? } else { open_queued()? };
     let runtime = Runtime::resolve()?;
     let mode = if args.once {
         Mode::Once {

@@ -286,7 +286,7 @@ impl Dashboard {
         if notices.is_empty() {
             return;
         }
-        let warning = notices.iter().any(|n| matches!(n, Notice::Permissions(_)));
+        let warning = notices.iter().any(Notice::is_warning);
         let text: Vec<String> = notices
             .iter()
             .map(|n| n.to_string().lines().collect::<Vec<_>>().join(" "))
