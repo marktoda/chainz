@@ -72,7 +72,6 @@ fn theme() -> ColorfulTheme {
     }
 }
 
-/// Yes or no.
 fn confirm(message: &str, default: bool) -> Result<bool> {
     terminal_prompt(
         Confirm::with_theme(&theme())
@@ -213,7 +212,6 @@ pub trait Ask {
     fn text(&mut self, message: &str, default: Option<&str>) -> Result<String>;
     /// A hidden line (a key).
     fn secret(&mut self, message: &str) -> Result<Zeroizing<String>>;
-    /// Yes or no.
     fn confirm(&mut self, message: &str, default: bool) -> Result<bool>;
 }
 
@@ -281,7 +279,6 @@ impl Ask for Tty {
 /// ([`pick_or_url`]).
 #[derive(Debug, PartialEq, Eq)]
 pub enum UrlPick {
-    /// One of the items.
     Item(usize),
     /// A URL the user typed, trimmed (empty when they typed nothing).
     Url(String),

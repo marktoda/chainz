@@ -33,9 +33,7 @@ pub struct TokenGrant {
 /// Who and what to fund.
 #[derive(Debug, Clone)]
 pub struct FundPlan {
-    /// Signer name.
     pub signer: String,
-    /// Its cached address.
     pub address: Address,
     /// Native token symbol, for display.
     pub native_symbol: &'static str,
@@ -43,7 +41,6 @@ pub struct FundPlan {
     pub tokens: Vec<TokenGrant>,
 }
 
-/// What happened.
 #[derive(Debug, Default)]
 pub struct FundReport {
     /// `"1000 ETH"`, `"10000 USDC"`, …

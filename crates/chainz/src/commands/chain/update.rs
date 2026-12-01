@@ -14,7 +14,6 @@ use chainz_core::secrets::Vars;
 use chainz_core::tx::{ChainEdit, EditReport};
 use zeroize::Zeroizing;
 
-/// `update`.
 pub fn update(args: &UpdateArgs, ask: &mut dyn Ask) -> Result<i32> {
     let command: &[&str] = &["update"];
     let mut chainz = open()?;
@@ -454,7 +453,7 @@ path = "/o"
     }
 
     /// The picker defaults are the current values: Enter in each changes
-    /// nothing (it used to start on the first item, so Enter switched).
+    /// nothing.
     #[test]
     fn enter_in_every_picker_keeps_the_current_value() {
         let config = Config::parse(

@@ -29,7 +29,6 @@ fn exited(status: std::process::ExitStatus) -> std::io::Result<()> {
     }
 }
 
-/// `top [--once [--json]] [--reveal]`.
 pub fn run(args: &TopArgs) -> Result<i32> {
     if !args.once && !(std::io::stdout().is_terminal() && std::io::stdin().is_terminal()) {
         return Err(crate::cli::usage_error(

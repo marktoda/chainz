@@ -113,7 +113,6 @@ impl Spinner {
         self.0.set_message(message);
     }
 
-    /// Erase the line.
     pub fn clear(self) {
         self.0.finish_and_clear();
     }

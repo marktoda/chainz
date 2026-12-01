@@ -30,7 +30,6 @@ pub fn no_command() -> Result<i32> {
     Ok(0)
 }
 
-/// `chainz init`.
 pub fn run(ask: &mut dyn Ask) -> Result<i32> {
     if !ask.is_interactive() {
         print!("{}", view::QUICK_START);

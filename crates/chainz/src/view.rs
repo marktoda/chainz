@@ -154,7 +154,6 @@ pub struct ChainView {
     pub rpc_url: String,
     pub failover: Vec<String>,
     pub signer: Option<String>,
-    /// The signer's cached address.
     pub wallet: Option<chainz_core::Address>,
     /// Where the wallet is on the chain's explorer, when the explorer
     /// has a browser URL: the wallet links there on a terminal.

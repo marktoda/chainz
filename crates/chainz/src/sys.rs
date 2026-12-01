@@ -88,7 +88,6 @@ pub enum Started {
 }
 
 impl Detached {
-    /// The background process's ID.
     pub fn pid(&self) -> u32 {
         self.child.id()
     }

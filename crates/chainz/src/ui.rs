@@ -38,9 +38,7 @@ pub fn is_cancelled(error: &anyhow::Error) -> bool {
 /// An error that exits with a specific code instead of 1.
 #[derive(Debug)]
 pub struct ExitCode {
-    /// The process exit code.
     pub code: i32,
-    /// What went wrong.
     pub message: String,
 }
 

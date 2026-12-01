@@ -45,7 +45,6 @@ impl Sandbox {
         Self { root }
     }
 
-    /// The sandbox's root directory.
     pub fn root(&self) -> &Path {
         self.root.path()
     }

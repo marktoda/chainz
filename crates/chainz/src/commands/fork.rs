@@ -23,7 +23,6 @@ mod ls_stop;
 mod process;
 mod start;
 
-/// `chainz fork …`.
 pub fn run(
     cmd: Option<crate::cli::ForkCommand>,
     args: crate::cli::ForkArgs,
