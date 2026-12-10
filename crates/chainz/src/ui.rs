@@ -421,7 +421,11 @@ pub fn spark(samples: &[Option<u32>], width: usize) -> String {
     let cells = chainz_core::fmt::sparkline(samples, width);
     let unseen = cells.iter().take_while(|c| **c == Spark::Unseen).count();
     let padding: String = cells[..unseen].iter().map(|c| c.glyph()).collect();
-    let mut out = if padding.is_empty() { padding } else { faint(&padding) };
+    let mut out = if padding.is_empty() {
+        padding
+    } else {
+        faint(&padding)
+    };
     for cell in &cells[unseen..] {
         out.push_str(&match *cell {
             Spark::Unseen => faint(&cell.glyph().to_string()),
