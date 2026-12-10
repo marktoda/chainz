@@ -321,12 +321,18 @@ fn update_defines_a_custom_explorer() {
 #[test]
 fn update_sets_and_clears_the_parent() {
     let sb = Sandbox::new();
-    sb.seed(&[("eth", 1), ("vnet", 73571)]);
+    sb.seed(&[("eth", 1), ("vnet", 73571), ("own", 5)]);
     let out = sb.ok(&["update", "vnet", "--parent", "eth"]);
     assert!(out.contains("parent: none → eth"), "{out}");
-    let out = sb.run(&["update", "eth", "--parent", "vnet"]);
+    let out = sb.run(&["update", "own", "--parent", "vnet"]);
     assert!(
         stderr(&out).contains("'vnet' is a fork itself"),
+        "{}",
+        stderr(&out)
+    );
+    let out = sb.run(&["update", "eth", "--parent", "own"]);
+    assert!(
+        stderr(&out).contains("chain 'eth' is the parent of vnet, so it cannot be a fork itself"),
         "{}",
         stderr(&out)
     );

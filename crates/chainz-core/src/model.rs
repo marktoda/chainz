@@ -731,10 +731,18 @@ impl Config {
     }
 
     /// Why chain `name` cannot be a fork of `parent`, if it cannot: the
-    /// parent is missing, is `name` itself, or is a fork too.
+    /// parent is missing, is `name` itself, or is a fork too; or `name`
+    /// has forks of its own (forks are one level deep).
     pub(crate) fn check_parent(&self, name: &str, parent: &str) -> anyhow::Result<()> {
         if parent == name {
             anyhow::bail!("chain '{name}' cannot be its own parent");
+        }
+        let forks = self.forks_of(name);
+        if !forks.is_empty() {
+            anyhow::bail!(
+                "chain '{name}' is the parent of {}, so it cannot be a fork itself",
+                forks.join(", ")
+            );
         }
         let chain = self.chain(parent)?;
         if chain.parent.is_some() {

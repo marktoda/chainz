@@ -171,9 +171,9 @@ pub struct Shared {
     health: HealthSink,
     gateway: GatewayWatch,
     multicall: MulticallCache,
-    /// Chain ID → what its head poller learned, so a restarted poller
+    /// Chain name → what its head poller learned, so a restarted poller
     /// keeps it.
-    clocks: Mutex<HashMap<u64, heads::Learned>>,
+    clocks: Mutex<HashMap<String, heads::Learned>>,
     /// No key for a while: head pollers slow to the ceiling and probe
     /// rounds are skipped.
     idle: AtomicBool,
