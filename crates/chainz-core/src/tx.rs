@@ -221,7 +221,15 @@ impl Tx {
     /// Remove a chain, its default status, and its per-chain label entries.
     /// Returns what went with it, for the caller to confirm and report.
     pub fn remove_chain(&mut self, name: &str) -> Result<RemovedChain> {
-        let endpoints = self.config()?.chains.get(name).map_or(0, |c| c.rpcs.len());
+        let config = self.config()?;
+        let forks = config.forks_of(name);
+        if !forks.is_empty() {
+            bail!(
+                "chain '{name}' is the parent of {}; remove those first, or detach them with `chainz update CHAIN --no-parent`",
+                forks.join(", ")
+            );
+        }
+        let endpoints = config.chains.get(name).map_or(0, |c| c.rpcs.len());
         let doc = &mut self.config;
         let removed = doc
             .get_mut("chains")
@@ -277,6 +285,18 @@ impl Tx {
                         .map_err(|_| anyhow!("label '{label}' already has an entry for '{new}'"))?;
                 }
             }
+        }
+        let forks: Vec<String> = self
+            .config()?
+            .forks_of(old)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        for fork in forks {
+            self.update_chain(&fork, |chain| {
+                chain.parent = Some(new.to_string());
+                Ok(())
+            })?;
         }
         self.update_chain(new, |chain| {
             chain.aliases.retain(|a| !a.eq_ignore_ascii_case(new));

@@ -37,6 +37,16 @@ pub struct ChainEdit {
     /// `--explorer NAME` or `--no-explorer`. `etherscan` creates the
     /// built-in [`Explorer::etherscan`] when it is not configured.
     pub explorer: Option<Option<String>>,
+    /// `--explorer-api URL`: the verifier API of the chain's explorer
+    /// (after `explorer` applies). Defines the explorer when it is not
+    /// configured, else replaces its `api`.
+    pub explorer_api: Option<String>,
+    /// `--explorer-url URL`: the explorer's browser URL, for links. Like
+    /// `explorer_api`, it needs an explorer to go on.
+    pub explorer_url: Option<String>,
+    /// `--parent NAME` (`Some(Some)`) or `--no-parent` (`Some(None)`): the
+    /// chain this one is a fork of.
+    pub parent: Option<Option<String>>,
     /// `--api-key`: the key for the chain's explorer (after `explorer`
     /// applies), stored (trimmed) in `secrets.toml` and shared by every
     /// chain using that explorer.
@@ -314,7 +324,12 @@ impl Tx {
     /// what `attach` asks for where `chain` names nothing.
     pub fn insert_chain(&mut self, name: &str, chain: &Chain, attach: Attach) -> Result<Attached> {
         let config = self.config()?;
-        config.check_new_chain(name, chain.id, chain.signer.as_deref())?;
+        config.check_new_chain(
+            name,
+            chain.id,
+            chain.parent.as_deref(),
+            chain.signer.as_deref(),
+        )?;
         let mut chain = chain.clone();
         let mut attached = Attached::default();
         if attach == Attach::Defaults && chain.signer.is_none() {
@@ -334,8 +349,10 @@ impl Tx {
                 }
             }
         }
+        // A fork's contracts are not on its parent's explorer.
         if attach != Attach::Nothing
             && chain.explorer.is_none()
+            && chain.parent.is_none()
             && config.explorers.contains_key(Explorer::ETHERSCAN)
         {
             match Explorer::etherscan_gap(chain.id) {
@@ -419,6 +436,16 @@ impl Tx {
 
         let key_line = self.edit_explorer(name, edit, &mut report)?;
 
+        if let Some(parent) = &edit.parent {
+            if let Some(parent) = parent {
+                config.check_parent(name, parent)?;
+            }
+            self.update_chain(name, |c| {
+                c.parent = parent.clone();
+                Ok(())
+            })?;
+        }
+
         if let Some(signer) = &edit.signer {
             if let Some(signer) = signer {
                 config.check_signer(signer)?;
@@ -442,8 +469,11 @@ impl Tx {
         }
 
         let after = self.config()?.chains[name].clone();
-        report.changes = Chain::changes(&chain, &after);
-        report.changes.extend(key_line);
+        // Explorer redefinitions were reported as they applied.
+        let mut changes = Chain::changes(&chain, &after);
+        changes.append(&mut report.changes);
+        changes.extend(key_line);
+        report.changes = changes;
         if let Some(new) = &edit.name
             && new != name
         {
@@ -542,18 +572,38 @@ impl Tx {
         edit: &ChainEdit,
         report: &mut EditReport,
     ) -> Result<Option<String>> {
+        let defines = edit.explorer_api.is_some() || edit.explorer_url.is_some();
+        if defines && edit.explorer == Some(None) {
+            bail!("--explorer-api and --explorer-url need an explorer; drop --no-explorer");
+        }
         if let Some(explorer) = &edit.explorer {
             if let Some(explorer) = explorer
                 && !self.config()?.explorers.contains_key(explorer)
             {
-                if explorer != Explorer::ETHERSCAN {
-                    bail!(
-                        "explorer '{explorer}' not found; `{}` is built in, others go in [explorers.NAME] (`chainz edit`)",
+                match &edit.explorer_api {
+                    Some(api) => {
+                        let new = Explorer {
+                            api: check_explorer_url(api, "--explorer-api")?,
+                            key: None,
+                            url: edit
+                                .explorer_url
+                                .as_deref()
+                                .map(|url| check_explorer_url(url, "--explorer-url"))
+                                .transpose()?,
+                        };
+                        self.set_explorer(explorer, &new)?;
+                    }
+                    None if explorer == Explorer::ETHERSCAN => {
+                        self.set_explorer(Explorer::ETHERSCAN, &Explorer::etherscan())?;
+                    }
+                    None => bail!(
+                        "explorer '{explorer}' not found; define it with --explorer-api URL (`{}` is built in)",
                         Explorer::ETHERSCAN
-                    );
+                    ),
                 }
-                self.set_explorer(Explorer::ETHERSCAN, &Explorer::etherscan())?;
-                report.created_explorer = Some(Explorer::ETHERSCAN.to_string());
+                report.created_explorer = Some(explorer.clone());
+            } else if defines && let Some(explorer) = explorer {
+                self.redefine_explorer(explorer, edit, report)?;
             }
             if explorer.as_deref() == Some(Explorer::ETHERSCAN)
                 && let Some(gap) = Explorer::etherscan_gap(self.config()?.chains[name].id)
@@ -566,6 +616,14 @@ impl Tx {
                 c.explorer = explorer.clone();
                 Ok(())
             })?;
+        } else if defines {
+            let explorer = self.config()?.chains[name]
+                .explorer
+                .clone()
+                .ok_or_else(|| {
+                    anyhow!("chain '{name}' has no explorer to define; pass --explorer NAME")
+                })?;
+            self.redefine_explorer(&explorer, edit, report)?;
         }
         let Some(key) = &edit.api_key else {
             return Ok(None);
@@ -606,4 +664,53 @@ impl Tx {
             )),
         })
     }
+
+    /// `--explorer-api` and `--explorer-url` on configured explorer
+    /// `name`: replace its API and browser URLs, one change line each.
+    fn redefine_explorer(
+        &mut self,
+        name: &str,
+        edit: &ChainEdit,
+        report: &mut EditReport,
+    ) -> Result<()> {
+        let mut explorer = self.config()?.explorer(name)?.clone();
+        let mut changed = false;
+        if let Some(api) = &edit.explorer_api {
+            let api = check_explorer_url(api, "--explorer-api")?;
+            if explorer.api != api {
+                explorer.api = api;
+                report
+                    .changes
+                    .push(format!("explorer '{name}': API URL changed"));
+                changed = true;
+            }
+        }
+        if let Some(url) = &edit.explorer_url {
+            let url = check_explorer_url(url, "--explorer-url")?;
+            if explorer.url.as_deref() != Some(url.as_str()) {
+                explorer.url = Some(url);
+                report
+                    .changes
+                    .push(format!("explorer '{name}': browser URL changed"));
+                changed = true;
+            }
+        }
+        if changed {
+            self.set_explorer(name, &explorer)?;
+        }
+        Ok(())
+    }
+}
+
+/// An explorer URL given as `flag`, trimmed: an `http(s)://` URL with a
+/// host (`${NAME}` templates allowed). Never echoes the URL.
+fn check_explorer_url(url: &str, flag: &str) -> Result<String> {
+    let url = url.trim();
+    Explorer::check_api_text(url).map_err(|e| anyhow!("{flag}: {e}"))?;
+    let parsed = url::Url::parse(&crate::template::blanked(url))
+        .map_err(|e| anyhow!("{flag} is not a valid URL ({e})"))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() {
+        bail!("{flag} must be an http(s):// URL with a host");
+    }
+    Ok(url.to_string())
 }

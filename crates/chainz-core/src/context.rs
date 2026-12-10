@@ -96,6 +96,12 @@ struct ChainFacts {
     /// The chain ID `@label`s resolve on: the configured chain's, also for
     /// a fork (see [`ChainRef::label_chain`]).
     labels_on: u64,
+    /// For a configured fork ([`Chain::parent`]) with its own ID: the
+    /// parent's ID, where `@label`s not found on `labels_on` resolve.
+    labels_fallback: Option<u64>,
+    /// A configured fork running with its parent's ID: its signatures
+    /// replay on the parent, as a live fork's do.
+    replays_on: Option<String>,
     /// The fork, when the chain is a live fork.
     fork: Option<ForkRecord>,
 }
@@ -103,11 +109,16 @@ struct ChainFacts {
 impl ChainFacts {
     fn of<'c>(config: &'c Config, target: &ChainRef) -> Result<(Self, &'c Chain)> {
         let (configured, chain) = target.configured(config)?;
+        let parent = config.parent_of(configured);
         let facts = ChainFacts {
             name: target.name().to_string(),
             configured: configured.to_string(),
             chain_id: target.chain_id(chain),
             labels_on: chain.id,
+            labels_fallback: parent.map(|(_, p)| p.id).filter(|&id| id != chain.id),
+            replays_on: parent
+                .filter(|_| config.shares_parent_id(configured))
+                .map(|(name, _)| name.to_string()),
             fork: match target {
                 ChainRef::Fork(fork) => Some(fork.clone()),
                 ChainRef::Configured(_) => None,
@@ -293,6 +304,13 @@ pub fn build(
         if facts.fork.is_some() {
             bail!(
                 "--expose-key is refused on a fork: a fork shares the real chain ID, so its signatures replay on the real chain. Use `cast send --unlocked` (anvil impersonates ETH_FROM)"
+            );
+        }
+        if let Some(parent) = &facts.replays_on {
+            bail!(
+                "--expose-key is refused on '{}': it shares chain ID {} with '{parent}', so its signatures replay there. Send with `cast send --unlocked` if the node impersonates ETH_FROM, or give the fork its own chain ID",
+                facts.name,
+                facts.chain_id
             );
         }
         if signer.is_none() {
@@ -568,6 +586,10 @@ impl<'s> Scope<'s> {
         self.facts().labels_on
     }
 
+    fn labels_fallback(self) -> Option<u64> {
+        self.facts().labels_fallback
+    }
+
     fn signer(self) -> Option<&'s SignerContext> {
         match self {
             Scope::Own(ctx) => ctx.signer.as_ref(),
@@ -784,7 +806,16 @@ impl<'a> Expander<'a> {
 
     fn label_value(&self, scope: Scope<'_>, name: &str) -> Result<ExpandedArg> {
         let (chain, chain_id) = (scope.chain(), scope.labels_on());
-        match self.labels().resolve(name, chain_id) {
+        let resolved = match (
+            self.labels().resolve(name, chain_id),
+            scope.labels_fallback(),
+        ) {
+            (Err(LabelError::NotOnChain { .. }), Some(parent)) => {
+                self.labels().resolve(name, parent)
+            }
+            (resolved, _) => resolved,
+        };
+        match resolved {
             Ok(label) => Ok(ExpandedArg::public(label.address.to_string())),
             Err(LabelError::NotOnChain { name, .. }) => {
                 bail!("@{name} has no address on chain '{chain}' ({chain_id})")

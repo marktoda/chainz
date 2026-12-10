@@ -250,3 +250,93 @@ fn update_off_a_tty_needs_a_chain_and_flags() {
             .stderr(predicate::str::contains("from stdin").not());
     }
 }
+
+/// `--explorer NAME --explorer-api URL` defines an explorer the CLI
+/// doesn't know (a Tenderly verifier, say); on a configured explorer the
+/// URL flags replace its URLs.
+#[test]
+fn update_defines_a_custom_explorer() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1)]);
+    let out = sb.run(&["update", "eth", "--explorer", "vnet"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("define it with --explorer-api URL"),
+        "{}",
+        stderr(&out)
+    );
+    let out = sb.ok(&[
+        "update",
+        "eth",
+        "--explorer",
+        "vnet",
+        "--explorer-api",
+        "https://vnet.example/abc/verify/etherscan",
+        "--explorer-url",
+        "https://dash.example/abc",
+    ]);
+    assert!(out.contains("created [explorers.vnet]"), "{out}");
+    let config = sb.config();
+    assert!(config.contains("[explorers.vnet]"), "{config}");
+    assert!(
+        config.contains("api = \"https://vnet.example/abc/verify/etherscan\""),
+        "{config}"
+    );
+    assert!(
+        config.contains("url = \"https://dash.example/abc\""),
+        "{config}"
+    );
+    let out = sb.ok(&["exec", "eth", "--", "printenv", "VERIFIER_URL"]);
+    assert_eq!(out.trim(), "https://vnet.example/abc/verify/etherscan");
+
+    let out = sb.ok(&[
+        "update",
+        "eth",
+        "--explorer-api",
+        "https://vnet.example/def/verify/etherscan",
+    ]);
+    assert!(out.contains("explorer 'vnet': API URL changed"), "{out}");
+    let out = sb.ok(&[
+        "update",
+        "eth",
+        "--explorer-api",
+        "https://vnet.example/def/verify/etherscan",
+    ]);
+    assert!(out.contains("No changes"), "{out}");
+
+    let out = sb.run(&[
+        "update",
+        "eth",
+        "--explorer-api",
+        "ftp://x",
+        "--no-explorer",
+    ]);
+    assert!(!out.status.success());
+    let out = sb.run(&["update", "eth", "--explorer-url", "not a url"]);
+    assert!(!out.status.success());
+}
+
+/// `--parent` and `--no-parent`: a chain that shares an ID becomes a
+/// fork, and one can only be detached once its ID is its own.
+#[test]
+fn update_sets_and_clears_the_parent() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1), ("vnet", 73571)]);
+    let out = sb.ok(&["update", "vnet", "--parent", "eth"]);
+    assert!(out.contains("parent: none → eth"), "{out}");
+    let out = sb.run(&["update", "eth", "--parent", "vnet"]);
+    assert!(
+        stderr(&out).contains("'vnet' is a fork itself"),
+        "{}",
+        stderr(&out)
+    );
+    let out = sb.run(&["update", "eth", "--parent", "eth"]);
+    assert!(
+        stderr(&out).contains("cannot be its own parent"),
+        "{}",
+        stderr(&out)
+    );
+    let out = sb.ok(&["update", "vnet", "--no-parent"]);
+    assert!(out.contains("parent: eth → none"), "{out}");
+    assert!(!sb.config().contains("parent"));
+}

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Custom forks as chains: `add --parent eth --name vnet --url URL` adds a
+  Tenderly virtual testnet (or any remote fork) as a chain of its own. It
+  may share its parent's chain ID, which still names the parent; it gets
+  the parent's `@labels` after its own, and `--expose-key` is refused
+  while it shares the ID. `update --parent`/`--no-parent` change it, and
+  `rm` refuses a parent while forks name it.
+- `update --explorer NAME --explorer-api URL [--explorer-url URL]`
+  defines an explorer that isn't Etherscan (a Tenderly verifier, a
+  Blockscout) without `chainz edit`; on a chain's configured explorer the
+  URL flags replace its URLs.
 - `add`'s RPC picker ends with "Enter a URL…", so a chain from chainlist
   can start on your own RPC (an API-key URL, say), checked like `--url`;
   the public RPCs are added as spares. When chainlist lists no public RPC

@@ -135,6 +135,31 @@ chainz update eth --name ethereum --alias main
 chainz edit eth                                     # the chain's table in $EDITOR
 ```
 
+### Custom chains and remote forks
+
+Any chain can be added by hand with its ID, a name and a URL:
+`chainz add 4242 --name devnet --url http://10.0.0.5:8545`. A fork that
+lives somewhere else (a Tenderly virtual testnet, an anvil on another
+machine) names the chain it forks with `--parent`:
+
+```bash
+chainz add --parent eth --name vnet --url https://virtual.mainnet.rpc.tenderly.co/<id>
+chainz update vnet --explorer vnet --explorer-api https://virtual.mainnet.rpc.tenderly.co/<id>/verify/etherscan \
+  --explorer-url https://dashboard.tenderly.co/explorer/vnet/<id>
+printf %s "$TENDERLY_ACCESS_KEY" | chainz update vnet --api-key-stdin
+chainz exec vnet -- forge script Deploy --broadcast --verify --verifier-url @explorer --etherscan-api-key @explorer_key
+```
+
+- With no chain ID given, the fork runs as its parent's ID (`add 73571
+  --parent eth …` for a fork with its own). The endpoint's ID is checked.
+- A fork sharing its parent's ID is reached by name only: `exec 1` is
+  always `eth`. Its signatures would replay on `eth`, so `--expose-key` is
+  refused there, and so is a label on it (it would apply on `eth` too).
+- `@usdc` and your other labels resolve on the fork's own ID first, then
+  on its parent's.
+- A fork gets no default explorer; `--explorer-api` defines one (one per
+  virtual testnet, since each has its own verifier URL).
+
 `doctor` checks files, config, credentials, signers and every chain's
 active endpoint, and exits 1 while a problem is left. Given a chain, it
 probes, ranks and tags all of that chain's endpoints.
@@ -275,6 +300,13 @@ failover = ["llama"]
 infura = "https://mainnet.infura.io/v3/${INFURA_KEY}"
 gw = { url = "https://gw.example.org/rpc/1", headers = { x-secret = "${GW_SECRET}" } }
 llama = "https://eth.llamarpc.com"
+
+[chains.vnet]                           # a Tenderly virtual testnet of eth
+id = 1
+parent = "eth"
+rpc = "tenderly"
+[chains.vnet.rpcs]
+tenderly = "https://virtual.mainnet.rpc.tenderly.co/${VNET_ID}"
 
 [signers.default]
 backend = "keyring"

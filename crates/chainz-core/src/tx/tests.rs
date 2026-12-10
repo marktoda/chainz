@@ -46,6 +46,7 @@ fn insert_rename_remove_chain() {
     let base = Chain {
         id: 8453,
         aliases: vec!["Base".into()],
+        parent: None,
         signer: None,
         explorer: None,
         rpc: "gw".into(),
@@ -584,6 +585,7 @@ fn defaults_attach_the_only_signer_and_the_builtin_explorer() {
     let base = Chain {
         id: 8453,
         aliases: vec![],
+        parent: None,
         signer: None,
         explorer: None,
         rpc: "a".into(),
@@ -618,6 +620,7 @@ fn the_builtin_explorer_attaches_only_where_etherscan_covers_the_chain() {
     let local = Chain {
         id: 31337,
         aliases: vec![],
+        parent: None,
         signer: None,
         explorer: None,
         rpc: "a".into(),
@@ -681,6 +684,7 @@ fn several_signers_attach_none_and_say_why() {
     let base = Chain {
         id: 8453,
         aliases: vec![],
+        parent: None,
         signer: None,
         explorer: None,
         rpc: "a".into(),

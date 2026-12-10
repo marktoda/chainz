@@ -512,7 +512,8 @@ pub struct ForkStopArgs {
 #[derive(Debug, Default, Args)]
 pub struct AddArgs {
     /// Chain ID or chainlist name (picker if omitted on a TTY); with
-    /// --url, a chain ID or built-in short name (no chainlist lookup)
+    /// --url, a chain ID or built-in short name (no chainlist lookup);
+    /// with --parent, the parent's ID when omitted
     pub chain: Option<String>,
     /// Short name (default: built-in table, else a slug)
     #[arg(long)]
@@ -532,6 +533,11 @@ pub struct AddArgs {
     /// Re-download the chainlist
     #[arg(long)]
     pub refresh: bool,
+    /// The chain this one forks (a Tenderly virtual testnet, a remote
+    /// anvil): it may share that chain's ID, and gets its labels. Needs
+    /// --name and --url
+    #[arg(long, value_name = "CHAIN", requires_all = ["name", "urls"], add = ArgValueCompleter::new(complete::configured_chains))]
+    pub parent: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -604,6 +610,13 @@ pub struct UpdateArgs {
     /// Detach the explorer
     #[arg(long, help_heading = "Signer and explorer")]
     pub no_explorer: bool,
+    /// The explorer's verifier API URL: defines --explorer NAME when it is
+    /// new, else changes the chain's explorer
+    #[arg(long, value_name = "URL", help_heading = "Signer and explorer")]
+    pub explorer_api: Option<String>,
+    /// The explorer's browser URL, for address links
+    #[arg(long, value_name = "URL", help_heading = "Signer and explorer")]
+    pub explorer_url: Option<String>,
     /// Read the explorer's API key from stdin (one key per explorer, shared by its chains)
     #[arg(long, conflicts_with = "api_key", help_heading = "Signer and explorer")]
     pub api_key_stdin: bool,
@@ -619,6 +632,13 @@ pub struct UpdateArgs {
     /// Remove an alias (repeatable)
     #[arg(long = "rm-alias", value_name = "ALIAS", help_heading = "Naming")]
     pub rm_aliases: Vec<String>,
+    /// Mark the chain as a fork of CHAIN: it may share that chain's ID, and
+    /// gets its labels
+    #[arg(long, value_name = "CHAIN", conflicts_with = "no_parent", help_heading = "Fork", add = ArgValueCompleter::new(complete::configured_chains))]
+    pub parent: Option<String>,
+    /// Detach the chain from its parent
+    #[arg(long, help_heading = "Fork")]
+    pub no_parent: bool,
 }
 
 /// A `--backend`-style argument taking the config spellings of `choices`.

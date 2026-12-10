@@ -125,8 +125,11 @@ enum ChainSource {
 }
 
 impl ChainSource {
-    fn of(args: &AddArgs, ask: &dyn Ask) -> Result<Self> {
+    /// `parent`: the `--parent` chain's ID, which a fork shares when no
+    /// chain is named.
+    fn of(args: &AddArgs, parent: Option<u64>, ask: &dyn Ask) -> Result<Self> {
         match &args.chain {
+            None if let Some(id) = parent => Ok(ChainSource::Offline { id }),
             Some(query) if !args.urls.is_empty() => resolve::parse_chain_id(query)
                 .or_else(|| chains::by_name(query).map(|c| c.id))
                 .map(|id| ChainSource::Offline { id })
@@ -216,8 +219,18 @@ pub fn add(args: &AddArgs, ask: &mut dyn Ask) -> Result<i32> {
 
 /// [`add`] to an open store, asking through `ask` (`init`'s chain step).
 pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<i32> {
-    let found = find_chain(args, ChainSource::of(args, ask)?, ask)?;
+    // `--parent` by its configured name and ID.
+    let parent = match &args.parent {
+        Some(query) => {
+            let (name, chain) = resolve::configured(chainz.config(), query, Policy::Prefix)?;
+            Some((name.to_string(), chain.id))
+        }
+        None => None,
+    };
+    let source = ChainSource::of(args, parent.as_ref().map(|(_, id)| *id), ask)?;
+    let found = find_chain(args, source, ask)?;
     let id = found.id();
+    let parent = parent.map(|(name, _)| name);
     let short = args
         .name
         .clone()
@@ -225,7 +238,7 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
         .ok_or_else(|| anyhow!("chain {id} has no built-in short name; pass --name"))?;
     chainz
         .config()
-        .check_new_chain(&short, id, args.signer.as_deref())?;
+        .check_new_chain(&short, id, parent.as_deref(), args.signer.as_deref())?;
 
     // The URLs, active first. The active one is checked unless it
     // answered the ranking probe.
@@ -296,6 +309,7 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
     let new = Chain {
         id,
         aliases,
+        parent: parent.clone(),
         signer: args.signer.clone(),
         explorer: None,
         rpc: String::new(),
@@ -314,6 +328,15 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
         chainz_core::fmt::count(report.added_endpoints.len(), "endpoint"),
         report.added_endpoints[0]
     );
+    if let Some(parent) = &parent {
+        let config = chainz.config();
+        match config.shares_parent_id(&short) {
+            true => {
+                println!("  parent: {parent} (shares chain ID {id}, which still names '{parent}')")
+            }
+            false => println!("  parent: {parent} (its labels apply here too)"),
+        }
+    }
     if let Some(signer) = &attached.signer {
         println!("  signer: {signer} (the only signer; --no-signer to skip)");
     }

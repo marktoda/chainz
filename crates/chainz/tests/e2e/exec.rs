@@ -534,3 +534,40 @@ fn exec_fan_out_usage_errors() {
     assert!(text.contains("chain     eth (1)"), "{text}");
     assert!(text.contains("chain     base (8453)"), "{text}");
 }
+
+/// A fork that shares its parent's ID resolves the parent's labels and
+/// refuses `--expose-key` (its signatures replay on the parent); one with
+/// its own ID falls back to the parent's labels after its own.
+#[test]
+fn exec_on_a_configured_fork() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1), ("vnet", 1), ("own", 73571)]);
+    let config = sb
+        .config()
+        .replace(
+            "[chains.vnet]\nid = 1\n",
+            "[chains.vnet]\nid = 1\nparent = \"eth\"\n",
+        )
+        .replace(
+            "[chains.own]\nid = 73571\n",
+            "[chains.own]\nid = 73571\nparent = \"eth\"\n",
+        );
+    sb.write_config(&config);
+    let usdc = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+    assert_eq!(sb.ok(&["exec", "vnet", "--", "echo", "@usdc"]).trim(), usdc);
+    assert_eq!(sb.ok(&["exec", "own", "--", "echo", "@usdc"]).trim(), usdc);
+    let out = sb.run(&["exec", "vnet", "--expose-key", "--", "true"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("--expose-key is refused on 'vnet': it shares chain ID 1 with 'eth'"),
+        "{}",
+        stderr(&out)
+    );
+    sb.ok(&["exec", "own", "--expose-key", "--", "true"]);
+
+    // The fork's own label wins over the parent's.
+    let mine = "0x0000000000000000000000000000000000000001";
+    sb.ok(&["label", "add", "usdc", mine, "--chain", "own"]);
+    assert_eq!(sb.ok(&["exec", "own", "--", "echo", "@usdc"]).trim(), mine);
+    assert_eq!(sb.ok(&["exec", "eth", "--", "echo", "@usdc"]).trim(), usdc);
+}

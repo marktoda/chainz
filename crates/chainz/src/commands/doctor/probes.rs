@@ -299,6 +299,7 @@ mod tests {
         Chain {
             id: 1,
             aliases: vec![],
+            parent: None,
             signer: None,
             explorer: None,
             rpc: rpcs[0].0.to_string(),

@@ -640,6 +640,7 @@ fn migrate_chains(
             Chain {
                 id: plan.id,
                 aliases,
+                parent: None,
                 signer: plan.signer,
                 explorer: plan.explorer,
                 rpc,

@@ -160,6 +160,9 @@ pub struct ChainView {
     #[serde(skip)]
     pub wallet_url: Option<String>,
     pub explorer: Option<String>,
+    /// The chain this one is a fork of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     pub default: bool,
     /// Your labels that resolve on this chain (signers aside), by name.
     pub labels: Vec<String>,
@@ -238,13 +241,9 @@ impl ChainView {
             signer: chain.signer.clone(),
             wallet,
             explorer: chain.explorer.clone(),
+            parent: chain.parent.clone(),
             default: config.default.as_deref() == Some(name),
-            labels: labels
-                .labels_on(chain.id)
-                .into_iter()
-                .filter(|l| !matches!(l.source, LabelSource::Signer))
-                .map(|l| l.name)
-                .collect(),
+            labels: chain_labels(config, labels, name, chain),
             endpoints: chain
                 .rpcs
                 .iter()
@@ -253,6 +252,24 @@ impl ChainView {
                 .collect(),
         }
     }
+}
+
+/// Your labels that resolve on chain `name` (signers aside): its own,
+/// then, for a fork with its own ID, its parent's that it doesn't hide.
+fn chain_labels(config: &Config, labels: &LabelIndex, name: &str, chain: &Chain) -> Vec<String> {
+    let parent = config
+        .parent_of(name)
+        .map(|(_, p)| p.id)
+        .filter(|&id| id != chain.id);
+    let mut out: Vec<String> = Vec::new();
+    for id in std::iter::once(chain.id).chain(parent) {
+        for label in labels.labels_on(id) {
+            if !matches!(label.source, LabelSource::Signer) && !out.contains(&label.name) {
+                out.push(label.name);
+            }
+        }
+    }
+    out
 }
 
 /// All chains as views.
@@ -479,6 +496,9 @@ pub fn show(view: &ChainView, now_ms: u64, rich: bool) -> String {
         let _ = writeln!(out, "  {key}  {value}");
     };
     field("id", &view.id.to_string());
+    if let Some(parent) = &view.parent {
+        field("parent", parent);
+    }
     field("default", if view.default { "yes" } else { "no" });
     field(
         "signer",
@@ -628,6 +648,7 @@ mod tests {
         let chain = Chain {
             id: 1,
             aliases: vec![],
+            parent: None,
             signer: None,
             explorer: None,
             rpc: "a".into(),
@@ -660,6 +681,7 @@ mod tests {
         let chain = |id: u64, rpc: &str| Chain {
             id,
             aliases: vec![],
+            parent: None,
             signer: Some("default".into()),
             explorer: None,
             rpc: rpc.into(),

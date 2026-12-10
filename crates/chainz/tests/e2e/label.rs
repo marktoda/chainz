@@ -613,3 +613,30 @@ fn label_exits_quietly_when_the_reader_goes_away() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// A label on a fork that shares its parent's ID would apply on the parent
+/// too: refused.
+#[test]
+fn label_on_a_fork_sharing_its_parents_id_is_refused() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1), ("vnet", 1)]);
+    let config = sb.config().replace(
+        "[chains.vnet]\nid = 1\n",
+        "[chains.vnet]\nid = 1\nparent = \"eth\"\n",
+    );
+    sb.write_config(&config);
+    let out = sb.run(&[
+        "label",
+        "add",
+        "mine",
+        "0x0000000000000000000000000000000000000001",
+        "--chain",
+        "vnet",
+    ]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("'vnet' shares chain ID 1 with its parent 'eth'"),
+        "{}",
+        stderr(&out)
+    );
+}

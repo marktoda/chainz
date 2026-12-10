@@ -41,7 +41,12 @@ pub fn issues(config: &Config, secrets: Option<&Secrets>) -> Vec<String> {
         if let Err(e) = names::check_chain_name(name) {
             err(e.to_string());
         }
-        if let Err(e) = config.check_chain_id(name, chain.id) {
+        if let Some(parent) = &chain.parent
+            && let Err(e) = config.check_parent(name, parent)
+        {
+            err(format!("chain '{name}': {e}"));
+        }
+        if let Err(e) = config.check_chain_id(name, chain.id, chain.parent.as_deref()) {
             err(format!("chain '{name}': {e}"));
         }
         for n in std::iter::once(name.as_str()).chain(chain.aliases.iter().map(String::as_str)) {
@@ -187,6 +192,15 @@ pub fn issues(config: &Config, secrets: Option<&Secrets>) -> Vec<String> {
         for (scope, address) in entries {
             if scope != crate::labels::ALL_CHAINS && !config.chains.contains_key(scope) {
                 err(format!("label '{label}' names unknown chain '{scope}'"));
+            }
+            if let Some((parent, chain)) = config
+                .parent_of(scope)
+                .filter(|_| config.shares_parent_id(scope))
+            {
+                err(format!(
+                    "label '{label}' on '{scope}': '{scope}' shares chain ID {} with its parent '{parent}', so the label would apply on '{parent}' too; give '{scope}' its own chain ID to label it",
+                    chain.id
+                ));
             }
             if address.parse::<Address>().is_err() {
                 err(format!(

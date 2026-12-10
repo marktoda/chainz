@@ -235,3 +235,88 @@ fn add_without_a_chain_off_a_tty_is_a_usage_error_before_any_fetch() {
         .stderr(predicate::str::contains("chainlist").not());
     assert!(!sb.cache_file("chains.json").exists());
 }
+
+/// `--parent` adds a fork (a Tenderly virtual testnet, say) that shares
+/// its parent's chain ID: the ID taken by `eth` is refused without it,
+/// the ID defaults to the parent's, and an ID still names the parent.
+#[test]
+fn add_with_parent_shares_the_parents_id() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1)]);
+    let rpc = Mock::chain_id(1);
+    let url = rpc.url();
+    let out = sb.run(&["add", "1", "--name", "vnet", "--url", &url]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("chain ID 1 is already configured as 'eth'; a fork of it may share the ID: pass --parent eth"),
+        "{}",
+        stderr(&out)
+    );
+    let out = sb.ok(&["add", "--parent", "eth", "--name", "vnet", "--url", &url]);
+    assert!(out.contains("Added chain 'vnet' (1)"), "{out}");
+    assert!(
+        out.contains("parent: eth (shares chain ID 1, which still names 'eth')"),
+        "{out}"
+    );
+    assert!(sb.config().contains("parent = \"eth\""));
+    let out = sb.ok(&["exec", "1", "--", "printenv", "CHAINZ_CHAIN"]);
+    assert_eq!(out.trim(), "eth");
+}
+
+/// A fork's own chain ID is checked against its endpoint like any other,
+/// and `--parent` needs `--name` and `--url`.
+#[test]
+fn add_with_parent_checks_its_own_id() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1)]);
+    let rpc = Mock::chain_id(73571);
+    let url = rpc.url();
+    sb.cmd()
+        .args(["add", "--parent", "eth", "--name", "vnet", "--url", &url])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("RPC check failed"));
+    let out = sb.ok(&[
+        "add", "73571", "--parent", "eth", "--name", "vnet", "--url", &url,
+    ]);
+    assert!(
+        out.contains("parent: eth (its labels apply here too)"),
+        "{out}"
+    );
+    let out = sb.run(&["add", "--parent", "eth", "--url", &url]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
+/// A fork gets no default explorer: its contracts are not on the
+/// parent's.
+#[test]
+fn add_with_parent_attaches_no_default_explorer() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1)]);
+    sb.cmd()
+        .args([
+            "update",
+            "eth",
+            "--explorer",
+            "etherscan",
+            "--api-key-stdin",
+        ])
+        .write_stdin("KEY")
+        .assert()
+        .success();
+    let out = sb.ok(&[
+        "add",
+        "--parent",
+        "eth",
+        "--name",
+        "vnet",
+        "--url",
+        "http://127.0.0.1:1",
+        "--no-check",
+    ]);
+    assert!(!out.contains("explorer"), "{out}");
+    let out = sb.ok(&["ls", "vnet", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["explorer"], serde_json::Value::Null);
+    assert_eq!(v["parent"], "eth");
+}

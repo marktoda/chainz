@@ -57,6 +57,11 @@ pub struct Chain {
     /// Extra names this chain answers to (case-insensitive).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
+    /// The chain this one is a fork of (a Tenderly virtual testnet, a
+    /// remote anvil): it may share that chain's ID, and its `@label`s fall
+    /// back to that chain's. See [`Config::shares_parent_id`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     /// Signer used for `@wallet`, `ETH_FROM` and `--expose-key`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signer: Option<String>,
@@ -617,11 +622,42 @@ impl Config {
             .ok_or_else(|| not_found("explorer", name))
     }
 
+    /// The chain an ID names: never a fork that shares its parent's ID
+    /// (so `1` is always the real chain, as for a live anvil fork).
     pub fn chain_by_id(&self, id: u64) -> Option<(&str, &Chain)> {
         self.chains
             .iter()
-            .find(|(_, chain)| chain.id == id)
+            .find(|(name, chain)| chain.id == id && !self.shares_parent_id(name))
             .map(|(name, chain)| (name.as_str(), chain))
+    }
+
+    /// Chain `name`'s parent ([`Chain::parent`]), when it has one that is
+    /// configured.
+    pub fn parent_of(&self, name: &str) -> Option<(&str, &Chain)> {
+        let parent = self.chains.get(name)?.parent.as_deref()?;
+        self.chains
+            .get_key_value(parent)
+            .map(|(name, chain)| (name.as_str(), chain))
+    }
+
+    /// Whether chain `name` is a fork running with its parent's chain ID:
+    /// its signatures replay on the parent, an ID never names it, and a
+    /// label scoped to it would apply on the parent too.
+    pub fn shares_parent_id(&self, name: &str) -> bool {
+        match (self.chains.get(name), self.parent_of(name)) {
+            (Some(chain), Some((_, parent))) => chain.id == parent.id,
+            _ => false,
+        }
+    }
+
+    /// The forks of chain `name` (the chains naming it as their parent), in
+    /// config order.
+    pub fn forks_of(&self, name: &str) -> Vec<&str> {
+        self.chains
+            .iter()
+            .filter(|(_, c)| c.parent.as_deref() == Some(name))
+            .map(|(n, _)| n.as_str())
+            .collect()
     }
 
     /// What to call chain `id` in output: its configured name, else its
@@ -653,25 +689,56 @@ impl Config {
     /// Why chain `name` with ID `id` (and signer `signer`) cannot be
     /// added, if it cannot: an invalid or taken name, a configured ID, or
     /// a missing signer.
-    pub fn check_new_chain(&self, name: &str, id: u64, signer: Option<&str>) -> anyhow::Result<()> {
+    pub fn check_new_chain(
+        &self,
+        name: &str,
+        id: u64,
+        parent: Option<&str>,
+        signer: Option<&str>,
+    ) -> anyhow::Result<()> {
         crate::names::check_chain_name(name)?;
         if self.chains.contains_key(name) {
             anyhow::bail!("chain '{name}' already exists");
         }
-        self.check_chain_id(name, id)?;
+        if let Some(parent) = parent {
+            self.check_parent(name, parent)?;
+        }
+        self.check_chain_id(name, id, parent)?;
         match signer {
             Some(signer) => self.check_signer(signer),
             None => Ok(()),
         }
     }
 
-    /// Why chain `name` cannot have ID `id`, if it cannot: another chain
-    /// listed before it already has that ID.
-    pub(crate) fn check_chain_id(&self, name: &str, id: u64) -> anyhow::Result<()> {
+    /// Why chain `name` (a fork of `parent`, if given) cannot have ID
+    /// `id`, if it cannot: another chain already has that ID, and it is not
+    /// `parent`. Only a fork may share its parent's ID.
+    pub(crate) fn check_chain_id(
+        &self,
+        name: &str,
+        id: u64,
+        parent: Option<&str>,
+    ) -> anyhow::Result<()> {
         if let Some((existing, _)) = self.chain_by_id(id)
             && existing != name
+            && Some(existing) != parent
         {
-            anyhow::bail!("chain ID {id} is already configured as '{existing}'");
+            anyhow::bail!(
+                "chain ID {id} is already configured as '{existing}'; a fork of it may share the ID: pass --parent {existing}"
+            );
+        }
+        Ok(())
+    }
+
+    /// Why chain `name` cannot be a fork of `parent`, if it cannot: the
+    /// parent is missing, is `name` itself, or is a fork too.
+    pub(crate) fn check_parent(&self, name: &str, parent: &str) -> anyhow::Result<()> {
+        if parent == name {
+            anyhow::bail!("chain '{name}' cannot be its own parent");
+        }
+        let chain = self.chain(parent)?;
+        if chain.parent.is_some() {
+            anyhow::bail!("chain '{parent}' is a fork itself; name the chain it forks");
         }
         Ok(())
     }
@@ -820,6 +887,13 @@ impl Chain {
                 or_none(&new.explorer)
             ));
         }
+        if old.parent != new.parent {
+            out.push(format!(
+                "parent: {} → {}",
+                or_none(&old.parent),
+                or_none(&new.parent)
+            ));
+        }
         out
     }
 
@@ -963,11 +1037,60 @@ impl fmt::Debug for Chain {
 mod tests {
     use super::*;
 
+    /// Chains `(name, id, parent)` on one endpoint each.
+    fn config_of(chains: &[(&str, u64, Option<&str>)]) -> Config {
+        let mut toml = String::from("version = 2\n");
+        for (name, id, parent) in chains {
+            toml.push_str(&format!("[chains.{name}]\nid = {id}\nrpc = \"a\"\n"));
+            if let Some(parent) = parent {
+                toml.push_str(&format!("parent = \"{parent}\"\n"));
+            }
+            toml.push_str(&format!(
+                "[chains.{name}.rpcs]\na = \"https://a.example\"\n"
+            ));
+        }
+        toml::from_str(&toml).unwrap()
+    }
+
+    /// Only a fork may share an ID, and only its parent's; an ID never
+    /// names a fork that shares it, wherever the fork is listed.
+    #[test]
+    fn forks_may_share_their_parents_id() {
+        let config = config_of(&[
+            ("vnet", 1, Some("eth")),
+            ("eth", 1, None),
+            ("own", 7, Some("eth")),
+        ]);
+        assert!(crate::validate::validate(&config, None).is_ok());
+        assert_eq!(config.chain_by_id(1).unwrap().0, "eth");
+        assert_eq!(config.chain_by_id(7).unwrap().0, "own");
+        assert!(config.shares_parent_id("vnet"));
+        assert!(!config.shares_parent_id("own"));
+        assert_eq!(config.forks_of("eth"), ["vnet", "own"]);
+
+        let twins = config_of(&[("eth", 1, None), ("vnet", 1, None)]);
+        let err = crate::validate::validate(&twins, None).unwrap_err();
+        assert!(err.to_string().contains("pass --parent eth"), "{err}");
+        // A fork may not take another chain's ID.
+        let other = config_of(&[
+            ("eth", 1, None),
+            ("op", 10, None),
+            ("vnet", 10, Some("eth")),
+        ]);
+        assert!(crate::validate::validate(&other, None).is_err());
+        // Nor be its own parent, or a fork's fork.
+        let own = config_of(&[("eth", 1, Some("eth"))]);
+        assert!(crate::validate::validate(&own, None).is_err());
+        let nested = config_of(&[("eth", 1, None), ("a", 2, Some("eth")), ("b", 3, Some("a"))]);
+        assert!(crate::validate::validate(&nested, None).is_err());
+    }
+
     #[test]
     fn new_urls_skip_repeats_and_what_the_chain_has() {
         let chain = Chain {
             id: 1,
             aliases: Vec::new(),
+            parent: None,
             signer: None,
             explorer: None,
             rpc: "a".into(),

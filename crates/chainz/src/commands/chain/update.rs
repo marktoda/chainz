@@ -37,6 +37,11 @@ pub fn update(args: &UpdateArgs, ask: &mut dyn Ask) -> Result<i32> {
             .to_string(),
         None => pick_chain(&chainz, ask, "Chain to change")?,
     };
+    // A parent named by alias or prefix is stored by its name.
+    if let Some(Some(parent)) = &flags.parent {
+        let parent = resolve::configured(chainz.config(), parent, Policy::Prefix)?.0;
+        flags.parent = Some(Some(parent.to_string()));
+    }
     flags.api_key = api_key(args)?;
     let edit = if menu_wanted {
         menu(ask, chainz.config(), &chainz.secrets()?.vars, &name)?
@@ -91,6 +96,9 @@ fn build_edit(args: &UpdateArgs, headers: Vec<(String, String)>) -> ChainEdit {
             (true, false) => None,
         },
         explorer: either(&args.explorer, args.no_explorer),
+        explorer_api: args.explorer_api.clone(),
+        explorer_url: args.explorer_url.clone(),
+        parent: either(&args.parent, args.no_parent),
         api_key: None,
         name: args.name.clone(),
         add_aliases: args.aliases.clone(),
