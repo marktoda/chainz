@@ -107,6 +107,13 @@ struct ChainFacts {
 }
 
 impl ChainFacts {
+    /// Whether a signature made here is valid on another chain: a live
+    /// fork, or a configured fork sharing its parent's ID. Every signing
+    /// path (`--expose-key`, `ETH_KEYSTORE`) goes by it.
+    fn signatures_replay(&self) -> bool {
+        self.fork.is_some() || self.replays_on.is_some()
+    }
+
     fn of<'c>(config: &'c Config, target: &ChainRef) -> Result<(Self, &'c Chain)> {
         let (configured, chain) = target.configured(config)?;
         let parent = config.parent_of(configured);
@@ -487,7 +494,7 @@ impl Context {
                 push(ETH_FROM, address.to_string(), Shown::Plain);
                 push(WALLET_ADDRESS, address.to_string(), Shown::Plain);
             }
-            if self.facts.fork.is_none()
+            if !self.facts.signatures_replay()
                 && let Some(path) = &signer.keystore
             {
                 push(ETH_KEYSTORE, path.display().to_string(), Shown::Plain);

@@ -5,8 +5,8 @@
 - Custom forks as chains: `add --parent eth --name vnet --url URL` adds a
   Tenderly virtual testnet (or any remote fork) as a chain of its own. It
   may share its parent's chain ID, which still names the parent; it gets
-  the parent's `@labels` after its own, and `--expose-key` is refused
-  while it shares the ID. `update --parent`/`--no-parent` change it, and
+  the parent's `@labels` after its own, and while it shares the ID,
+  `--expose-key` is refused and `ETH_KEYSTORE` is not exported. `update --parent`/`--no-parent` change it, and
   `rm` refuses a parent while forks name it.
 - `update --explorer NAME --explorer-api URL [--explorer-url URL]`
   defines an explorer that isn't Etherscan (a Tenderly verifier, a

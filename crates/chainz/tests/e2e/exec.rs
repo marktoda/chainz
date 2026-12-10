@@ -571,3 +571,58 @@ fn exec_on_a_configured_fork() {
     assert_eq!(sb.ok(&["exec", "own", "--", "echo", "@usdc"]).trim(), mine);
     assert_eq!(sb.ok(&["exec", "eth", "--", "echo", "@usdc"]).trim(), usdc);
 }
+
+/// A keystore signer's `ETH_KEYSTORE` is exported on the parent and on a
+/// fork with its own ID, never on a fork sharing the parent's ID: tools
+/// would sign there with a signature valid on the parent.
+#[test]
+fn exec_on_a_fork_sharing_its_parents_id_exports_no_keystore() {
+    let sb = Sandbox::new();
+    sb.write_config(
+        r#"version = 2
+
+[signers.ks]
+backend = "keystore"
+address = "0x0000000000000000000000000000000000000001"
+path = "/keys/ks"
+
+[chains.eth]
+id = 1
+signer = "ks"
+rpc = "a"
+[chains.eth.rpcs]
+a = "http://127.0.0.1:1"
+
+[chains.vnet]
+id = 1
+parent = "eth"
+signer = "ks"
+rpc = "a"
+[chains.vnet.rpcs]
+a = "http://127.0.0.1:1"
+
+[chains.own]
+id = 73571
+parent = "eth"
+signer = "ks"
+rpc = "a"
+[chains.own.rpcs]
+a = "http://127.0.0.1:1"
+"#,
+    );
+    let keystore = |chain: &str| {
+        sb.ok(&[
+            "exec",
+            chain,
+            "--",
+            "sh",
+            "-c",
+            "echo ${ETH_KEYSTORE:-unset}",
+        ])
+        .trim()
+        .to_string()
+    };
+    assert_eq!(keystore("eth"), "/keys/ks");
+    assert_eq!(keystore("own"), "/keys/ks");
+    assert_eq!(keystore("vnet"), "unset");
+}

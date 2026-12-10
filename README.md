@@ -154,7 +154,8 @@ chainz exec vnet -- forge script Deploy --broadcast --verify --verifier-url @exp
   --parent eth …` for a fork with its own). The endpoint's ID is checked.
 - A fork sharing its parent's ID is reached by name only: `exec 1` is
   always `eth`. Its signatures would replay on `eth`, so `--expose-key` is
-  refused there, and so is a label on it (it would apply on `eth` too).
+  refused there (and `ETH_KEYSTORE` is not exported), and so is a label
+  on it (it would apply on `eth` too).
 - `@usdc` and your other labels resolve on the fork's own ID first, then
   on its parent's.
 - A fork gets no default explorer; `--explorer-api` defines one (one per
