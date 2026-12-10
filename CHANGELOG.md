@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.2.0 - 2026-12-10
 
 - Custom forks as chains: `add --parent eth --name vnet --url URL` adds a
   Tenderly virtual testnet (or any remote fork) as a chain of its own. It
@@ -33,6 +33,8 @@
 
 ### Fixed
 
+- serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650,
+  RUSTSEC-2026-0659).
 - `exec`'s subshell, ended by a signal, exits 128+N like a shell, not 1.
 - `label add --chain FORK` writes the labels `label ls --chain FORK`,
   completion and `@name` in `exec` read, also for a fork started with

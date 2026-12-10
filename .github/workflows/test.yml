@@ -81,18 +81,18 @@ jobs:
         run: cargo check --locked --workspace --all-targets
 
   perf:
-    name: Hot-path perf gate vs 2.0.0
+    name: Hot-path perf gate vs 2.1.0
     runs-on: ubuntu-latest
     steps:
       - name: Checkout sources
         uses: actions/checkout@v4
 
-      # The baseline is the last release (v2.0.0). Move it at each
+      # The baseline is the last release (v2.1.0). Move it at each
       # release, so a slowdown is measured against what people run.
-      - name: Checkout the 2.0.0 baseline
+      - name: Checkout the 2.1.0 baseline
         uses: actions/checkout@v4
         with:
-          ref: e64d57f51ff0452e032b46485fcbb2c00ca3aef3
+          ref: 56bbf2c11eda6816b09f3b32d7295bc70cdb85e7
           path: base
 
       - name: Install stable toolchain
