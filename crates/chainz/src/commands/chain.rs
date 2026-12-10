@@ -128,8 +128,10 @@ impl ChainSource {
     /// `parent`: the `--parent` chain's ID, which a fork shares when no
     /// chain is named.
     fn of(args: &AddArgs, parent: Option<u64>, ask: &dyn Ask) -> Result<Self> {
+        if let (None, Some(id)) = (&args.chain, parent) {
+            return Ok(ChainSource::Offline { id });
+        }
         match &args.chain {
-            None if let Some(id) = parent => Ok(ChainSource::Offline { id }),
             Some(query) if !args.urls.is_empty() => resolve::parse_chain_id(query)
                 .or_else(|| chains::by_name(query).map(|c| c.id))
                 .map(|id| ChainSource::Offline { id })
