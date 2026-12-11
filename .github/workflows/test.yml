@@ -81,7 +81,7 @@ jobs:
         run: cargo check --locked --workspace --all-targets
 
   perf:
-    name: Hot-path perf gate vs 2.1.0
+    name: Hot-path perf gate vs 2.2.0
     runs-on: ubuntu-latest
     steps:
       - name: Checkout sources
