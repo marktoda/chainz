@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `add`'s chain picker starts with "Custom chain": it asks for an RPC
+  URL, reads the chain ID from it, asks whether the chain is a fork when
+  that ID is already configured, then asks for a name and an optional
+  explorer (verifier API URL, browser URL, API key).
+
 ## 2.2.0 - 2026-12-10
 
 - Custom forks as chains: `add --parent eth --name vnet --url URL` adds a

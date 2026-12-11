@@ -138,7 +138,10 @@ chainz edit eth                                     # the chain's table in $EDIT
 ### Custom chains and remote forks
 
 Any chain can be added by hand with its ID, a name and a URL:
-`chainz add 4242 --name devnet --url http://10.0.0.5:8545`. A fork that
+`chainz add 4242 --name devnet --url http://10.0.0.5:8545`. On a
+terminal, `chainz add` with no chain opens the picker, whose first entry,
+"Custom chain", asks for the RPC URL, reads the chain ID from it, and
+asks for the rest (whether it is a fork, a name, an explorer). A fork that
 lives somewhere else (a Tenderly virtual testnet, an anvil on another
 machine) names the chain it forks with `--parent`:
 

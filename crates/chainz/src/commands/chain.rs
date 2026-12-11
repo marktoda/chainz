@@ -14,7 +14,7 @@ use chainz_core::Chainz;
 use chainz_core::model::{Chain, Endpoint};
 use chainz_core::resolve::{self, Policy};
 use chainz_core::tx::{Attach, ChainEdit, EndpointRole};
-use chainz_core::{chains, names};
+use chainz_core::{chains, names, redact};
 use chainz_rpc::ProbeResult;
 use chainz_rpc::chainlist::{self, ChainlistEntry, ChainlistError, Registry};
 
@@ -173,6 +173,18 @@ enum Found {
     },
     /// On chainlist.
     Listed(ChainlistEntry),
+    /// The picker's custom entry: an RPC URL, with the ID it answered.
+    Custom(Custom),
+}
+
+/// A chain described in the picker's custom entry.
+struct Custom {
+    id: u64,
+    /// The RPC URL the ID was read from (`--url`'s first, when given).
+    url: String,
+    /// The chain it forks, when its ID is already configured.
+    parent: Option<String>,
+    name: String,
 }
 
 impl Found {
@@ -180,6 +192,7 @@ impl Found {
         match self {
             Found::Offline { id, .. } => *id,
             Found::Listed(entry) => entry.chain_id,
+            Found::Custom(custom) => custom.id,
         }
     }
 
@@ -187,12 +200,21 @@ impl Found {
         match self {
             Found::Offline { cached, .. } => cached.as_ref(),
             Found::Listed(entry) => Some(entry),
+            Found::Custom(_) => None,
         }
     }
 }
 
+/// The picker's first entry, ahead of chainlist's chains.
+const CUSTOM_ENTRY: &str = "Custom chain (your own RPC URL: a fork, a devnet)";
+
 /// Look the chain up as `source` says.
-fn find_chain(args: &AddArgs, source: ChainSource, ask: &mut dyn Ask) -> Result<Found> {
+fn find_chain(
+    chainz: &Chainz,
+    args: &AddArgs,
+    source: ChainSource,
+    ask: &mut dyn Ask,
+) -> Result<Found> {
     if let ChainSource::Offline { id } = source {
         let cached = chainlist::read_cache(&chainz_core::paths::cache_dir()?)
             .and_then(|all| all.into_iter().find(|e| e.chain_id == id));
@@ -202,15 +224,135 @@ fn find_chain(args: &AddArgs, source: ChainSource, ask: &mut dyn Ask) -> Result<
     let entry = match &args.chain {
         Some(q) => find_in_chainlist(&registry, q)?.clone(),
         None => {
-            let items: Vec<String> = registry
-                .entries
-                .iter()
-                .map(|e| format!("{} ({})", e.name, e.chain_id))
+            let items: Vec<String> = std::iter::once(CUSTOM_ENTRY.to_string())
+                .chain(
+                    registry
+                        .entries
+                        .iter()
+                        .map(|e| format!("{} ({})", e.name, e.chain_id)),
+                )
                 .collect();
-            registry.entries[ask.select("Chain to add", &items, 0)?].clone()
+            match ask.select("Chain to add", &items, 0)? {
+                0 => return Ok(Found::Custom(ask_custom(chainz, args, &registry, ask)?)),
+                pick => registry.entries[pick - 1].clone(),
+            }
         }
     };
     Ok(Found::Listed(entry))
+}
+
+/// The custom entry's questions: the RPC URL (unless `--url` gave it),
+/// whose `eth_chainId` gives the ID; when that ID is configured, whether
+/// the chain forks that one; and its name (unless `--name` gave it).
+fn ask_custom(
+    chainz: &Chainz,
+    args: &AddArgs,
+    registry: &Registry,
+    ask: &mut dyn Ask,
+) -> Result<Custom> {
+    let url = match args.urls.first() {
+        Some(url) => url.clone(),
+        None => prompt::enter_url(ask)?,
+    };
+    if url.is_empty() {
+        return Err(ui::cancelled());
+    }
+    Endpoint::check_url(&url)?;
+    let id = read_chain_id(chainz, &url)?;
+    let config = chainz.config();
+    let parent = match config.chain_by_id(id) {
+        Some((name, chain)) if chain.parent.is_none() => {
+            let fork = ask.confirm(
+                &format!("Chain ID {id} is '{name}'. Is this a fork of '{name}'?"),
+                true,
+            )?;
+            if !fork {
+                bail!(
+                    "chain ID {id} is already configured as '{name}'; only a fork of it may share the ID"
+                );
+            }
+            Some(name.to_string())
+        }
+        _ => None,
+    };
+    let name = match &args.name {
+        Some(name) => name.clone(),
+        None => {
+            // A fork gets no built-in name: that is its parent's.
+            let default = match parent {
+                Some(_) => None,
+                None => {
+                    names::default_chain_name(id, registry.find(id).ok().map(|e| e.name.as_str()))
+                }
+            };
+            let name = ask.text("Name", default.as_deref())?.trim().to_string();
+            if name.is_empty() {
+                return Err(ui::cancelled());
+            }
+            name
+        }
+    };
+    Ok(Custom {
+        id,
+        url,
+        parent,
+        name,
+    })
+}
+
+/// The chain ID `url` answers `eth_chainId` with.
+fn read_chain_id(chainz: &Chainz, url: &str) -> Result<u64> {
+    let endpoint = Endpoint::new(url);
+    // The chain is not known yet: 0 stands in for its ID, which only a
+    // check would compare.
+    let target = net::target(
+        chainz,
+        "new",
+        0,
+        &names::endpoint_name_for_url(url),
+        &endpoint,
+    )?;
+    eprintln!("{}", ui::ERR.dim("reading the chain ID…"));
+    net::block_on(chainz_rpc::RpcClient::new().chain_id(&target))
+        .map_err(|e| anyhow!("could not read the chain ID from {}: {e}", redact::url(url)))
+}
+
+/// The custom entry's explorer, asked for: a verifier API URL, its
+/// browser URL and key, each optional. Defined as an explorer named after
+/// the chain.
+struct CustomExplorer {
+    api: String,
+    url: Option<String>,
+    key: Option<zeroize::Zeroizing<String>>,
+}
+
+fn ask_explorer(chainz: &Chainz, name: &str, ask: &mut dyn Ask) -> Result<Option<CustomExplorer>> {
+    if chainz.config().explorers.contains_key(name) {
+        eprintln!(
+            "{}",
+            ui::ERR.dim(&format!(
+                "explorer '{name}' exists; attach it after with `chainz update {name} --explorer {name}`"
+            ))
+        );
+        return Ok(None);
+    }
+    let api = ask
+        .text("Explorer API URL, for verifying (empty: none)", None)?
+        .trim()
+        .to_string();
+    if api.is_empty() {
+        return Ok(None);
+    }
+    let url = ask
+        .text("Explorer browser URL (empty: none)", None)?
+        .trim()
+        .to_string();
+    let key = prompt::optional_secret(ask, "Explorer API key (empty: none)")?;
+    Ok(Some(CustomExplorer {
+        api,
+        url: (!url.is_empty()).then_some(url),
+        key,
+    }))
 }
 
 /// `add`: find the chain, pick its endpoints, and insert it with the
@@ -230,17 +372,22 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
         None => None,
     };
     let source = ChainSource::of(args, parent.as_ref().map(|(_, id)| *id), ask)?;
-    let found = find_chain(args, source, ask)?;
+    let found = find_chain(chainz, args, source, ask)?;
     let id = found.id();
-    let parent = parent.map(|(name, _)| name);
-    let short = args
-        .name
-        .clone()
+    let (parent, short) = match &found {
+        Found::Custom(custom) => (custom.parent.clone(), Some(custom.name.clone())),
+        _ => (parent.map(|(name, _)| name), args.name.clone()),
+    };
+    let short = short
         .or_else(|| names::default_chain_name(id, found.entry().map(|e| e.name.as_str())))
         .ok_or_else(|| anyhow!("chain {id} has no built-in short name; pass --name"))?;
     chainz
         .config()
         .check_new_chain(&short, id, parent.as_deref(), args.signer.as_deref())?;
+    let explorer = match &found {
+        Found::Custom(_) => ask_explorer(chainz, &short, ask)?,
+        _ => None,
+    };
 
     // The URLs, active first. The active one is checked unless it
     // answered the ranking probe.
@@ -275,6 +422,11 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
             urls.extend(chainlist::public_rpcs(entry));
             entered
         }
+        // Its ID came from this URL.
+        Found::Custom(custom) if args.urls.is_empty() => {
+            urls.push(custom.url.clone());
+            false
+        }
         _ => {
             for url in &args.urls {
                 Endpoint::check_url(url)?;
@@ -293,6 +445,14 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
         add_rpcs: urls[1..].iter().map(|url| (None, url.clone())).collect(),
         ..ChainEdit::default()
     };
+    // The explorer is defined after the endpoints are checked.
+    let explorer_edit = explorer.map(|e| ChainEdit {
+        explorer: Some(Some(short.clone())),
+        explorer_api: Some(e.api),
+        explorer_url: e.url,
+        api_key: e.key,
+        ..ChainEdit::default()
+    });
 
     let aliases: Vec<String> = found
         .entry()
@@ -313,7 +473,9 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
         aliases,
         parent: parent.clone(),
         signer: args.signer.clone(),
-        explorer: None,
+        // Named here, so no default explorer is attached; the edit below
+        // defines it.
+        explorer: explorer_edit.as_ref().map(|_| short.clone()),
         rpc: String::new(),
         failover: vec![],
         rpcs: Default::default(),
@@ -321,9 +483,14 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
     if check_active && !args.no_check {
         check_added(chainz, &short, &new, &endpoints, Some(EndpointRole::Active))?;
     }
-    let (report, attached) = chainz.transact(|tx| {
+    let (report, attached, explorer_report) = chainz.transact(|tx| {
         let attached = tx.insert_chain(&short, &new, attach)?;
-        Ok((tx.edit_chain(&short, &endpoints)?, attached))
+        let report = tx.edit_chain(&short, &endpoints)?;
+        let explorer_report = match &explorer_edit {
+            Some(edit) => Some(tx.edit_chain(&short, edit)?),
+            None => None,
+        };
+        Ok((report, attached, explorer_report))
     })?;
     println!(
         "Added chain '{short}' ({id}) with {}; active: {}",
@@ -347,6 +514,18 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
     }
     if let Some(gap) = &attached.explorer_skipped {
         println!("  explorer: none ({gap})");
+    }
+    if let Some(explorer) = explorer_report
+        .as_ref()
+        .and_then(|r| r.created_explorer.as_ref())
+    {
+        println!("  explorer: {explorer} (defined)");
+    }
+    if let Some(var) = explorer_report
+        .as_ref()
+        .and_then(|r| r.api_key_var.as_ref())
+    {
+        println!("  explorer key: in ${var}");
     }
     ui::report_moved(&report.moved);
     if let Some(why) = &attached.signer_skipped {
@@ -470,6 +649,132 @@ mod tests {
     use crate::prompt::script::{Answer, Script};
     use chainz_rpc::RpcError;
     use std::time::Duration;
+
+    mod custom_entry {
+        use super::*;
+        use crate::prompt::script::Answer::{Text, Yes};
+        use chainz_core::testing::TempStore;
+        use chainz_testkit::Mock;
+        use serde_json::json;
+
+        /// An endpoint whose `eth_chainId` is `id`.
+        fn rpc(id: u64) -> (Mock, String) {
+            let mock = Mock::start(move |_| json!(format!("{id:#x}")).into());
+            let url = format!("http://127.0.0.1:{}", mock.port);
+            (mock, url)
+        }
+
+        fn store() -> TempStore {
+            TempStore::new(
+                "version = 2\n\n[chains.eth]\nid = 1\nrpc = \"a\"\n\n[chains.eth.rpcs.a]\nurl = \"https://eth.example\"\n",
+                None,
+            )
+        }
+
+        fn registry() -> Registry {
+            Registry {
+                entries: vec![],
+                cache_warning: None,
+            }
+        }
+
+        #[test]
+        fn a_configured_id_asks_whether_it_is_a_fork() {
+            let store = store();
+            let (_mock, url) = rpc(1);
+            // An answer is a `&'static str`.
+            let typed: &'static str = Box::leak(format!(" {url} ").into_boxed_str());
+            let mut script = Script::new([Text(typed), Yes(true), Text(" vnet ")]);
+            let custom =
+                ask_custom(&store.chainz, &AddArgs::default(), &registry(), &mut script).unwrap();
+            assert_eq!(
+                script.asked,
+                [
+                    "RPC URL",
+                    "Chain ID 1 is 'eth'. Is this a fork of 'eth'?",
+                    "Name"
+                ]
+            );
+            assert_eq!(
+                (custom.id, custom.parent.as_deref(), custom.name.as_str()),
+                (1, Some("eth"), "vnet")
+            );
+            assert_eq!(custom.url, url);
+            let mut script = Script::new([Text(typed), Yes(false)]);
+            let err = ask_custom(&store.chainz, &AddArgs::default(), &registry(), &mut script)
+                .err()
+                .unwrap();
+            assert_eq!(
+                err.to_string(),
+                "chain ID 1 is already configured as 'eth'; only a fork of it may share the ID"
+            );
+        }
+
+        #[test]
+        fn a_new_id_asks_only_for_the_name_and_url_flags_skip_their_questions() {
+            let store = store();
+            let (_mock, url) = rpc(4242);
+            let args = AddArgs {
+                urls: vec![url.clone()],
+                ..AddArgs::default()
+            };
+            let mut script = Script::new([Text("devnet")]);
+            let custom = ask_custom(&store.chainz, &args, &registry(), &mut script).unwrap();
+            assert_eq!(script.asked, ["Name"]);
+            assert_eq!(
+                (custom.id, custom.parent, custom.name.as_str()),
+                (4242, None, "devnet")
+            );
+            let args = AddArgs {
+                urls: vec![url],
+                name: Some("dev".into()),
+                ..AddArgs::default()
+            };
+            let mut script = Script::new([]);
+            assert_eq!(
+                ask_custom(&store.chainz, &args, &registry(), &mut script)
+                    .unwrap()
+                    .name,
+                "dev"
+            );
+        }
+
+        #[test]
+        fn an_unreachable_url_says_so() {
+            let store = store();
+            let args = AddArgs {
+                urls: vec!["http://127.0.0.1:1".into()],
+                ..AddArgs::default()
+            };
+            let err = ask_custom(&store.chainz, &args, &registry(), &mut Script::new([]))
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(
+                err.starts_with("could not read the chain ID from http://127.0.0.1:1"),
+                "{err}"
+            );
+        }
+
+        #[test]
+        fn the_explorer_is_optional() {
+            let store = store();
+            let mut script = Script::new([Text("")]);
+            assert!(
+                ask_explorer(&store.chainz, "vnet", &mut script)
+                    .unwrap()
+                    .is_none()
+            );
+            let mut script =
+                Script::new([Text(" https://api.example/verify "), Text(""), Text("KEY")]);
+            let explorer = ask_explorer(&store.chainz, "vnet", &mut script)
+                .unwrap()
+                .unwrap();
+            assert_eq!(explorer.api, "https://api.example/verify");
+            assert_eq!(explorer.url, None);
+            assert_eq!(explorer.key.as_deref().map(|k| k.as_str()), Some("KEY"));
+        }
+    }
 
     fn probed(answered: bool) -> Vec<(String, ProbeResult)> {
         let result = |ms, ok: bool| ProbeResult {
