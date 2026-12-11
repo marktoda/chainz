@@ -12,18 +12,18 @@ members = [
 default-members = ["crates/chainz"]
 
 [workspace.package]
-version = "2.2.0"
+version = "2.3.0"
 edition = "2024"
 rust-version = "1.90"
 repository = "https://github.com/marktoda/chainz"
 license = "MIT"
 
 [workspace.dependencies]
-chainz-os = { path = "crates/chainz-os", version = "2.2.0" }
-chainz-core = { path = "crates/chainz-core", version = "2.2.0" }
-chainz-rpc = { path = "crates/chainz-rpc", version = "2.2.0" }
-chainz-serve = { path = "crates/chainz-serve", version = "2.2.0" }
-chainz-tui = { path = "crates/chainz-tui", version = "2.2.0" }
+chainz-os = { path = "crates/chainz-os", version = "2.3.0" }
+chainz-core = { path = "crates/chainz-core", version = "2.3.0" }
+chainz-rpc = { path = "crates/chainz-rpc", version = "2.3.0" }
+chainz-serve = { path = "crates/chainz-serve", version = "2.3.0" }
+chainz-tui = { path = "crates/chainz-tui", version = "2.3.0" }
 # Unpublished; dev-dependencies only (no version, so `cargo package` drops it).
 chainz-testkit = { path = "crates/chainz-testkit" }
 anyhow = "1"

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.3.0 - 2026-12-11
 
 - `add`'s chain picker starts with "Custom chain": it asks for an RPC
   URL, reads the chain ID from it, asks whether the chain is a fork when

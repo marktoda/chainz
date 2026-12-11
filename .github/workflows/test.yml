@@ -87,12 +87,12 @@ jobs:
       - name: Checkout sources
         uses: actions/checkout@v4
 
-      # The baseline is the last release (v2.1.0). Move it at each
+      # The baseline is the last release (v2.2.0). Move it at each
       # release, so a slowdown is measured against what people run.
-      - name: Checkout the 2.1.0 baseline
+      - name: Checkout the 2.2.0 baseline
         uses: actions/checkout@v4
         with:
-          ref: 56bbf2c11eda6816b09f3b32d7295bc70cdb85e7
+          ref: 786afc15521b2f78d11a92d243dbfdeb49f585d4
           path: base
 
       - name: Install stable toolchain
