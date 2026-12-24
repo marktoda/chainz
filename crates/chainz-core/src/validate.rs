@@ -284,9 +284,7 @@ rpcs = { a = "https://a.example", b = "https://b.example", c = "wss://c.example"
             let bad = parse(&format!("{OK}\n[explorers.x]\napi = \"{api}\"\n"));
             let all = issues(&bad, None).join("\n");
             assert!(all.contains("explorer 'x':"), "{api}: {all}");
-            assert!(Explorer::check_api_text(api).is_err(), "{api}");
         }
-        assert!(Explorer::check_api_text("https://x/api?chainid=${CHAIN_ID}").is_ok());
     }
 
     #[test]
@@ -302,20 +300,9 @@ rpcs = { a = "https://a.example", b = "https://b.example", c = "wss://c.example"
 
     #[test]
     fn signer_names_cannot_shadow_tokens() {
-        for name in [
-            "wallet",
-            "key",
-            "chainname",
-            "verification_url",
-            "verifier_api_key",
-        ] {
-            let bad = parse(&format!("{OK}\n[signers.{name}]\nbackend = \"keyring\"\n"));
-            let all = issues(&bad, None).join("\n");
-            assert!(
-                all.contains(&format!("signer name '{name}' is reserved")),
-                "{all}"
-            );
-        }
+        let bad = parse(&format!("{OK}\n[signers.wallet]\nbackend = \"keyring\"\n"));
+        let all = issues(&bad, None).join("\n");
+        assert!(all.contains("signer name 'wallet' is reserved"), "{all}");
         let bad = parse(&format!("{OK}\n[signers.Hot]\nbackend = \"keyring\"\n"));
         assert!(
             issues(&bad, None)

@@ -387,8 +387,6 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
         _ => None,
     };
 
-    // The URLs, active first. The active one is checked unless it
-    // answered the ranking probe.
     let mut urls: Vec<String> = Vec::new();
     let check_active = match &found {
         Found::Listed(entry) if args.urls.is_empty() => {

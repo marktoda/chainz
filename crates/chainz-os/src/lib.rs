@@ -623,21 +623,6 @@ mod tests {
     }
 
     #[test]
-    fn try_lock_reports_a_held_lock() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("x.lock");
-        let first = open_private(&path).unwrap();
-        assert_eq!(mode(&path), 0o600);
-        assert!(try_lock(&first).unwrap());
-        // flock locks belong to the open file description: a second open
-        // of the same file contends, even in the same process.
-        let second = open_private(&path).unwrap();
-        assert!(!try_lock(&second).unwrap());
-        drop(first);
-        assert!(try_lock(&second).unwrap());
-    }
-
-    #[test]
     fn probes_see_a_held_lock_and_never_contend() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("locks/x.lock");
@@ -645,6 +630,7 @@ mod tests {
         assert!(!path.exists(), "a probe creates nothing");
         let held = try_lock_file(&path, Contention::GiveUp).unwrap().unwrap();
         assert_eq!(mode(path.parent().unwrap()), 0o700);
+        assert_eq!(mode(&path), 0o600);
         assert!(probe_lock(&path).unwrap());
         assert!(probe_lock(&path).unwrap());
         assert!(

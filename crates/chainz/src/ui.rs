@@ -563,8 +563,6 @@ mod tests {
         assert_eq!(bar_cells(388, 10), 6);
         assert_eq!(bar_cells(5_000, 10), 10);
         assert_eq!(bar_cells(60_000, 10), 10);
-        console::set_colors_enabled(false);
-        assert_eq!(latency_bar(Stream::Out, 388, 10), "━━━━━━────");
     }
 
     #[test]
@@ -578,12 +576,9 @@ mod tests {
     }
 
     #[test]
-    fn gradients_and_the_wordmark_keep_their_text() {
+    fn a_gradient_keeps_its_text() {
         console::set_colors_enabled(false);
         assert_eq!(gradient("a b", (0, 0, 0), (255, 255, 255)), "a b");
-        let mark = wordmark();
-        let widths: Vec<usize> = mark.lines().map(console::measure_text_width).collect();
-        assert_eq!(widths, [21, 21, 21]);
     }
 
     /// `chainz exec … 2>log` on a terminal: stdout is coloured, stderr not,

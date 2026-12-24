@@ -264,13 +264,11 @@ mod tests {
         single(json!({"method": method})).kind
     }
 
-    /// A block-shaped method reads no state at its block: fetching an old
-    /// block needs no archive node.
+    /// Fetching an old block needs no archive node.
     #[test]
-    fn block_methods_read_no_state_at_their_block() {
-        for m in METHODS.iter().filter(|m| m.params == Params::Block) {
-            assert_eq!(m.state_block, None, "{}", m.name);
-        }
+    fn an_old_block_needs_no_archive() {
+        let call = single(json!({"id":1,"method":"eth_getBlockByNumber","params":["0x1",false]}));
+        assert!(needs(&call, Some(1_000_000)) == Needs::default());
     }
 
     #[test]

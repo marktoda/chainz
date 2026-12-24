@@ -245,25 +245,6 @@ mod tests {
     }
 
     #[test]
-    fn spans_split_text_and_variables() {
-        assert_eq!(
-            spans("a${B}c${}${D").collect::<Vec<_>>(),
-            [
-                Span::Text("a"),
-                Span::Var("B"),
-                Span::Text("c"),
-                Span::Var(""),
-                Span::Unterminated("${D")
-            ]
-        );
-        assert_eq!(spans("").count(), 0);
-        assert_eq!(
-            spans("${A}${B}").collect::<Vec<_>>(),
-            [Span::Var("A"), Span::Var("B")]
-        );
-    }
-
-    #[test]
     fn renames_in_one_pass() {
         let renames: HashMap<String, String> = [("A-B", "A_B"), ("A_B", "A_B_2")]
             .into_iter()

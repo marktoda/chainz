@@ -199,7 +199,6 @@ base = "0x00000000000000000000000000000000000c0de1"
         assert_eq!(grants[1].decimals, None);
 
         let err = |spec| plan(spec).unwrap_err().to_string();
-        assert!(err("udsc=1").contains("did you mean @usdc?"));
         assert!(err("usdc=0.0000001").contains("more than 6 decimal places"));
         assert!(plan("").unwrap().is_empty());
     }

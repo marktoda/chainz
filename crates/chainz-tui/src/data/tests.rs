@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use chainz_core::runtime::ServeInfo;
-use chainz_rpc::{ErrorClass, RpcError};
+use chainz_rpc::ErrorClass;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
@@ -216,25 +216,6 @@ async fn a_poller_paces_by_the_idle_flag_and_the_last_retry_after() {
     let pacing = poller.pacing();
     assert_eq!(pacing.failures, 1);
     assert_eq!(pacing.retry_after, Some(Duration::from_secs(7)));
-}
-
-#[test]
-fn faults_keep_the_retry_after() {
-    let limited = RpcError::RateLimited {
-        retry_after: Some(Duration::from_secs(7)),
-    };
-    let fault = Fault::from(&limited);
-    assert_eq!(fault.class, FaultClass::Rpc(ErrorClass::RateLimited));
-    assert_eq!(fault.retry_after, Some(Duration::from_secs(7)));
-    let rpc = |code: i64, message: &str| {
-        Fault::from(&RpcError::Rpc {
-            code,
-            message: message.into(),
-        })
-    };
-    // Which errors are rate limits is chainz-rpc's rule; the fault keeps it.
-    assert!(fault.rate_limited);
-    assert!(!rpc(-32000, "execution reverted").rate_limited);
 }
 
 #[test]

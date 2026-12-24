@@ -337,7 +337,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn failures_map_the_same_for_both_proxies() {
+    fn failures_map_to_http_statuses() {
         let id = json!(7);
         let reply = |e: RpcError| Reply::failure(&e, &id, PINNED, "upstream");
         let limited = reply(RpcError::RateLimited { retry_after: None });

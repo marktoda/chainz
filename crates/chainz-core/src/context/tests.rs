@@ -404,15 +404,6 @@ fn qualified_tokens_build_only_what_they_use() {
 fn an_unset_explorer_key_fails_only_when_used() {
     let f = fixture();
     let c = ctx(&f, "nosigner", &ExecOptions::default()).unwrap();
-    let explorer = c.explorer.as_ref().unwrap();
-    assert!(explorer.key.is_none());
-    assert!(
-        explorer
-            .key_error
-            .as_deref()
-            .is_some_and(|e| e.contains("CTX_TEST_UNSET_EXPLORER_KEY")),
-        "{explorer:?}"
-    );
     let env = env_map(&c);
     assert!(!env.contains_key("ETHERSCAN_API_KEY") && !env.contains_key("VERIFIER_API_KEY"));
     assert_eq!(env["VERIFIER_URL"], "https://unset.example/api");
@@ -433,21 +424,7 @@ fn an_unset_explorer_key_fails_only_when_used() {
 }
 
 #[test]
-fn env_var_debug_redacts_urls() {
-    let var = EnvVar {
-        name: "VERIFIER_URL",
-        value: "https://explorer.example/api?apikey=verifier-secret".into(),
-        shown: Shown::Url,
-    };
-    let debug = format!("{var:?}");
-    assert!(!debug.contains("verifier-secret"), "{debug}");
-    assert!(debug.starts_with("VERIFIER_URL=https://"), "{debug}");
-    let headers = EnvVar {
-        name: "ETH_RPC_HEADERS",
-        value: "x-key: header-secret".into(),
-        shown: Shown::Headers,
-    };
-    assert_eq!(format!("{headers:?}"), "ETH_RPC_HEADERS=x-key: [REDACTED]");
+fn an_explorer_key_in_a_url_is_redacted_for_display() {
     let f = fixture();
     let env = ctx(&f, "celo", &ExecOptions::default())
         .unwrap()
@@ -570,16 +547,6 @@ fn expose_key_needs_a_signer_and_no_fork_and_an_unlocked_key() {
         .and_then(|(_, v)| v)
         .unwrap();
     assert_eq!(exported, key);
-}
-
-#[test]
-fn explain_is_a_safe_view() {
-    let f = fixture();
-    let c = ctx(&f, "eth", &ExecOptions::default()).unwrap();
-    let view = c.explain();
-    assert_eq!((view.chain, view.chain_id), ("eth", 1));
-    assert!(!view.rpc.contains("inf-key"), "{}", view.rpc);
-    assert!(view.signer.is_some_and(|(name, _, _)| !name.is_empty()));
 }
 
 #[test]

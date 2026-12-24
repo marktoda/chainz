@@ -5,7 +5,7 @@
 //!
 //! Two "slow" rules are kept on purpose: a listing (`ls`, `doctor`) judges a
 //! latency on its own (`chainz`'s `ui::Speed`), the dashboard against the
-//! chain's other endpoints (`chainz-tui`'s `SLOW_FACTOR`).
+//! median of every chain (`chainz-tui`'s `SLOW_FACTOR`).
 
 pub type Rgb = (u8, u8, u8);
 
@@ -197,8 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_chains_get_a_stable_readable_colour() {
-        assert_eq!(chain_rgb(4326), chain_rgb(4326));
+    fn unknown_chains_get_a_readable_colour_of_their_own() {
         assert_ne!(chain_rgb(31337), chain_rgb(31338));
         for id in [0, 2, 31337, 1868, u64::MAX] {
             let (r, g, b) = chain_rgb(id);

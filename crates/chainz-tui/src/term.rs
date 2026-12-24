@@ -5,7 +5,6 @@ use std::io::{self, Stdout, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::Receiver;
-use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -67,21 +66,15 @@ fn restore() {
     let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
 }
 
-/// Whether a panic on `panicking` should give the terminal back: only a
-/// panic of the UI thread, and only while the dashboard holds the screen.
-/// A worker's panic is caught by its runtime and the UI keeps drawing;
-/// restoring under it would leave it drawing on the normal screen.
-fn restores_on_panic(ui: ThreadId, panicking: ThreadId, on_screen: bool) -> bool {
-    panicking == ui && on_screen
-}
-
 impl Screen {
     fn enter() -> Result<Self> {
         let ui = std::thread::current().id();
+        // A worker's panic is caught by its runtime and the UI keeps
+        // drawing, so only the UI thread's restores the terminal.
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             let on_screen = ON_SCREEN.load(Ordering::SeqCst);
-            if restores_on_panic(ui, std::thread::current().id(), on_screen) {
+            if std::thread::current().id() == ui && on_screen {
                 restore();
             }
             previous(info);
@@ -456,17 +449,6 @@ fn quit_on_signals(rt: &tokio::runtime::Handle) -> Result<Arc<AtomicI32>> {
 mod tests {
     use super::*;
     use chainz_core::StorePaths;
-
-    #[test]
-    fn only_the_ui_thread_panicking_restores_the_terminal() {
-        let ui = std::thread::current().id();
-        let worker = std::thread::spawn(|| std::thread::current().id())
-            .join()
-            .unwrap();
-        assert!(restores_on_panic(ui, ui, true));
-        assert!(!restores_on_panic(ui, worker, true), "a tokio worker");
-        assert!(!restores_on_panic(ui, ui, false), "already restored");
-    }
 
     fn write_config(paths: &StorePaths, text: &str) {
         chainz_os::write_private(paths.config(), text.as_bytes()).unwrap();

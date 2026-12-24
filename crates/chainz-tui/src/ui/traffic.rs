@@ -239,7 +239,6 @@ pub(super) fn render(area: Rect, buf: &mut Buffer, ctx: Ctx) {
     } else if body.height < 14 {
         feed_in(body, buf);
     } else {
-        // Stacked: the feed gets half, the two tables share the rest.
         let feed = body.height / 2;
         let rest = body.height - feed;
         let upper = rest / 2;

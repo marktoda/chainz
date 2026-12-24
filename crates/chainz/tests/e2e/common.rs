@@ -144,7 +144,6 @@ impl Sandbox {
         String::from_utf8(out.stdout).unwrap()
     }
 
-    /// Write a file in the config directory, mode 0600.
     /// Write a file into the config dir as chainz does (owner-only).
     pub fn write(&self, name: &str, text: &str) {
         chainz_os::write_private(&self.dir().join(name), text.as_bytes()).unwrap();

@@ -49,17 +49,6 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// Rows of a screen that are not the tab's table or message: the title
-/// bar, the context line and the footer.
-pub const CHROME_ROWS: u16 = 3;
-
-/// The height of a screen just tall enough for a table of `rows` rows and
-/// its header (and never under six rows): what `--once` lays a message out
-/// in, chrome included.
-pub fn screen_height(rows: usize) -> u16 {
-    u16::try_from(rows).unwrap_or(u16::MAX - 8).max(6) + 1 + CHROME_ROWS
-}
-
 /// Smallest terminal the dashboard lays out in.
 const MIN_WIDTH: u16 = 28;
 const MIN_HEIGHT: u16 = 5;
@@ -130,26 +119,47 @@ fn draw_body(area: Rect, buf: &mut Buffer, ctx: Ctx, body: Body) {
     }
 }
 
-/// Render one frame off-screen and return it as text, one line per row,
-/// trailing blanks trimmed.
+/// A tab's body drawn off-screen, `width` cells wide and tall enough for
+/// all of it, as text: what `--once` prints.
+pub fn body_text(ctx: Ctx, width: u16, body: Body) -> String {
+    let rows = match &body.content {
+        Content::Message(lines) => lines.len(),
+        Content::Table { grid, .. } => grid.rows.len(),
+    };
+    // The context line, the header, and no fewer than six rows.
+    let height = u16::try_from(rows.max(6)).unwrap_or(u16::MAX - 2) + 2;
+    let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
+    draw_body(buf.area, &mut buf, ctx, body);
+    text(&buf)
+}
+
+/// A buffer as text, one line per row, trailing blanks trimmed.
+pub fn text(buf: &Buffer) -> String {
+    let area = buf.area;
+    let mut out = String::new();
+    for y in area.y..area.bottom() {
+        let mut line = String::new();
+        let mut x = area.x;
+        while x < area.right() {
+            let symbol = buf[(x, y)].symbol();
+            line.push_str(symbol);
+            // A wide character fills the cells after it.
+            x += u16::try_from(fmt::width(symbol)).unwrap_or(1).max(1);
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+/// Render one frame off-screen and return it as text.
 #[cfg(test)]
 pub fn render_text(ctx: Ctx, width: u16, height: u16) -> String {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| draw(frame, ctx)).unwrap();
-    let buf = terminal.backend().buffer();
-    let area = buf.area;
-    let mut out = String::new();
-    for y in area.y..area.bottom() {
-        let mut line = String::new();
-        for x in area.x..area.right() {
-            line.push_str(buf[(x, y)].symbol());
-        }
-        out.push_str(line.trim_end());
-        out.push('\n');
-    }
-    out
+    text(terminal.backend().buffer())
 }
 
 fn line_width(spans: &[Span]) -> u16 {
@@ -317,41 +327,17 @@ fn scroll_hint(
     }
 }
 
-/// How far down an area `height` rows tall a centred message of `lines`
-/// lines starts: a third of the room it leaves.
-fn message_top(lines: usize, height: u16) -> u16 {
-    let lines = u16::try_from(lines).unwrap_or(u16::MAX).min(height);
-    (height - lines) / 3
-}
-
-/// A centred message for a tab with nothing to show.
+/// A centred message for a tab with nothing to show, a third of the way
+/// down.
 fn empty(area: Rect, buf: &mut Buffer, lines: Vec<Line<'static>>) {
-    let top = area.y + message_top(lines.len(), area.height);
+    let height = u16::try_from(lines.len())
+        .unwrap_or(u16::MAX)
+        .min(area.height);
+    let top = area.y + (area.height - height) / 3;
     Paragraph::new(lines)
         .alignment(Alignment::Center)
         .wrap(Wrap { trim: true })
         .render(Rect::new(area.x, top, area.width, area.bottom() - top), buf);
-}
-
-/// [`empty`]'s message as plain text in an area `width` × `height`: blank
-/// lines down to where it starts, then each line centred as ratatui
-/// centres it (and cut, where [`empty`] would wrap).
-pub fn message_text(lines: &[Line], width: u16, height: u16) -> Vec<String> {
-    let top = message_top(lines.len(), height);
-    let mut out = vec![String::new(); usize::from(top)];
-    for line in lines {
-        let indent = (width / 2).saturating_sub(line_width(&line.spans) / 2);
-        let text = " ".repeat(usize::from(indent)) + &plain(line, u16::MAX);
-        out.push(fmt::cut(&text, usize::from(width)).trim_end().to_string());
-    }
-    out
-}
-
-/// A line's text without its styles, cut to `width` cells as a row that
-/// wide shows it, trailing blanks trimmed.
-pub fn plain(line: &Line, width: u16) -> String {
-    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-    fmt::cut(&text, usize::from(width)).trim_end().to_string()
 }
 
 /// Split `area` into the context line and the rest.

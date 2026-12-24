@@ -23,8 +23,8 @@ pub fn window(secs: u64) -> String {
     }
 }
 
-/// A base fee in gwei with magnitude-adaptive precision: `31`, `4.2`,
-/// `0.41`, `0.002`, `<0.001`.
+/// A base fee in gwei with magnitude-adaptive precision: `31.0`, `4.20`,
+/// `0.410`, `0.002`, `<0.001`.
 pub fn gwei(g: f64) -> String {
     if g == 0.0 {
         "0".into()

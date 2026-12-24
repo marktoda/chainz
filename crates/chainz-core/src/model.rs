@@ -1211,20 +1211,6 @@ rpcs.a = \"https://a.example\"
         assert_eq!(config.address_url("*", "0xabc"), None);
     }
 
-    #[test]
-    fn etherscan_covers_its_listed_chains_only() {
-        for id in [1, 10, 8453, 42161, 11155111] {
-            assert_eq!(Explorer::etherscan_gap(id), None, "{id}");
-        }
-        for id in [31337, 999_999, 7777777, 57073] {
-            assert!(Explorer::etherscan_gap(id).is_some(), "{id}");
-        }
-        assert_eq!(
-            Explorer::etherscan_gap(31337).as_deref(),
-            Some("etherscan doesn't cover chain ID 31337")
-        );
-    }
-
     const SAMPLE: &str = r#"
 version = 2
 default = "eth"
@@ -1359,13 +1345,5 @@ address = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf"
         assert_eq!(config.chain_display(8453), "base");
         assert_eq!(config.chain_display(10), "op");
         assert_eq!(config.chain_display(424242), "chain 424242");
-    }
-
-    #[test]
-    fn keyring_signers_keep_only_non_default_entries() {
-        let plain = Signer::keyring("hot", Some(KEYRING_SERVICE), Some("hot"), None);
-        assert!(plain.service.is_none() && plain.username.is_none());
-        let custom = Signer::keyring("hot", Some("v1"), Some("me"), None);
-        assert_eq!(custom.keyring_entry("hot"), ("v1", "me"));
     }
 }

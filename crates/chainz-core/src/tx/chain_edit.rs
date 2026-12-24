@@ -409,6 +409,24 @@ impl Tx {
     /// changes are [`Chain::changes`] from before to after (so a no-op
     /// edit reports none), then the explorer's own and the rename.
     pub fn edit_chain(&mut self, name: &str, edit: &ChainEdit) -> Result<EditReport> {
+        // Every field by name, so a new one can't be left unapplied.
+        let ChainEdit {
+            rpc: _,
+            add_rpcs: _,
+            headers: _,
+            clear_headers: _,
+            remove_rpcs: _, // these: edit_endpoint
+            failover,
+            explorer: _,
+            explorer_api: _,
+            explorer_url: _,
+            api_key: _, // these: edit_explorer
+            parent,
+            signer,
+            add_aliases,
+            remove_aliases,
+            name: new_name,
+        } = edit;
         let config = self.config()?;
         let chain = config.chain(name)?.clone();
         let mut report = EditReport {
@@ -417,7 +435,7 @@ impl Tx {
         };
         self.edit_endpoint(name, &chain, edit, &mut report)?;
 
-        if let Some(failover) = &edit.failover {
+        if let Some(failover) = failover {
             let chain = &self.config()?.chains[name];
             for f in failover {
                 chain.check_failover(name, f)?;
@@ -427,7 +445,7 @@ impl Tx {
 
         let explorer_changes = self.edit_explorer(name, edit, &mut report)?;
 
-        if let Some(parent) = &edit.parent {
+        if let Some(parent) = parent {
             if let Some(parent) = parent {
                 config.check_parent(name, parent)?;
             }
@@ -437,7 +455,7 @@ impl Tx {
             })?;
         }
 
-        if let Some(signer) = &edit.signer {
+        if let Some(signer) = signer {
             if let Some(signer) = signer {
                 config.check_signer(signer)?;
             }
@@ -448,12 +466,12 @@ impl Tx {
         }
 
         if let Some(aliases) = edit.aliases_after(name, &chain) {
-            for alias in &edit.remove_aliases {
+            for alias in remove_aliases {
                 if !chain.matches_alias(alias) {
                     bail!("chain '{name}' has no alias '{alias}'");
                 }
             }
-            for alias in &edit.add_aliases {
+            for alias in add_aliases {
                 names::check_alias(alias.trim())?;
             }
             self.set_aliases(name, &aliases)?;
@@ -462,7 +480,7 @@ impl Tx {
         let after = self.config()?.chains[name].clone();
         report.changes = Chain::changes(&chain, &after);
         report.changes.extend(explorer_changes);
-        if let Some(new) = &edit.name
+        if let Some(new) = new_name
             && new != name
         {
             self.rename_chain(name, new)?;
@@ -480,13 +498,8 @@ impl Tx {
         edit: &ChainEdit,
         report: &mut EditReport,
     ) -> Result<()> {
-        // New endpoints are added (a new `--rpc` URL activated), the header
-        // flags on the one they name. Else the header flags apply to the
-        // `--rpc` endpoint, or the active one.
         let secrets = self.secrets()?;
         let choice = edit.rpc_choice(name, chain, &secrets.vars)?;
-        // Checked and named by `added_with`; literal secrets move into
-        // variables on the way in.
         for (ep_name, endpoint, role) in
             edit.added_with(name, chain, choice.as_ref(), &secrets.vars)?
         {
@@ -499,7 +512,6 @@ impl Tx {
             report.added_endpoints.push(ep_name);
         }
         match choice {
-            // Added and activated above, with the header flags.
             Some(RpcChoice::New(..)) => {}
             Some(RpcChoice::Existing(ep_name)) => {
                 self.edit_headers(name, chain, &ep_name, edit, report)?;
@@ -507,7 +519,6 @@ impl Tx {
                     self.set_active(name, &ep_name)?;
                 }
             }
-            // On the `--add-rpc` endpoint, added above.
             None if edit.headers_on_added()? => {}
             None => self.edit_headers(name, chain, &chain.rpc, edit, report)?,
         }

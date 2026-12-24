@@ -1330,10 +1330,9 @@ async fn with_nowhere_else_to_go_requests_queue_in_the_bucket() {
     assert_eq!(arrivals.len(), 10);
     let mut burst = arrivals[2..].to_vec();
     burst.sort();
-    // Old behaviour: the requests the bucket couldn't fit in 2 s slept 2 s
-    // and then all went at once. Now they go about 1/rate apart. (Two may
-    // land close together: a success that raises the rate mid-burst moves
-    // a later reservation earlier.)
+    // The requests go about 1/rate apart. (Two may land close together: a
+    // success that raises the rate mid-burst moves a later reservation
+    // earlier.)
     let offsets: Vec<_> = arrivals.iter().map(|t| *t - arrivals[0]).collect();
     for three in burst.windows(3) {
         let span = three[2] - three[0];

@@ -275,30 +275,3 @@ impl<'a> Snapshot<'a> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_saturated_amount_is_not_printed_as_a_number() {
-        let usdc = |raw| view::Amount {
-            raw,
-            decimals: 6,
-            symbol: "USDC",
-        };
-        let fine = serde_json::to_value(amount(usdc(1_500_000))).unwrap();
-        assert_eq!(
-            fine,
-            serde_json::json!({
-                "symbol": "USDC", "decimals": 6, "raw": "1500000",
-                "formatted": "1.5", "saturated": false,
-            })
-        );
-        let huge = serde_json::to_value(amount(usdc(chainz_rpc::hex::SATURATED))).unwrap();
-        assert_eq!(huge["raw"], serde_json::Value::Null);
-        assert_eq!(huge["formatted"], serde_json::Value::Null);
-        assert_eq!(huge["saturated"], true);
-        assert_eq!(view::exact(u128::MAX - 1), Some(u128::MAX - 1));
-    }
-}

@@ -482,7 +482,6 @@ fn migrate_chains(
         }
     }
 
-    // One plan per chain ID.
     let mut plans: Vec<ChainPlan> = Vec::new();
     let mut owner: Vec<usize> = Vec::with_capacity(chains.len());
     let mut by_id: HashMap<u64, usize> = HashMap::new();
@@ -570,7 +569,6 @@ fn migrate_chains(
         }
     }
 
-    // A chain needs an endpoint.
     plans.retain(|plan| {
         if plan.rpcs.is_empty() {
             summary.attention.push(format!(
@@ -595,7 +593,6 @@ fn migrate_chains(
         }
     }
 
-    // Aliases: an alias another chain already answers to is dropped.
     let mut answers: HashMap<String, String> = plans
         .iter()
         .map(|p| (p.name.clone(), p.name.clone()))

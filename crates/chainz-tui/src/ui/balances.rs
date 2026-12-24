@@ -55,7 +55,6 @@ pub(crate) fn body(ctx: Ctx) -> Body {
     let shown = ctx.app.signer.min(state.signers.len() - 1);
     let signer = &state.signers[shown];
 
-    // The signers as chips, the shown one marked.
     let mut chips = vec![Span::styled("signer ", t.dim())];
     for (i, s) in state.signers.iter().enumerate() {
         let address = match &s.address {

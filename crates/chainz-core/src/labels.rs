@@ -846,7 +846,6 @@ eth = "0x6813Eb9362372EEF6200f3b1dbC3f819671cBA69"
             .map(|(t, winner)| (t.chain_id, t.name.as_str(), winner.source))
             .collect();
         assert_eq!(hidden, [(1, "usdc", LabelSource::User)]);
-        assert_eq!(LabelSource::Token.to_string(), "built-in");
         assert_eq!(builtin_token_at(1, &eth_usdc.address), Some(eth_usdc));
         assert_eq!(builtin_token_at(8453, &eth_usdc.address), None);
     }

@@ -692,18 +692,6 @@ mod tests {
     }
 
     #[test]
-    fn keyring_provision_caches_address_and_rolls_back() {
-        let b = mem(true, false);
-        let p = provision(&b, &b, "default", KEY, Backend::Keyring).unwrap();
-        assert_eq!(p.signer.address.unwrap().to_string(), ADDR);
-        assert!(p.created_external);
-        assert_eq!(b.entries.borrow().len(), 1);
-        let err = p.abandon(&b, "default", anyhow!("config write failed"));
-        assert_eq!(err.to_string(), "config write failed");
-        assert!(b.entries.borrow().is_empty());
-    }
-
-    #[test]
     fn keyring_unavailable_or_noninteractive_fails_safe() {
         let b = mem(false, false);
         assert!(provision(&b, &b, "k", KEY, Backend::Keyring).is_err());

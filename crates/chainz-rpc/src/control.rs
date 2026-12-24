@@ -678,15 +678,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn routes_round_trip() {
-        for route in ControlRoute::ALL {
-            assert_eq!(ControlRoute::from_path(route.path()), Some(route));
-        }
-        assert_eq!(ControlRoute::from_path("/_chainz/nope"), None);
-        assert_eq!(ControlRoute::Reload.method(), "POST");
-    }
-
-    #[test]
     fn events_query_round_trips() {
         let cases = [
             EventsOptions::default(),

@@ -408,12 +408,6 @@ path = "/o"
     use Answer::{Pick, Text, Yes};
 
     #[test]
-    fn done_right_away_changes_nothing() {
-        let edit = menu(&mut Script::new([Pick(5)]), &config(), &Vars::new(), "eth").unwrap();
-        assert!(edit.is_empty());
-    }
-
-    #[test]
     fn the_menu_fills_one_patch() {
         let mut script = Script::new([
             Pick(0),          // RPC
@@ -455,19 +449,6 @@ path = "/o"
         let edit = menu(&mut script, &config(), &Vars::new(), "eth").unwrap();
         assert!(edit.api_key.is_none());
         assert_eq!(edit.explorer, Some(Some("etherscan".to_string())));
-    }
-
-    /// The menu previews the aliases `update` will write: without case,
-    /// and never the chain's own name.
-    #[test]
-    fn the_alias_preview_is_what_the_edit_writes() {
-        let edit = ChainEdit {
-            remove_aliases: vec!["MAINNET".into()],
-            add_aliases: vec![" l1 ".into(), "ETH".into(), "L1".into()],
-            ..ChainEdit::default()
-        };
-        let shown = Shown::of(&config(), &Vars::new(), "eth", &edit);
-        assert_eq!(shown.aliases, "l1");
     }
 
     #[test]

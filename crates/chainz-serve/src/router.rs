@@ -534,8 +534,7 @@ mod tests {
     fn tx_hash_is_checked_not_sliced() {
         let hash = format!("0x{}", "aB".repeat(32));
         assert_eq!(tx_hash(&hash), Some(hash.to_ascii_lowercase()));
-        // 66 bytes, but a multi-byte character straddles byte 2: slicing
-        // `[2..]` panicked here.
+        // 66 bytes, but a multi-byte character straddles byte 2.
         let straddle = format!("a\u{e9}{}", "b".repeat(63));
         assert_eq!(straddle.len(), 66);
         assert_eq!(tx_hash(&straddle), None);

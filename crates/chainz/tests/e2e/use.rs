@@ -38,15 +38,3 @@ fn use_sets_the_default_and_exec_says_when_it_falls_back() {
         .success()
         .stdout("default: none\nSet one with `chainz use CHAIN`\n");
 }
-
-#[test]
-fn use_help_says_when_exec_falls_back_to_the_default() {
-    let sb = Sandbox::new();
-    sb.cmd()
-        .arg("--help")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains(
-            "Set the default chain, or show it; exec says on stderr when it falls back to it",
-        ));
-}

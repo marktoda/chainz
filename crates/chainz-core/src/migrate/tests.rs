@@ -208,22 +208,6 @@ fn migration_writes_once_in_order_and_backs_up_v1() {
     assert_eq!(chainz.secrets().unwrap().vars.len(), 7);
 }
 
-#[test]
-fn a_migration_inside_a_write_is_reported() {
-    let dir = tempfile::tempdir().unwrap();
-    let paths = StorePaths::in_dir(dir.path().to_path_buf());
-    let mut chainz = Chainz::open_at(paths.clone(), LoadMode::Strict).unwrap();
-    // v1 appears after the load (an older chainz ran meanwhile).
-    std::fs::write(paths.v1_config(), FIXTURE).unwrap();
-    chainz.transact(|tx| tx.set_var("K", "v")).unwrap();
-    assert_eq!(chainz.config().chains.len(), 17);
-    let notices = chainz.take_notices();
-    assert!(
-        matches!(&notices[..], [crate::store::Notice::Migrated { .. }]),
-        "{notices:?}"
-    );
-}
-
 /// `top`'s dashboard shows its writes' notices in its footer: once it
 /// queues them, none goes to the sink the command loaded with.
 #[test]

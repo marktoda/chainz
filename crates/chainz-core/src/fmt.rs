@@ -139,15 +139,7 @@ mod tests {
 
     #[test]
     fn sparklines_are_flat_when_steady_and_always_their_width() {
-        let bars = |line: Vec<Spark>| -> String {
-            line.iter()
-                .map(|c| match c {
-                    Spark::Unseen => '·',
-                    Spark::Bar(bar, _) => *bar,
-                    Spark::Failed => '×',
-                })
-                .collect()
-        };
+        let bars = |line: Vec<Spark>| line.into_iter().map(Spark::glyph).collect::<String>();
         let steady = [Some(50), Some(52), Some(49), Some(51)];
         assert_eq!(bars(sparkline(&steady, 6)), "··▁▁▁▁");
         assert_eq!(bars(sparkline(&[Some(50), None, Some(400)], 3)), "▁×█");

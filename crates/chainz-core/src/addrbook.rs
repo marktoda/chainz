@@ -128,14 +128,8 @@ impl Labeler {
         }
     }
 
-    /// Rewrite one line (or any chunk of text) into `out`.
-    #[cfg(test)]
-    fn rewrite(&self, text: &[u8], out: &mut Vec<u8>) {
-        self.rewrite_after(&[], text, out);
-    }
-
-    /// [`Self::rewrite`] for text that follows `context` (the tail of what
-    /// came before it).
+    /// Rewrite `text` into `out`, given `context`, the tail of what came
+    /// before it.
     fn rewrite_after(&self, context: &[u8], text: &[u8], out: &mut Vec<u8>) {
         let mut copied = 0;
         let mut at = 0;
@@ -333,7 +327,7 @@ base = "{USDC_BASE}"
 
     fn rewrite(labeler: &Labeler, text: &str) -> String {
         let mut out = Vec::new();
-        labeler.rewrite(text.as_bytes(), &mut out);
+        labeler.filter(text.as_bytes(), &mut out).unwrap();
         String::from_utf8(out).unwrap()
     }
 

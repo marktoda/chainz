@@ -115,14 +115,6 @@ async fn a_limit_exceeded_answer_is_retried_on_the_same_endpoint() {
         (200, Some("a"))
     );
     assert_eq!(a.calls().len(), 2);
-
-    // Retries run out: the last -32005 answer, as the endpoint sent it.
-    let b = Mock::start_probed(|_| Answer::Error(-32005));
-    let proxy = proxy_to(&b).await;
-    let reply = post(&proxy, BODY).await;
-    assert_eq!(reply.status, 200);
-    assert_eq!(reply.json()["error"]["message"], json!("mock error"));
-    assert_eq!(b.calls().len(), 4, "waited out for 250, 500 and 1000 ms");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

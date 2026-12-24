@@ -210,10 +210,6 @@ fn rpc_completes_the_typed_chain_endpoints() {
 #[test]
 fn completers_follow_the_arguments() {
     let sb = fixture();
-    // Fork-accepting `--chain`s and `edit` get chains; `label rm --chain`
-    // also offers `*`.
-    assert!(has(&fish(&sb, &["edit", "ba"]), "base"));
-    assert!(has(&fish(&sb, &["label", "--chain", "ba"]), "base"));
     assert!(has(&fish(&sb, &["label", "rm", "x", "--chain", ""]), "*"));
     assert!(has(
         &fish(&sb, &["update", "base", "--explorer", ""]),

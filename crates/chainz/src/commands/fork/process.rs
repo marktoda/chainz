@@ -211,21 +211,15 @@ pub fn log_tail(path: &std::path::Path, from: u64, lines: usize) -> String {
 pub struct AnvilSpec<'a> {
     /// `--fork-url`: the supervisor's proxy (never a URL holding a secret).
     pub fork_url: &'a str,
-    /// `--port`.
     pub port: u16,
-    /// `--fork-block-number`.
     pub block: Option<u64>,
-    /// `--chain-id`.
     pub chain_id: Option<u64>,
 }
 
-/// The program a fork runs.
 const ANVIL: &str = "anvil";
-/// Anvil's port flag: in [`AnvilSpec::args`] and [`AnvilSpec::started`].
 const PORT_FLAG: &str = "--port";
 
 impl AnvilSpec<'_> {
-    /// Anvil's arguments.
     pub fn args(&self) -> Vec<String> {
         let mut args = vec![
             "--fork-url".to_string(),
@@ -341,7 +335,6 @@ mod tests {
         assert!(!anvil_alive(dead, None));
         // This test process is alive, but is not anvil.
         let me = std::process::id();
-        assert!(pid_exists(me));
         assert!(!anvil_alive(me, None));
         assert!(!anvil_alive(0, None));
     }
@@ -391,12 +384,7 @@ mod tests {
             anvil_pid: std::process::id(),
             ..ForkRecord::sample("gone-fork", "base", 8601)
         };
-        std::fs::create_dir_all(rt.forks_dir()).unwrap();
-        std::fs::write(
-            rt.forks_dir().join("gone-fork.json"),
-            serde_json::to_vec(&record).unwrap(),
-        )
-        .unwrap();
+        chainz_core::testing::dead_fork(&rt, &record);
         assert_eq!(reap(&rt).unwrap(), ["gone-fork"]);
         assert!(std::fs::read_dir(rt.forks_dir()).unwrap().next().is_none());
     }

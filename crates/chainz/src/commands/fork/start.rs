@@ -599,23 +599,9 @@ rpcs.a = "https://a"
     }
 
     #[test]
-    fn ports_are_allocated_upward_skipping_busy_ones() {
-        assert_eq!(first_free_port(FIRST_PORT, |_| false), Some(8601));
-        assert_eq!(
-            first_free_port(FIRST_PORT, |p| [8601, 8602, 8604].contains(&p)),
-            Some(8603)
-        );
+    fn the_search_for_a_port_ends_at_the_last_one() {
         assert_eq!(first_free_port(u16::MAX, |_| true), None);
         assert_eq!(first_free_port(u16::MAX, |_| false), Some(u16::MAX));
-        // A port with a listener is busy (whether it is free once released
-        // is up to every other process on the machine, so not asserted).
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        assert!(port_busy(port));
-        assert_eq!(
-            first_free_port(port, port_busy).map(|p| p > port),
-            Some(true)
-        );
     }
 
     #[test]

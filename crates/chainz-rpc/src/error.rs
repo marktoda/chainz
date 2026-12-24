@@ -259,7 +259,6 @@ mod tests {
             }
             .is_rate_limited()
         );
-        // A cut-off body keeps its old class and text on the wire.
         assert_eq!(RpcError::BodyRead.class(), ErrorClass::Invalid);
         assert_eq!(
             RpcError::BodyRead.to_string(),

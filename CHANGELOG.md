@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+- A fork with its own chain ID gets its parent's `@labels` everywhere, not
+  only in `exec`: `label ls --chain`, the `label` filter, completion,
+  `fork --fund` and `top`.
+- A chain added with `--parent` is never offered what describes the public
+  network it forks: `init` and `signer add` no longer attach Etherscan to
+  it, `doctor --discover` refuses it (its parent's public RPCs would have
+  been added as the fork's), and it doesn't take the parent's chainlist
+  name as an alias.
+- Endpoint history follows the URL: an endpoint pointed at another URL, or
+  two chains with one ID and endpoint name, no longer share latency and
+  errors.
+- `update --explorer`, `--explorer-api`, `--explorer-url` and `--api-key`
+  all apply when given together (with `--explorer etherscan` the URLs were
+  dropped); the browser URL is checked like the API URL; the key goes to
+  the variable the explorer reads. `--no-explorer` with either URL flag is
+  a usage error.
+- `doctor` reports a literal credential in an explorer's URLs.
+- "Chain ID N is already configured" suggests `--parent` only for a chain
+  that can be a parent, and `--parent` completes only those.
+- `signer rm` and `signer mv` keep a keyring entry another signer uses.
+- `serve` reports a broken config once per change to the file, not twice a
+  second.
+- The Custom chain entry says so when the URL needs `${CHAIN_ID}`, which is
+  what it is asking the URL for.
+
 ## 2.3.0 - 2026-12-11
 
 - `add`'s chain picker starts with "Custom chain": it asks for an RPC

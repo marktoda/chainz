@@ -16,7 +16,7 @@ use crate::model::{State, Status};
 use crate::plan::Plan;
 use crate::snapshot;
 use crate::ui::theme::Theme;
-use crate::ui::{self, Body, Content, Ctx};
+use crate::ui::{self, Content, Ctx};
 
 /// Prints a warning for `--once` (an unreadable gateway record, a health
 /// history that cannot be saved); the live dashboard shows them in its
@@ -24,7 +24,7 @@ use crate::ui::{self, Body, Content, Ctx};
 pub type WarnFn = Box<dyn FnMut(&str)>;
 
 /// The width the text tables are laid out for.
-pub(crate) const WIDTH: u16 = 120;
+const WIDTH: u16 = 120;
 
 /// Poll every chain once and print the result; warnings go to `warn`.
 pub(crate) fn run(
@@ -66,56 +66,47 @@ pub(crate) fn run(
 /// balances read) are left out of the Balances tables and named in one
 /// line after them.
 pub(crate) fn text(state: &State, now_ms: u64) -> String {
-    // The room a message gets: what the screen would leave under the
-    // context line if it were just tall enough for every chain.
-    let room = ui::screen_height(state.chains.len()) - ui::CHROME_ROWS;
-    let mut frames = Vec::new();
-    let down = pages(state, |app, state, heading| {
+    let theme = Theme::new(false);
+    let mut app = App::default();
+    let page = |app: &App, state: &State, heading: Option<String>| {
         let ctx = Ctx {
             app,
             state,
-            theme: Theme::new(false),
+            theme,
             now_ms,
         };
-        let body = match app.tab {
+        let mut body = match app.tab {
             Tab::Balances => ui::balances::body(ctx),
             _ => ui::chains::body(ctx),
         };
-        frames.push(frame(body, heading, room));
-    });
-    let signed = state.signers.iter().any(|s| s.address.is_some());
-    if signed && !down.is_empty() {
-        frames.push(skipped_note(&down));
-    }
-    let mut out = frames.join("\n\n");
-    out.truncate(out.trim_end().len());
-    out.push('\n');
-    out
-}
-
-/// The tabs `--once` prints, in order, each to `page` with the state it
-/// shows and the heading that replaces its context line: the Chains tab,
-/// then the Balances tab of each signer with a cached address, without
-/// the chains that are down. Returns those chains' names.
-pub(crate) fn pages(
-    state: &State,
-    mut page: impl FnMut(&App, &State, Option<String>),
-) -> Vec<String> {
-    let mut app = App::default();
-    page(&app, state, None);
+        if let Some(heading) = heading {
+            body.context = Some(vec![vec![heading.into()]]);
+        }
+        if let Content::Table { selected, .. } = &mut body.content {
+            *selected = None;
+        }
+        ui::body_text(ctx, WIDTH, body).trim_end().to_string()
+    };
+    let mut pages = vec![page(&app, state, None)];
     app.tab = Tab::Balances;
     let (up, down) = without_down_chains(state);
+    let mut signed = false;
     for (i, signer) in up.signers.iter().enumerate() {
-        if let Some(address) = signer.address
-            && !up.chains.is_empty()
-        {
+        let Some(address) = signer.address else {
+            continue;
+        };
+        signed = true;
+        if !up.chains.is_empty() {
             app.signer = i;
             // The signer chips become one plain heading.
-            let heading = format!(" signer {} {}", signer.name, address.to_checksum());
-            page(&app, &up, Some(heading));
+            let heading = format!("signer {} {}", signer.name, address.to_checksum());
+            pages.push(page(&app, &up, Some(heading)));
         }
     }
-    down
+    if signed && !down.is_empty() {
+        pages.push(skipped_note(&down));
+    }
+    pages.join("\n\n") + "\n"
 }
 
 /// `state` without the chains that are down and have no balances to
@@ -141,22 +132,4 @@ fn skipped_note(down: &[String]) -> String {
         " balances skipped on down chains: {}",
         chainz_core::fmt::names_or_count(down, "chain")
     )
-}
-
-/// One tab's body as text: the context line (or `heading`), then the
-/// table, or the message laid out as on a screen with `room` lines under
-/// the context line.
-fn frame(body: Body, heading: Option<String>, room: u16) -> String {
-    let theme = Theme::new(false);
-    let mut lines = vec![match (heading, body.context) {
-        (Some(heading), _) => heading,
-        (None, Some(parts)) => ui::plain(&ui::context_line(WIDTH, theme, parts), WIDTH),
-        (None, None) => String::new(),
-    }];
-    match body.content {
-        Content::Message(message) => lines.extend(ui::message_text(&message, WIDTH, room)),
-        Content::Table { grid, .. } => lines.extend(grid.plain_lines(WIDTH)),
-    }
-    let lines: Vec<&str> = lines.iter().map(|l| l.trim_end()).collect();
-    lines.join("\n").trim_end().to_string()
 }

@@ -180,7 +180,7 @@ fn etherscan_key(config: &Config, ask: &mut dyn Ask) -> Result<Option<Zeroizing<
         if not.is_empty() {
             return Ok(None);
         }
-        println!("Every chain has an explorer");
+        println!("No chain is missing an explorer");
         return Ok(None);
     }
     if !ask.confirm(
