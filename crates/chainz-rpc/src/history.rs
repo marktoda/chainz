@@ -45,9 +45,11 @@ impl HealthSample {
 }
 
 /// The endpoint a history belongs to: its chain, its name, and the URL it
-/// is configured with (as written, `${VAR}`s unexpanded). A name that comes
-/// to stand for another URL starts a new history: the old one's samples
-/// and capabilities say nothing about the new node.
+/// is configured with (as written, `${VAR}`s unexpanded). Each URL has a
+/// history of its own: another node's samples and capabilities say nothing
+/// about this one, whether the name moved to a new URL or two chains
+/// sharing an ID (a fork and its parent) both have an endpoint of that
+/// name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EndpointId<'a> {
     pub chain_id: u64,
@@ -67,8 +69,31 @@ impl<'a> EndpointId<'a> {
     }
 
     fn key(&self) -> Key {
-        (self.chain_id, self.name.to_string())
+        Key {
+            url: Some(fingerprint(self.url)),
+            ..self.any_url()
+        }
     }
+
+    /// The key of a history written before URLs were kept.
+    fn any_url(&self) -> Key {
+        Key {
+            chain_id: self.chain_id,
+            endpoint: self.name.to_string(),
+            url: None,
+        }
+    }
+}
+
+/// An [`EndpointId`] as the file spells it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+struct Key {
+    chain_id: u64,
+    endpoint: String,
+    /// The [`fingerprint`] of the URL; `None` in files written before it
+    /// was kept, which stand for any URL without a history of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
 }
 
 /// A stable digest of a configured URL (FNV-1a, 64 bits, as hex): enough to
@@ -82,16 +107,16 @@ fn fingerprint(url: &str) -> String {
 
 #[derive(Debug, Clone, Default)]
 struct Entry {
-    /// The [`fingerprint`] of the URL the entry was recorded for; `None` in
-    /// files written before it was kept, which match any URL.
-    url: Option<String>,
     samples: VecDeque<HealthSample>,
     capabilities: Option<Capabilities>,
 }
 
 impl Entry {
-    fn is_for(&self, fingerprint: &str) -> bool {
-        self.url.as_deref().is_none_or(|url| url == fingerprint)
+    /// When it was last added to, in unix milliseconds.
+    fn last_ms(&self) -> u64 {
+        let probed = self.capabilities.as_ref().and_then(|c| c.probed_at);
+        let sampled = self.samples.back().map(|s| s.at_ms);
+        sampled.max(probed).unwrap_or(0)
     }
 }
 
@@ -108,17 +133,13 @@ struct FileVersion {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct FileEntry {
-    chain_id: u64,
-    endpoint: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
+    #[serde(flatten)]
+    key: Key,
     #[serde(default)]
     samples: Vec<HealthSample>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     capabilities: Option<Capabilities>,
 }
-
-type Key = (u64, String);
 
 /// Ring buffer ([`HealthStore::CAPACITY`] samples) per endpoint
 /// ([`EndpointId`]) plus cached capabilities, persisted as
@@ -136,6 +157,10 @@ pub struct HealthStore {
 impl HealthStore {
     /// Samples kept per endpoint.
     pub const CAPACITY: usize = 64;
+
+    /// Histories kept per chain ID and endpoint name, the most recently
+    /// added to: URLs no longer configured would pile up otherwise.
+    const URLS_PER_NAME: usize = 8;
 
     /// The file a store in `state_dir` lives in.
     pub fn path(state_dir: &Path) -> PathBuf {
@@ -271,14 +296,13 @@ impl HealthStore {
             let theirs = merged.entry(key.clone()).or_default();
             merge_entry(theirs, ours);
         }
+        drop_old_urls(&mut merged);
         let file = FileFormat {
             version: FORMAT_VERSION,
             endpoints: merged
                 .into_iter()
-                .map(|((chain_id, endpoint), e)| FileEntry {
-                    chain_id,
-                    endpoint,
-                    url: e.url,
+                .map(|(key, e)| FileEntry {
+                    key,
                     samples: e.samples.into(),
                     capabilities: e.capabilities,
                 })
@@ -288,32 +312,37 @@ impl HealthStore {
         chainz_os::write_private(&path, &json)
     }
 
-    /// The history of `id`, unless it was recorded for another URL.
     fn entry(&self, id: EndpointId<'_>) -> Option<&Entry> {
-        let entry = self.entries.get(&id.key())?;
-        entry.is_for(&fingerprint(id.url)).then_some(entry)
+        self.entries
+            .get(&id.key())
+            .or_else(|| self.entries.get(&id.any_url()))
     }
 
-    /// The history of `id` to add to, started afresh when the one kept was
-    /// recorded for another URL.
     fn entry_mut(&mut self, id: EndpointId<'_>) -> &mut Entry {
-        let url = fingerprint(id.url);
-        let entry = self.entries.entry(id.key()).or_default();
-        if !entry.is_for(&url) {
-            *entry = Entry::default();
+        let started = self.entry(id).cloned().unwrap_or_default();
+        self.entries.entry(id.key()).or_insert(started)
+    }
+}
+
+/// Keep the [`HealthStore::URLS_PER_NAME`] histories last added to of each
+/// chain ID and endpoint name.
+fn drop_old_urls(entries: &mut BTreeMap<Key, Entry>) {
+    let mut by_name: BTreeMap<(u64, String), Vec<(u64, Key)>> = BTreeMap::new();
+    for (key, entry) in entries.iter() {
+        by_name
+            .entry((key.chain_id, key.endpoint.clone()))
+            .or_default()
+            .push((entry.last_ms(), key.clone()));
+    }
+    for mut urls in by_name.into_values() {
+        urls.sort_by(|a, b| b.cmp(a));
+        for (_, key) in urls.into_iter().skip(HealthStore::URLS_PER_NAME) {
+            entries.remove(&key);
         }
-        entry.url = Some(url);
-        entry
     }
 }
 
 fn merge_entry(into: &mut Entry, ours: &Entry) {
-    if into.url != ours.url && ours.url.is_some() {
-        // The endpoint's URL changed since that was written: ours is the
-        // history of the URL configured now.
-        *into = ours.clone();
-        return;
-    }
     for s in &ours.samples {
         if !into.samples.contains(s) {
             into.samples.push_back(s.clone());
@@ -378,9 +407,8 @@ fn read_entries(path: &Path) -> io::Result<Option<BTreeMap<Key, Entry>>> {
             samples.pop_front();
         }
         entries.insert(
-            (fe.chain_id, fe.endpoint),
+            fe.key,
             Entry {
-                url: fe.url,
                 samples,
                 capabilities: fe.capabilities,
             },
@@ -550,38 +578,59 @@ mod tests {
         assert_eq!(s.last().unwrap().at_ms, 99);
     }
 
+    /// A name moved to another URL, or two chains sharing an ID that both
+    /// have an endpoint of that name (a fork and its parent).
     #[test]
-    fn a_name_reused_for_another_url_starts_a_new_history() {
+    fn each_url_behind_a_name_has_its_own_history() {
         let dir = tempfile::tempdir().unwrap();
         let old = EndpointId::new(1, "a", "https://old.example/");
         let new = EndpointId::new(1, "a", "https://new.example/");
-        let mut store = HealthStore::load(dir.path()).unwrap();
-        store.record(old, sample(1, 5, true));
         let archive = Capabilities {
             archive: Some(true),
             probed_at: Some(1),
             ..Default::default()
         };
-        store.set_capabilities(old, archive);
-        store.save().unwrap();
+        // Loaded before the other process writes, and saved after it.
+        let mut running = HealthStore::load(dir.path()).unwrap();
+        running.record(old, sample(1, 5, true));
+        running.set_capabilities(old, archive);
+        running.save().unwrap();
 
-        // Another process, with the name now on another URL: nothing of
-        // the old node is taken for the new one's.
-        let mut loaded = HealthStore::load(dir.path()).unwrap();
-        assert!(loaded.capabilities(new).is_none());
-        assert!(loaded.samples(new).is_empty());
-        assert!(loaded.capabilities(old).is_some());
-        loaded.record(new, sample(2, 7, true));
-        loaded.save().unwrap();
-        let reloaded = HealthStore::load(dir.path()).unwrap();
-        assert_eq!(reloaded.samples(new), vec![sample(2, 7, true)]);
-        assert!(reloaded.capabilities(new).is_none());
-        assert!(reloaded.capabilities(old).is_none());
+        let mut other = HealthStore::load(dir.path()).unwrap();
+        assert!(other.capabilities(new).is_none());
+        assert!(other.samples(new).is_empty());
+        other.record(new, sample(2, 7, true));
+        other.save().unwrap();
+        running.record(id(10, "b"), sample(3, 5, true));
+        running.save().unwrap();
+
+        let saved = HealthStore::load(dir.path()).unwrap();
+        assert_eq!(saved.samples(new), vec![sample(2, 7, true)]);
+        assert!(saved.capabilities(new).is_none());
+        assert_eq!(saved.samples(old), vec![sample(1, 5, true)]);
+        assert!(saved.capabilities(old).is_some());
         assert!(
             !fs::read_to_string(dir.path().join(FILE_NAME))
                 .unwrap()
                 .contains("example")
         );
+    }
+
+    #[test]
+    fn histories_of_urls_long_gone_are_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = HealthStore::load(dir.path()).unwrap();
+        let urls: Vec<String> = (0..20).map(|n| format!("https://{n}.example/")).collect();
+        for (at, url) in (1..).zip(&urls) {
+            store.record(EndpointId::new(1, "a", url), sample(at, 5, true));
+        }
+        store.record(id(1, "b"), sample(1, 5, true));
+        store.save().unwrap();
+        let saved = HealthStore::load(dir.path()).unwrap();
+        let kept = |url: &String| saved.latest(EndpointId::new(1, "a", url)).is_some();
+        assert!(kept(&urls[19]));
+        assert!(!kept(&urls[0]));
+        assert!(saved.latest(id(1, "b")).is_some());
     }
 
     #[test]
@@ -594,6 +643,12 @@ mod tests {
         .unwrap();
         let store = HealthStore::load(dir.path()).unwrap();
         assert_eq!(store.samples(id(1, "a")), vec![sample(1, 5, true)]);
+        // The first probe of a URL carries it on.
+        let mut store = store;
+        store.record(id(1, "a"), sample(2, 6, true));
+        store.save().unwrap();
+        let saved = HealthStore::load(dir.path()).unwrap();
+        assert_eq!(saved.samples(id(1, "a")).len(), 2);
     }
 
     #[test]
