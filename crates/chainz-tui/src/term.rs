@@ -313,6 +313,12 @@ impl Dashboard {
             (self.shell)(chain)
         };
         screen.resume()?;
+        self.back_from_shell(chain, outcome);
+        Ok(())
+    }
+
+    /// Say how the shell went, then take on the config it left.
+    fn back_from_shell(&mut self, chain: &str, outcome: std::io::Result<()>) {
         match outcome {
             Ok(()) => self
                 .app
@@ -324,7 +330,6 @@ impl Dashboard {
         // The shell may have changed the config (`chainz update <chain> --rpc …`).
         // After the notice above, so that one about the config replaces it.
         self.reload();
-        Ok(())
     }
 
     /// Carry out one action; false means quit.
@@ -470,7 +475,7 @@ mod tests {
         // shell leaves a broken config behind.
         dash.engine = None;
         write_config(&paths, "version = 2\n[chains.eth\n");
-        dash.reload();
+        dash.back_from_shell("eth", Ok(()));
         assert!(dash.engine.is_some(), "the workers run on the old config");
         let notice = dash.app.notice.as_ref().unwrap();
         assert!(notice.error && notice.text.starts_with("config not reloaded"));

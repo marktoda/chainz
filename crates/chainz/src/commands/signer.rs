@@ -187,13 +187,14 @@ fn rm(backend: &dyn KeyBackend, args: &SignerRmArgs, ask: &mut dyn prompt::Ask) 
     let mut chainz = open()?;
     let record = chainz.config().signer(name)?.clone();
     let users = chainz.config().chains_using_signer(name).join(", ");
-    let shared = record.backend == Backend::Keyring
-        && chainz
-            .config()
-            .signers_reading(record.keyring_entry(name))
-            .any(|other| other != name);
-    // An entry another signer uses stays.
-    let deleted = record.backend.key_material().filter(|_| !shared);
+    let shared_with = chainz
+        .config()
+        .keyring_entry_kept_for(name, &record)
+        .map(str::to_string);
+    let deleted = record
+        .backend
+        .key_material()
+        .filter(|_| shared_with.is_none());
     let unassign = removal_consent(ask, name, record.backend, deleted, &users, args)?;
     let users = if unassign {
         Users::Unassign
@@ -211,6 +212,9 @@ fn rm(backend: &dyn KeyBackend, args: &SignerRmArgs, ask: &mut dyn prompt::Ask) 
         );
     }
     println!("Removed signer '{name}'");
+    if let Some(other) = &shared_with {
+        println!("  its keyring entry stays: '{other}' uses it");
+    }
     if !removed.unassigned.is_empty() {
         ui::warn_signerless(&removed.unassigned, &format!("'{name}' was removed"));
     }

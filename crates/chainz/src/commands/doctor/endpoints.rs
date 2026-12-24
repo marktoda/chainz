@@ -69,20 +69,25 @@ pub(super) fn rpc_health(chainz: &mut Chainz, fix: bool, report: &mut Report) ->
         report.problems(&findings, |places| {
             format!("active endpoint '{ep}' {problem} on {places}")
         });
+        let stuck: Vec<&str> = findings
+            .iter()
+            .zip(&proposed)
+            .filter(|(_, repair)| repair.is_none())
+            .map(|(finding, _)| finding.on.as_str())
+            .collect();
         let proposed: Vec<Repair> = proposed.into_iter().flatten().collect();
-        if proposed.len() < findings.len() {
+        if !stuck.is_empty() {
             // Nothing configured can replace it: the next step is finding
             // other endpoints, as `doctor CHAIN` says.
-            let hint = match findings.as_slice() {
-                [one] => more_endpoints_hint(&one.on, chainz.config().chain(&one.on)?.is_fork()),
-                many => {
-                    let config = chainz.config();
-                    let forks = many
-                        .iter()
-                        .all(|f| config.chain(&f.on).is_ok_and(Chain::is_fork));
-                    more_endpoints_hint("CHAIN", forks)
-                }
+            let config = chainz.config();
+            let forks = stuck
+                .iter()
+                .all(|name| config.chain(name).is_ok_and(Chain::is_fork));
+            let name = match stuck.as_slice() {
+                [one] => one,
+                _ => "CHAIN",
             };
+            let hint = more_endpoints_hint(name, forks);
             println!("  {}", ui::dim(&hint));
         }
         if fix {

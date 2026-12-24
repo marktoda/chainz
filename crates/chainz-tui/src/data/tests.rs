@@ -497,6 +497,19 @@ async fn balances_fall_back_to_a_batch_where_multicall3_has_no_code() {
 }
 
 #[tokio::test]
+async fn a_gateway_that_gives_up_on_the_multicall_still_gets_the_batch() {
+    let dir = short_tempdir();
+    let answered = AtomicUsize::new(0);
+    let rpc = Mock::start_probed(move |_| match answered.fetch_add(1, Ordering::SeqCst) {
+        0 => Answer::Http(504, None),
+        _ => Answer::Result(json!("0x1")),
+    });
+    let plan = plan(vec![chain("eth", 1, &[("a", &rpc.url())])]);
+    let (shared, _updates) = shared(dir.path(), fast());
+    assert_eq!(read_sheet(&shared, &plan).await.unwrap().via, Via::Batch);
+}
+
+#[tokio::test]
 async fn a_failed_multicall_falls_back_for_that_round_only() {
     let dir = short_tempdir();
     let attempts = std::sync::Arc::new(AtomicUsize::new(0));

@@ -14,6 +14,7 @@ use crate::load::open_lenient;
 use crate::ui;
 use anyhow::Result;
 use chainz_core::extract::{self, Location};
+use chainz_core::fmt::count;
 use chainz_core::labels::LabelIndex;
 use chainz_core::model::{Backend, Config, Record};
 use chainz_core::resolve::{self, Policy};
@@ -125,10 +126,10 @@ pub fn run(args: &DoctorArgs, ask: &mut dyn crate::prompt::Ask) -> Result<i32> {
     let issues = validate::issues(chainz.config(), secrets.as_ref());
     if issues.is_empty() {
         report.ok(&format!(
-            "{} chains, {} signers, {} variables: valid",
-            chainz.config().chains.len(),
-            chainz.config().signers.len(),
-            secrets.as_ref().map_or(0, |s| s.vars.len())
+            "{}, {}, {}: valid",
+            count(chainz.config().chains.len(), "chain"),
+            count(chainz.config().signers.len(), "signer"),
+            count(secrets.as_ref().map_or(0, |s| s.vars.len()), "variable")
         ));
     }
     for issue in &issues {

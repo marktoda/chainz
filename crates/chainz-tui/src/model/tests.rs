@@ -331,6 +331,8 @@ fn a_reloaded_plan_keeps_what_is_still_true() {
         chain("op", 10, &[("a", "http://127.0.0.1:7")]),
     ]);
     let store = HealthStore::empty();
+    state.chains[0].balance_fault = Some(timeout());
+    state.chains[1].balance_fault = Some(timeout());
     let rebuilt = state.rebuilt(&next, &store);
 
     let names: Vec<&str> = rebuilt
@@ -349,6 +351,8 @@ fn a_reloaded_plan_keeps_what_is_still_true() {
     );
     // An untouched chain keeps everything.
     assert_eq!(rebuilt.chains[1].head.as_ref().unwrap().number, 2_000);
+    assert!(rebuilt.chains[1].balance_fault.is_some());
+    assert!(rebuilt.chains[0].balance_fault.is_none(), "another source");
     assert!(rebuilt.chains[2].head.is_none());
     assert_eq!(rebuilt.gateway, Some(GatewayInfo { port: 18545 }));
 }
@@ -438,4 +442,8 @@ fn feed_is_capped_and_its_rate_counts_the_recent_window() {
     let newest = state.feed.back().unwrap().at_ms;
     assert_eq!(state.feed_rate(newest), 25.1);
     assert_eq!(state.feed_rate(newest + 60_000), 0.0);
+}
+
+fn timeout() -> Fault {
+    Fault::from(&chainz_rpc::RpcError::Timeout)
 }

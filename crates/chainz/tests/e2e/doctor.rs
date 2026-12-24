@@ -530,17 +530,19 @@ fn doctor_offers_a_fork_none_of_its_parents_public_endpoints() {
     );
 }
 
-/// An explorer's URLs may hold a secret like an endpoint's.
+/// An explorer's API URL may hold a secret like an endpoint's; an ID in its
+/// browser URL is part of the link.
 #[test]
-fn doctor_reports_a_credential_in_an_explorer_url() {
+fn doctor_reports_a_credential_in_an_explorer_api_url() {
     let sb = Sandbox::new();
     sb.seed(&[("eth", 1)]);
     let config = sb.config()
-        + "\n[explorers.vnet]\napi = \"https://vnet.example/0123456789abcdef0123456789abcdef/verify\"\n";
+        + "\n[explorers.vnet]\napi = \"https://vnet.example/0123456789abcdef0123456789abcdef/verify\"\nurl = \"https://dashboard.example/0123456789abcdef0123456789abcdef\"\n";
     sb.write_config(&config);
     let text = stdout(&sb.run(&["doctor"]));
     assert!(
-        text.contains("explorers.vnet.api: literal credential in the URL (path segment)"),
+        text.contains("explorers.vnet.api: literal credential in the URL (path segment)")
+            && !text.contains("explorers.vnet.url"),
         "{text}"
     );
 }

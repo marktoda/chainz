@@ -284,7 +284,7 @@ pub(crate) fn provision(
         Backend::Encrypted => {
             if !prompter.is_interactive() {
                 bail!(
-                    "encrypted storage needs an interactive password prompt, so a terminal; `chainz signer add NAME --backend plaintext --stdin` stores a key unencrypted, if that is what you want"
+                    "encrypted storage needs an interactive password prompt: run it on a terminal (only `signer add --backend plaintext` stores a key without one)"
                 );
             }
             let password = prompter.secret(&format!("Encryption password for {name}"))?;
@@ -482,18 +482,23 @@ impl Chainz {
         })
     }
 
-    /// Delete the keyring entry of `old` (signer `name` as it was, before
-    /// it left the config or moved), unless another signer reads the same
-    /// one.
+    /// Delete the key material outside chainz's files of `old` (signer
+    /// `name` as it was, before it left the config or moved), unless
+    /// another signer reads it.
     fn delete_external(&self, keys: &dyn KeyBackend, name: &str, old: &Signer) -> Result<()> {
-        if old.backend != Backend::Keyring {
-            return Ok(());
+        match old.backend {
+            Backend::Keyring if self.config().keyring_entry_kept_for(name, old).is_none() => {
+                let (service, username) = old.keyring_entry(name);
+                keys.keyring_delete(service, username)
+            }
+            Backend::Keyring
+            // In secrets.toml, which the edit already wrote.
+            | Backend::Encrypted
+            | Backend::Plaintext
+            // Only referenced.
+            | Backend::Keystore
+            | Backend::OnePassword => Ok(()),
         }
-        let entry = old.keyring_entry(name);
-        if self.config().signers_reading(entry).next().is_none() {
-            keys.keyring_delete(entry.0, entry.1)?;
-        }
-        Ok(())
     }
 }
 
@@ -819,8 +824,6 @@ mod tests {
         )
         .unwrap();
         let mut chainz = Chainz::open_at(paths.clone(), crate::LoadMode::Strict).unwrap();
-        let entry = ("chainz", "both");
-        assert_eq!(chainz.config().signers_reading(entry).count(), 2);
         chainz.remove_signer(&b, "one", Users::Keep).unwrap();
         assert_eq!(b.entries.borrow().len(), 1);
         chainz.remove_signer(&b, "both", Users::Keep).unwrap();

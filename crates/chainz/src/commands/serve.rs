@@ -10,6 +10,7 @@ use crate::sys::{self, Started};
 use crate::{net, ui, view};
 use anyhow::{Context, Result, bail};
 use chainz_core::StorePaths;
+use chainz_core::fmt::{count, uptime};
 use chainz_core::paths;
 use chainz_core::resolve::{self, Policy};
 use chainz_core::runtime::{GatewayState, LOOPBACK, Runtime, ServeInfo};
@@ -128,9 +129,9 @@ impl Foreground {
             Event::Started(gateway) => {
                 let status = gateway.status();
                 self.say(&format!(
-                    "listening on http://{LOOPBACK}:{} ({} chains, pid {})",
+                    "listening on http://{LOOPBACK}:{} ({}, pid {})",
                     gateway.addr().port,
-                    status.chains.len(),
+                    count(status.chains.len(), "chain"),
                     status.pid
                 ));
                 for notice in gateway.load_notices() {
@@ -151,10 +152,10 @@ impl Foreground {
                 let status = gateway.status();
                 let _ = write!(
                     std::io::stderr(),
-                    "\r\x1b[K:{} │ {} chains │ up {} │ last 60s: {} req, {} err, {} failover, {} rate-limited, p50 {} ms",
+                    "\r\x1b[K:{} │ {} │ up {} │ last 60s: {} req, {} err, {} failover, {} rate-limited, p50 {} ms",
                     status.port,
-                    status.chains.len(),
-                    chainz_core::fmt::uptime(status.uptime_secs),
+                    count(status.chains.len(), "chain"),
+                    uptime(status.uptime_secs),
                     s.requests,
                     s.errors,
                     s.failovers,

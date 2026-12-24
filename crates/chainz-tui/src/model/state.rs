@@ -214,23 +214,41 @@ impl State {
             else {
                 continue;
             };
-            chain.block_time = old.block_time;
+            // Every field by name, so a new one is kept or dropped on
+            // purpose.
+            let ChainState {
+                info,
+                source,
+                head,
+                head_changed_ms: _,
+                fault,
+                via_gateway,
+                block_time,
+                lag,
+                samples,
+                endpoints,
+                probed_at_ms,
+                balances,
+                balances_at_ms,
+                balance_fault,
+            } = old;
+            chain.block_time = *block_time;
+            chain.probed_at_ms = *probed_at_ms;
             // A sheet holds its amounts in the order of the chain's tokens.
-            if old.info.tokens == chain.info.tokens {
-                chain.balances = old.balances.clone();
-                chain.balances_at_ms = old.balances_at_ms;
+            if info.tokens == chain.info.tokens {
+                chain.balances = balances.clone();
+                chain.balances_at_ms = *balances_at_ms;
             }
-            if old.source == chain.source {
-                chain.head = old.head.clone();
-                chain.fault = old.fault.clone();
-                chain.via_gateway = old.via_gateway;
-                chain.lag = old.lag;
-                chain.samples = old.samples.clone();
+            if *source == chain.source {
+                chain.head = head.clone();
+                chain.fault = fault.clone();
+                chain.balance_fault = balance_fault.clone();
+                chain.via_gateway = *via_gateway;
+                chain.lag = *lag;
+                chain.samples = samples.clone();
             }
-            chain.probed_at_ms = old.probed_at_ms;
             for endpoint in &mut chain.endpoints {
-                if let Some(previous) = old
-                    .endpoints
+                if let Some(previous) = endpoints
                     .iter()
                     .find(|e| e.is(&endpoint.info.name, &endpoint.config_url))
                 {

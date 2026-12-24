@@ -37,10 +37,12 @@ expanded) and hand it in. The five library crates are published only so
 
 - **The hot path is offline.** `exec`, `env` and `ls` call only core (and
   `ls` reads the recorded health file). They start no runtime, open no
-  socket and, for one chain with a command, spawn no thread before `execvp`. Core can't reach the network
-  (it has no tokio, reqwest or hyper), and the binary's hot path calls only
-  core; `crates/chainz/tests/e2e/hot_path.rs` checks that at run time.
-- **Keys are unlocked only for `--expose-key`.** Everything else (`@wallet`,
+  socket and, for one chain with a command, spawn no thread before
+  `execvp`. Core can't reach the network (it has no tokio, reqwest or
+  hyper), and the binary's hot path calls only core;
+  `crates/chainz/tests/e2e/hot_path.rs` checks that at run time.
+- **Keys are unlocked only for `--expose-key`** (and when `signer` itself
+  moves a key or learns its address). Everything else (`@wallet`,
   `ETH_FROM`, balances, fork funding, keystore signers) uses the cached
   address.
 - **Secrets never reach ordinary output**, `Debug`, error chains or the
@@ -162,10 +164,11 @@ can't hang them. A record never holds params, URLs or bodies.
 
 The hot path is protected exactly by the strace test, which fails on any
 socket or thread. Its speed is checked loosely: `scripts/perf-gate.sh`
-(which holds the ratio; the baseline is the newest release tag) compares the median of `exec 1 -- true` and `ls` (17 chains),
-with enough room that only a real mistake trips it, since two builds of
-the same code differ by a few percent on a shared runner. The gateway's `latency` example
-fails when it adds 1 ms or more to the p50 round trip.
+(which holds the ratio; the baseline is the newest release tag) compares
+the median of `exec 1 -- true` and `ls` (17 chains), with enough room that
+only a real mistake trips it, since two builds of the same code differ by a
+few percent on a shared runner. The gateway's `latency` example fails when
+it adds 1 ms or more to the p50 round trip.
 
 ## Decisions
 

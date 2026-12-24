@@ -433,7 +433,11 @@ impl LabelIndex {
             .filter(|t| t.name == name && t.address != *address)
             .filter(|t| match scope {
                 LabelScope::Chain(chain_id) => {
-                    t.chain_id == chain_id || self.parents.get(&chain_id) == Some(&t.chain_id)
+                    let network = match builtin_token(chain_id, name) {
+                        Some(_) => chain_id,
+                        None => self.parents.get(&chain_id).copied().unwrap_or(chain_id),
+                    };
+                    t.chain_id == network
                 }
                 LabelScope::AllChains => self
                     .resolve(name, t.chain_id)

@@ -169,7 +169,10 @@ impl Shared {
                     }
                 }
                 self.router.set_snapshot(snapshot);
-                self.notice(Notice::Info(format!("config reloaded ({chains} chains)")));
+                self.notice(Notice::Info(format!(
+                    "config reloaded ({})",
+                    chainz_core::fmt::count(chains, "chain")
+                )));
                 Ok(())
             }
             Err(error) => {

@@ -6,11 +6,13 @@
   only in `exec`: `label ls --chain`, the `label` filter, completion,
   `fork --fund` and `top`.
 - A chain added with `--parent` is never offered what describes the public
-  network it forks: `init` no longer attaches Etherscan to it, `doctor --discover` refuses it (its parent's public RPCs would have
-  been added as the fork's), and `add` gives it no chainlist name as an alias.
-- Endpoint history follows the URL: an endpoint pointed at another URL, or
-  two chains with one ID and endpoint name, no longer share latency and
-  errors.
+  network it forks: `init` no longer attaches Etherscan to it,
+  `doctor --discover` refuses it (its parent's public RPCs would have been
+  added as the fork's), and `add` gives it no chainlist name as an alias.
+- Endpoint history is kept per URL: two chains with one ID and endpoint
+  name (a fork and its parent) no longer erase each other's latency, errors
+  and capability tags, and an open `top` no longer brings an old URL's
+  history back.
 - `update --explorer`, `--explorer-api`, `--explorer-url` and `--api-key`
   all apply when given together (`--explorer-url` was dropped when
   `--explorer etherscan` defined the explorer); the browser URL is checked,
@@ -30,9 +32,13 @@
 - `label add` says when a label on a fork with its own ID hides one of its
   parent's built-in tokens; `label ls --builtin` no longer calls a token
   shadowed by a label of the same address.
+- `top` no longer asks an endpoint for balances a second time when it
+  answers that its rate limit is reached (`-32005`).
 - `top`: after a shell opened with `e`, a config that doesn't load is
-  reported instead of "back from eth". Counts read "1 chain", not "1
-  chains".
+  reported instead of "back from eth", and a config change no longer makes
+  a failed balance read look fresh.
+- Counts read "1 chain", not "1 chains", in `top`, `serve`, `doctor` and
+  the migration summary.
 - The Custom chain entry says so when the URL needs `${CHAIN_ID}`, which is
   what it is asking the URL for.
 

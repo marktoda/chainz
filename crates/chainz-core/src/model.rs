@@ -607,7 +607,7 @@ impl Signer {
     }
 
     /// Keyring service and username for a keyring signer named `name`.
-    pub fn keyring_entry<'a>(&'a self, name: &'a str) -> (&'a str, &'a str) {
+    pub(crate) fn keyring_entry<'a>(&'a self, name: &'a str) -> (&'a str, &'a str) {
         (
             self.service.as_deref().unwrap_or(KEYRING_SERVICE),
             self.username.as_deref().unwrap_or(name),
@@ -711,18 +711,19 @@ impl Config {
             .ok_or_else(|| not_found("explorer", name))
     }
 
-    /// The signers whose key is the keyring entry (service, username)
-    /// `entry`: it must outlive each of them.
-    pub fn signers_reading<'a>(
-        &'a self,
-        entry: (&'a str, &'a str),
-    ) -> impl Iterator<Item = &'a str> {
+    /// The signer that keeps the keyring entry of `signer` (named `name`)
+    /// when `signer` goes: another one that reads it, if there is one.
+    pub fn keyring_entry_kept_for(&self, name: &str, signer: &Signer) -> Option<&str> {
+        if signer.backend != Backend::Keyring {
+            return None;
+        }
+        let entry = signer.keyring_entry(name);
         self.signers
             .iter()
-            .filter(move |(name, s)| {
-                s.backend == Backend::Keyring && s.keyring_entry(name) == entry
+            .find(|(n, s)| {
+                *n != name && s.backend == Backend::Keyring && s.keyring_entry(n) == entry
             })
-            .map(|(name, _)| name.as_str())
+            .map(|(n, _)| n.as_str())
     }
 
     /// The chain an ID names: never a fork that shares its parent's ID

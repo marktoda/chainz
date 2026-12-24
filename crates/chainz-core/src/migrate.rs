@@ -28,6 +28,7 @@
 use crate::address::Address;
 use crate::contract::headers;
 use crate::extract::{self, VarTable};
+use crate::fmt::count;
 use crate::model::{Backend, Chain, Endpoint, Explorer, Signer};
 use crate::names;
 use crate::secrets::{SignerSecret, check_var_name};
@@ -159,14 +160,17 @@ impl fmt::Display for Summary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "migrated {} chains, {} endpoints, {} signers, {} variables",
-            self.chains, self.endpoints, self.signers, self.variables
+            "migrated {}, {}, {}, {}",
+            count(self.chains, "chain"),
+            count(self.endpoints, "endpoint"),
+            count(self.signers, "signer"),
+            count(self.variables, "variable")
         )?;
         if !self.extracted.is_empty() {
             write!(
                 f,
-                "; moved {} credentials into variables",
-                self.extracted.len()
+                "; moved {} into variables",
+                count(self.extracted.len(), "credential")
             )?;
         }
         match self.attention.len() {
