@@ -21,7 +21,7 @@
 - `doctor` reports a literal credential in an explorer's URLs.
 - "Chain ID N is already configured" suggests `--parent` only for a chain
   that can be a parent, and `--parent` completes only those.
-- `signer rm` and `signer mv` keep a keyring entry another signer uses.
+- `signer rm` and `signer migrate` keep a keyring entry another signer uses.
 - `serve` reports a broken config once per change to the file, not twice a
   second.
 - The Custom chain entry says so when the URL needs `${CHAIN_ID}`, which is
