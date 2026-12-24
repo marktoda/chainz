@@ -313,8 +313,6 @@ impl Dashboard {
             (self.shell)(chain)
         };
         screen.resume()?;
-        // The shell may have changed the config (`chainz update <chain> --rpc …`).
-        self.reload();
         match outcome {
             Ok(()) => self
                 .app
@@ -323,6 +321,9 @@ impl Dashboard {
                 .app
                 .notify(format!("shell failed: {error}"), true, now_ms()),
         }
+        // The shell may have changed the config (`chainz update <chain> --rpc …`).
+        // After the notice above, so that one about the config replaces it.
+        self.reload();
         Ok(())
     }
 

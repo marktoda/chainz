@@ -436,10 +436,7 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
         None,
         &chainz.secrets()?.vars,
     );
-    // A fork that shares its parent's ID finds the parent on chainlist.
-    let listed = found
-        .entry()
-        .filter(|_| parent.is_none() || chainz.config().chain_by_id(id).is_none());
+    let listed = found.entry().filter(|_| parent.is_none());
     let mut edit = ChainEdit {
         rpc: Some(urls[0].clone()),
         add_rpcs: urls[1..].iter().map(|url| (None, url.clone())).collect(),
@@ -497,7 +494,7 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
     if let Some(var) = &report.api_key_var {
         println!("  explorer key: in ${var}");
     }
-    ui::report_moved(&report.moved);
+    ui::report_asides(&report);
     if let Some(why) = &attached.signer_skipped {
         ui::warn_signerless(std::slice::from_ref(&short), why);
     }

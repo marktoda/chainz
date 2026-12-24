@@ -2,8 +2,9 @@
 //! lifecycle ([`Chainz::add_signer`], [`Chainz::move_signer`],
 //! [`Chainz::remove_signer`]).
 //!
-//! The rule: chainz unlocks a key only for `--expose-key`, when moving a
-//! key between backends, and to learn a new 1Password signer's address.
+//! The rule: chainz unlocks a key only for `--expose-key`, in `signer
+//! migrate` (to move it, or to cache a missing address), and to learn a new
+//! 1Password signer's address.
 //! Everything else uses the cached address.
 //!
 //! [`KeyBackend`] is the seam to external storage and [`Prompter`] the seam
@@ -11,7 +12,7 @@
 //! keyring, `op`) and the binary's terminal prompter; this crate's tests use
 //! in-memory ones and never touch the developer's keyring.
 
-use crate::address::{Address, cached_address_problem};
+use crate::address::{Address, cached_address_problem, normalize_key};
 use crate::model::{Backend, KEYRING_SERVICE, Signer};
 use crate::secrets::{Secrets, SignerSecret};
 use crate::store::Chainz;
@@ -25,28 +26,6 @@ const DISABLE_KEYRING_VAR: &str = "CHAINZ_DISABLE_KEYRING";
 
 fn keyring_disabled() -> bool {
     std::env::var_os(DISABLE_KEYRING_VAR).is_some()
-}
-
-/// The one wording for a signer that has no cached address, which
-/// `@wallet`, `@<signer>`, `ETH_FROM` and `fork --fund` need.
-///
-/// The fix depends on the backend: removing a signer whose key chainz holds
-/// deletes that key, so for those the hint is `signer migrate`, which
-/// unlocks the key once and caches its address. Only a reference (keystore
-/// file, 1Password item) survives `signer rm`.
-pub fn no_cached_address(name: &str, backend: Backend) -> String {
-    let fix = match backend {
-        Backend::Keyring | Backend::Encrypted => format!(
-            "run `chainz signer migrate {name} --to {backend}` to unlock it once and cache its address"
-        ),
-        Backend::Plaintext => format!(
-            "run `chainz signer migrate {name}`, which moves it into safe storage and caches its address"
-        ),
-        Backend::Keystore | Backend::OnePassword => format!(
-            "re-add it with `chainz signer rm {name}` and `chainz signer add {name}` (the {backend} item itself stays)"
-        ),
-    };
-    format!("signer '{name}' has no cached address; {fix}")
 }
 
 /// External key storage.
@@ -291,7 +270,7 @@ pub(crate) fn provision(
         }),
         Backend::Keyring => {
             if !keys.keyring_available() {
-                bail!("the OS keyring is unavailable; use --backend encrypted instead");
+                bail!("the OS keyring is unavailable; use the encrypted backend instead");
             }
             let signer = Signer::new(Backend::Keyring, Some(address));
             let (service, username) = signer.keyring_entry(name);
@@ -305,7 +284,7 @@ pub(crate) fn provision(
         Backend::Encrypted => {
             if !prompter.is_interactive() {
                 bail!(
-                    "encrypted storage needs an interactive password prompt; use --backend plaintext --stdin only if plaintext storage is intentional"
+                    "encrypted storage needs an interactive password prompt, so a terminal; `chainz signer add NAME --backend plaintext --stdin` stores a key unencrypted, if that is what you want"
                 );
             }
             let password = prompter.secret(&format!("Encryption password for {name}"))?;
@@ -473,7 +452,7 @@ impl Chainz {
     /// Unlock signer `name`'s key once and cache the address it derives,
     /// leaving the key where it is (a v1 encrypted key arrives without
     /// an address). Returns the address.
-    pub fn cache_signer_address(
+    fn cache_signer_address(
         &mut self,
         keys: &dyn KeyBackend,
         prompter: &dyn Prompter,
@@ -511,12 +490,7 @@ impl Chainz {
             return Ok(());
         }
         let entry = old.keyring_entry(name);
-        let shared = self
-            .config()
-            .signers
-            .iter()
-            .any(|(n, s)| s.backend == Backend::Keyring && s.keyring_entry(n) == entry);
-        if !shared {
+        if self.config().signers_reading(entry).next().is_none() {
             keys.keyring_delete(entry.0, entry.1)?;
         }
         Ok(())
@@ -570,10 +544,6 @@ pub(crate) fn unlock(
         Some(problem) => bail!("{problem}"),
         None => Ok(key),
     }
-}
-
-pub(crate) fn normalize_key(key: &str) -> Zeroizing<String> {
-    Zeroizing::new(key.trim().to_string())
 }
 
 /// Read the address field of a Foundry keystore file without decrypting
@@ -636,12 +606,12 @@ mod tests {
     #[test]
     fn the_no_address_hint_never_removes_a_held_key() {
         for backend in [Backend::Keyring, Backend::Encrypted, Backend::Plaintext] {
-            let hint = no_cached_address("cold", backend);
+            let hint = crate::model::no_cached_address("cold", backend);
             assert!(!hint.contains("signer rm"), "{hint}");
             assert!(hint.contains("`chainz signer migrate cold"), "{hint}");
         }
         for backend in [Backend::Keystore, Backend::OnePassword] {
-            let hint = no_cached_address("cold", backend);
+            let hint = crate::model::no_cached_address("cold", backend);
             assert!(hint.contains("`chainz signer rm cold`"), "{hint}");
         }
     }
@@ -849,6 +819,8 @@ mod tests {
         )
         .unwrap();
         let mut chainz = Chainz::open_at(paths.clone(), crate::LoadMode::Strict).unwrap();
+        let entry = ("chainz", "both");
+        assert_eq!(chainz.config().signers_reading(entry).count(), 2);
         chainz.remove_signer(&b, "one", Users::Keep).unwrap();
         assert_eq!(b.entries.borrow().len(), 1);
         chainz.remove_signer(&b, "both", Users::Keep).unwrap();

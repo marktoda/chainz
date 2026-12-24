@@ -6,24 +6,33 @@
   only in `exec`: `label ls --chain`, the `label` filter, completion,
   `fork --fund` and `top`.
 - A chain added with `--parent` is never offered what describes the public
-  network it forks: `init` and `signer add` no longer attach Etherscan to
-  it, `doctor --discover` refuses it (its parent's public RPCs would have
-  been added as the fork's), and it doesn't take the parent's chainlist
-  name as an alias.
+  network it forks: `init` no longer attaches Etherscan to it, `doctor --discover` refuses it (its parent's public RPCs would have
+  been added as the fork's), and `add` gives it no chainlist name as an alias.
 - Endpoint history follows the URL: an endpoint pointed at another URL, or
   two chains with one ID and endpoint name, no longer share latency and
   errors.
 - `update --explorer`, `--explorer-api`, `--explorer-url` and `--api-key`
-  all apply when given together (with `--explorer etherscan` the URLs were
-  dropped); the browser URL is checked like the API URL; the key goes to
-  the variable the explorer reads. `--no-explorer` with either URL flag is
-  a usage error.
-- `doctor` reports a literal credential in an explorer's URLs.
+  all apply when given together (`--explorer-url` was dropped when
+  `--explorer etherscan` defined the explorer); the browser URL is checked,
+  and may use only `${CHAIN_ID}` and `${CHAIN}`; the key goes to the
+  variable the explorer reads. `--no-explorer` with any of the others is a
+  usage error. `add` prints the warnings `update` does.
+- `doctor` reports a literal credential in an explorer's API URL.
 - "Chain ID N is already configured" suggests `--parent` only for a chain
-  that can be a parent, and `--parent` completes only those.
+  that can be a parent, and `--parent` completes no forks.
 - `signer rm` and `signer migrate` keep a keyring entry another signer uses.
 - `serve` reports a broken config once per change to the file, not twice a
   second.
+- `fork` of a fork with its own chain ID funds the parent's native token
+  and refuses a network anvil can't fork, as for the parent.
+- `fork --detach` waits longer when there are more tokens to fund, instead
+  of 300 s in every case.
+- `label add` says when a label on a fork with its own ID hides one of its
+  parent's built-in tokens; `label ls --builtin` no longer calls a token
+  shadowed by a label of the same address.
+- `top`: after a shell opened with `e`, a config that doesn't load is
+  reported instead of "back from eth". Counts read "1 chain", not "1
+  chains".
 - The Custom chain entry says so when the URL needs `${CHAIN_ID}`, which is
   what it is asking the URL for.
 

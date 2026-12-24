@@ -16,7 +16,7 @@
 use chainz_core::Chainz;
 use chainz_core::contract::Env;
 use chainz_core::labels::LabelIndex;
-use chainz_core::model::Config;
+use chainz_core::model::{Chain, Config};
 use chainz_core::resolve::{self, ChainRef};
 use chainz_core::runtime::{ForkEntry, Runtime};
 use clap_complete::engine::{CompletionCandidate, PathCompleter, ValueCompleter};
@@ -101,11 +101,7 @@ pub fn parents(current: &OsStr) -> Vec<CompletionCandidate> {
         return Vec::new();
     };
     let mut out = Candidates::new(prefix);
-    for (name, chain) in &config.chains {
-        if !chain.is_fork() {
-            out.push(name, format!("chain {}", chain.id));
-        }
-    }
+    push_chains(&mut out, &config, |chain| !chain.is_fork());
     out.done()
 }
 
@@ -153,19 +149,25 @@ pub fn explorers(current: &OsStr) -> Vec<CompletionCandidate> {
     out.done()
 }
 
+/// The chains `keep` accepts, then their aliases.
+fn push_chains(out: &mut Candidates, config: &Config, keep: impl Fn(&Chain) -> bool) {
+    let kept = || config.chains.iter().filter(|(_, chain)| keep(chain));
+    for (name, chain) in kept() {
+        out.push(name, format!("chain {}", chain.id));
+    }
+    for (name, chain) in kept() {
+        for alias in &chain.aliases {
+            out.push(alias, format!("alias of {name}"));
+        }
+    }
+}
+
 fn chains(current: &OsStr, with_forks: bool) -> Vec<CompletionCandidate> {
     let (Some(prefix), Some(config)) = (current.to_str(), load_config()) else {
         return Vec::new();
     };
     let mut out = Candidates::new(prefix);
-    for (name, chain) in &config.chains {
-        out.push(name, format!("chain {}", chain.id));
-    }
-    for (name, chain) in &config.chains {
-        for alias in &chain.aliases {
-            out.push(alias, format!("alias of {name}"));
-        }
-    }
+    push_chains(&mut out, &config, |_| true);
     if with_forks {
         for fork in forks().iter().filter_map(ForkEntry::ready) {
             out.push(&fork.name, format!("fork of {}", fork.parent));

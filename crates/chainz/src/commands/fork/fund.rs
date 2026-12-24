@@ -104,6 +104,14 @@ pub fn plan_tokens(
     Ok(grants)
 }
 
+impl FundPlan {
+    /// How many requests [`fund`] sends, at most.
+    pub fn requests(&self) -> usize {
+        let of = |token: &TokenGrant| if token.decimals.is_some() { 1 } else { 2 };
+        1 + self.tokens.iter().map(of).sum::<usize>()
+    }
+}
+
 /// Fund `plan.address` on the fork at `anvil`. A grant that fails is
 /// reported and the rest continue.
 pub async fn fund(client: &RpcClient, anvil: &Target, plan: &FundPlan) -> FundReport {

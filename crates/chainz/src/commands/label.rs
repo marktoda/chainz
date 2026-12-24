@@ -92,7 +92,10 @@ fn add(args: &LabelAddArgs, ask: &mut dyn Ask) -> Result<i32> {
         .shadows(&name, label_scope, &address)
         .into_iter()
         .filter(|t| config.chain_by_id(t.chain_id).is_some())
-        .map(|t| config.chain_display(t.chain_id))
+        .map(|t| match label_scope {
+            LabelScope::Chain(id) => config.chain_display(id),
+            LabelScope::AllChains => config.chain_display(t.chain_id),
+        })
         .collect();
     if !shadowed.is_empty() {
         eprintln!(

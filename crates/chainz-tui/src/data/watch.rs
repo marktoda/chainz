@@ -1,5 +1,5 @@
-//! The watchers: a gateway starting or stopping, its metrics and request
-//! stream while it runs, and the config files changing on disk.
+//! The watchers: a gateway starting or stopping, and its metrics and
+//! request stream while it runs.
 
 use std::path::PathBuf;
 use std::sync::Arc;

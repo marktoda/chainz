@@ -94,6 +94,11 @@ pub(crate) fn cached_address_problem(
     }
 }
 
+/// A private key as it is stored: without the whitespace around it.
+pub(crate) fn normalize_key(key: &str) -> zeroize::Zeroizing<String> {
+    zeroize::Zeroizing::new(key.trim().to_string())
+}
+
 fn parse_private_key(input: &str) -> Result<zeroize::Zeroizing<[u8; 32]>, PrivateKeyError> {
     let hex_str = input.trim();
     let hex_str = hex_str

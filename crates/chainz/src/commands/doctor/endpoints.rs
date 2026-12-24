@@ -74,8 +74,14 @@ pub(super) fn rpc_health(chainz: &mut Chainz, fix: bool, report: &mut Report) ->
             // Nothing configured can replace it: the next step is finding
             // other endpoints, as `doctor CHAIN` says.
             let hint = match findings.as_slice() {
-                [one] => more_endpoints_hint(&one.on, chainz.config().chain(&one.on)?),
-                _ => discover_hint("CHAIN"),
+                [one] => more_endpoints_hint(&one.on, chainz.config().chain(&one.on)?.is_fork()),
+                many => {
+                    let config = chainz.config();
+                    let forks = many
+                        .iter()
+                        .all(|f| config.chain(&f.on).is_ok_and(Chain::is_fork));
+                    more_endpoints_hint("CHAIN", forks)
+                }
             };
             println!("  {}", ui::dim(&hint));
         }
@@ -114,10 +120,9 @@ pub(super) fn rpc_health(chainz: &mut Chainz, fix: bool, report: &mut Report) ->
     Ok(())
 }
 
-/// What to try when no configured endpoint of `chain` (named `name`) is
-/// healthy.
-fn more_endpoints_hint(name: &str, chain: &Chain) -> String {
-    match chain.is_fork() {
+/// What to try when no configured endpoint of chain `name` is healthy.
+fn more_endpoints_hint(name: &str, is_fork: bool) -> String {
+    match is_fork {
         true => format!(
             "check your network, or add an endpoint of the fork with `chainz update {name} --add-rpc URL`"
         ),
@@ -197,7 +202,7 @@ pub(super) fn endpoints(
     let Some(repair) = Repair::propose(chain, c, p, &ranking) else {
         report.problem(&format!(
             "no healthy endpoint on {chain}; {}",
-            more_endpoints_hint(chain, c)
+            more_endpoints_hint(chain, c.is_fork())
         ));
         return Ok(());
     };

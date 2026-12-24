@@ -33,9 +33,9 @@ const DEAL_TIMEOUT: Duration = Duration::from_secs(90);
 const SETUP_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// How long `--detach` waits for the background supervisor to set up,
-/// start anvil and make `grants` grants.
-fn detach_timeout(grants: usize) -> Duration {
-    let requests = u32::try_from(grants).unwrap_or(u32::MAX).saturating_add(1);
+/// start anvil, read its block and send `funding` funding requests.
+fn detach_timeout(funding: usize) -> Duration {
+    let requests = u32::try_from(funding).unwrap_or(u32::MAX).saturating_add(1);
     (SETUP_TIMEOUT + READY_TIMEOUT).saturating_add(DEAL_TIMEOUT.saturating_mul(requests))
 }
 
@@ -159,8 +159,8 @@ pub fn start(args: ForkArgs) -> Result<i32> {
 
     let detached = sys::is_detached();
     if args.detach && !detached {
-        let grants = funding.as_ref().map_or(0, |f| f.tokens.len() + 1);
-        return detach(&runtime, &name, detach_timeout(grants));
+        let requests = funding.as_ref().map_or(0, FundPlan::requests);
+        return detach(&runtime, &name, detach_timeout(requests));
     }
 
     let job = Job {

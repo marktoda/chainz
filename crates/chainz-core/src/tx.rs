@@ -602,19 +602,17 @@ impl Tx {
         Ok(())
     }
 
-    /// Move the literal secrets of `endpoints` (about to be written to
-    /// chain `chain`) into `secrets.toml` variables, rewriting the
-    /// endpoints to reference them. Returns what moved.
+    /// Move the literal secrets of `endpoint` (about to be written to
+    /// `chain` as `name`) into `secrets.toml` variables, rewriting it to
+    /// reference them. Returns what moved.
     pub(crate) fn extract_secrets(
         &mut self,
         chain: &str,
-        endpoints: &mut [(String, Endpoint)],
+        name: &str,
+        endpoint: &mut Endpoint,
     ) -> Result<Vec<Moved>> {
         let mut vars = VarTable::with_vars(&self.secrets()?.vars);
-        let mut moved = Vec::new();
-        for (name, endpoint) in endpoints.iter_mut() {
-            moved.extend(extract::extract_endpoint(chain, name, endpoint, &mut vars));
-        }
+        let moved = extract::extract_endpoint(chain, name, endpoint, &mut vars);
         self.put_created_vars(&vars)?;
         Ok(moved)
     }

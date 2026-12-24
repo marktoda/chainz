@@ -608,7 +608,7 @@ pub struct UpdateArgs {
     #[arg(long, value_name = "NAME", conflicts_with = "no_explorer", help_heading = "Signer and explorer", add = ArgValueCompleter::new(complete::explorers))]
     pub explorer: Option<String>,
     /// Detach the explorer
-    #[arg(long, conflicts_with_all = ["explorer_api", "explorer_url"], help_heading = "Signer and explorer")]
+    #[arg(long, conflicts_with_all = ["explorer_api", "explorer_url", "api_key", "api_key_stdin"], help_heading = "Signer and explorer")]
     pub no_explorer: bool,
     /// The explorer's verifier API URL: defines --explorer NAME when it is
     /// new, else changes the chain's explorer

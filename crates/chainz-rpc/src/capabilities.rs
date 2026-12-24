@@ -1,4 +1,4 @@
-//! Endpoint capability probing (archive, debug, trace, log range, websocket).
+//! Endpoint capability probing (archive, debug, trace, log range).
 
 use serde_json::{Value, json};
 

@@ -10,10 +10,11 @@
 //! brand, lightened where that is too dark to read on a dark terminal. A
 //! testnet names its mainnet and takes its colour and native token.
 
-use crate::style::Rgb;
-
 /// Decimals of every chain's native token.
 pub const NATIVE_DECIMALS: u8 = 18;
+
+/// Red, green, blue.
+pub type Rgb = (u8, u8, u8);
 
 /// One well-known chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

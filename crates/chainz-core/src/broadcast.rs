@@ -346,7 +346,7 @@ pub struct Planned {
     pub file: PathBuf,
     /// The chain ID it ran on.
     pub chain_id: u64,
-    /// The configured chain the label goes on (the first with the ID), if any.
+    /// The configured chain the label goes on (see [`Config::chain_by_id`]), if any.
     pub chain: Option<String>,
     /// The contract name, when the run file gives one.
     pub contract: Option<String>,
@@ -361,7 +361,7 @@ pub struct Planned {
 /// Plan the labels for `runs` against `config`. Each deployment becomes
 /// one entry, in order, except repeats of a (chain, name, address) already
 /// planned, which are dropped. Labels go on the configured chain with the
-/// run's ID (never a fork). When one import names different addresses
+/// run's ID ([`Config::chain_by_id`]). When one import names different addresses
 /// alike on a chain, the later ones get `-2`, `-3`, ….
 pub fn plan(config: &Config, runs: &[Run], options: &Options) -> Vec<Planned> {
     let prefix = options.prefix.to_ascii_lowercase();

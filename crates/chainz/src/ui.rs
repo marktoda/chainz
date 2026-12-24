@@ -10,9 +10,9 @@
 //! exist); a `clap::Error` (a handler's usage error) prints as clap's do
 //! and exits 2. `main` maps them.
 
+use chainz_core::chains::Rgb;
 use chainz_core::fmt::Spark;
 use chainz_core::model::Config;
-use chainz_core::style::Rgb;
 use chainz_core::style::{self, Colour};
 use console::{StyledObject, style};
 
@@ -504,6 +504,15 @@ pub fn updated_chain(name: &str, changes: &[String]) -> String {
 pub fn report_moved(moved: &[chainz_core::extract::Moved]) {
     for m in moved {
         println!("  moved the secret in {m} (secrets.toml)");
+    }
+}
+
+/// What an edit did besides its changes: the secrets it moved, and its
+/// warnings (stderr).
+pub fn report_asides(report: &chainz_core::tx::EditReport) {
+    report_moved(&report.moved);
+    for warning in &report.warnings {
+        eprintln!("{}", ERR.warn(warning));
     }
 }
 

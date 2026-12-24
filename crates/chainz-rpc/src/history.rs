@@ -96,7 +96,7 @@ struct Key {
     chain_id: u64,
     endpoint: String,
     /// The [`fingerprint`] of the URL; `None` in files written before it
-    /// was kept, which stand for any URL without a history of its own.
+    /// was kept: the history of whichever URL is recorded first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     url: Option<String>,
 }
@@ -119,9 +119,7 @@ struct Entry {
 impl Entry {
     /// When it was last added to, in unix milliseconds.
     fn last_ms(&self) -> u64 {
-        let probed = self.capabilities.as_ref().and_then(|c| c.probed_at);
-        let sampled = self.samples.back().map(|s| s.at_ms);
-        sampled.max(probed).unwrap_or(0)
+        self.samples.back().map_or(0, |s| s.at_ms)
     }
 }
 
@@ -301,6 +299,7 @@ impl HealthStore {
             let theirs = merged.entry(key.clone()).or_default();
             merge_entry(theirs, ours);
         }
+        drop_claimed(&mut merged);
         drop_old_urls(&mut merged);
         let file = FileFormat {
             version: FORMAT_VERSION,
@@ -324,8 +323,26 @@ impl HealthStore {
     }
 
     fn entry_mut(&mut self, id: EndpointId<'_>) -> &mut Entry {
-        let started = self.entry(id).cloned().unwrap_or_default();
-        self.entries.entry(id.key()).or_insert(started)
+        let unclaimed = self.entries.remove(&id.any_url());
+        self.entries
+            .entry(id.key())
+            .or_insert_with(|| unclaimed.unwrap_or_default())
+    }
+}
+
+/// Drop each history without a URL whose chain ID and endpoint name have
+/// one with: that URL took it over ([`HealthStore::record`]).
+fn drop_claimed(entries: &mut BTreeMap<Key, Entry>) {
+    let claimed: Vec<Key> = entries
+        .keys()
+        .filter(|key| key.url.is_some())
+        .map(|key| Key {
+            url: None,
+            ..key.clone()
+        })
+        .collect();
+    for key in claimed {
+        entries.remove(&key);
     }
 }
 
@@ -639,7 +656,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_without_url_fingerprints_matches_any_url() {
+    fn a_history_without_a_url_goes_to_the_first_one_recorded() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join(FILE_NAME),
@@ -648,12 +665,18 @@ mod tests {
         .unwrap();
         let store = HealthStore::load(dir.path()).unwrap();
         assert_eq!(store.samples(id(1, "a")), vec![sample(1, 5, true)]);
-        // The first probe of a URL carries it on.
+        // The first probe of a URL carries it on; another URL never sees it,
+        // whoever saves next.
+        let stale = store.clone();
         let mut store = store;
         store.record(id(1, "a"), sample(2, 6, true));
         store.save().unwrap();
+        stale.save().unwrap();
+        let other = EndpointId::new(1, "a", "https://other.example");
+        assert!(store.samples(other).is_empty());
         let saved = HealthStore::load(dir.path()).unwrap();
         assert_eq!(saved.samples(id(1, "a")).len(), 2);
+        assert!(saved.samples(other).is_empty());
     }
 
     #[test]

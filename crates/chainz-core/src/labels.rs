@@ -180,7 +180,7 @@ pub enum LabelError {
     #[error("@{name} has no address on chain {chain_id}")]
     NotOnChain { name: String, chain_id: u64 },
     /// The name is a signer without a cached address.
-    #[error("{}", crate::signer::no_cached_address(name, *backend))]
+    #[error("{}", crate::model::no_cached_address(name, *backend))]
     NoCachedAddress {
         name: String,
         /// Where its key lives (the fix depends on it).
@@ -417,8 +417,8 @@ impl LabelIndex {
     }
 
     /// The built-in tokens that label `name` (lowercase), holding
-    /// `address` on `scope`, hides: on its chain the token of that name at
-    /// another address (a per-chain label always wins there), and for an
+    /// `address` on `scope`, hides: on its chain (or the one it forks) the token of that name
+    /// at another address (a per-chain label always wins there), and for an
     /// every-chain label each such token on a chain where the label wins.
     /// Works for a label not yet written when `scope` is one chain (what
     /// an import previews).
@@ -432,7 +432,9 @@ impl LabelIndex {
             .iter()
             .filter(|t| t.name == name && t.address != *address)
             .filter(|t| match scope {
-                LabelScope::Chain(chain_id) => t.chain_id == chain_id,
+                LabelScope::Chain(chain_id) => {
+                    t.chain_id == chain_id || self.parents.get(&chain_id) == Some(&t.chain_id)
+                }
                 LabelScope::AllChains => self
                     .resolve(name, t.chain_id)
                     .is_ok_and(|w| w.source != LabelSource::Token && w.address == *address),
@@ -773,6 +775,8 @@ eth = "0x6813Eb9362372EEF6200f3b1dbC3f819671cBA69"
         assert_eq!(index.reverse(73571, &vault).unwrap().name, "vault");
         assert_eq!(index.reverse(73571, &usdc).unwrap().name, "usdc");
         assert!(index.reverse(73571, &eth_router).is_none());
+        let hidden = index.shadows("usdc", LabelScope::Chain(73571), &own_router);
+        assert_eq!(hidden, [builtin_token(1, "usdc").unwrap()]);
         // Never the other way, and the error names the chain asked for.
         assert!(index.reverse(1, &own_router).is_none());
         assert_eq!(

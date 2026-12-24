@@ -330,7 +330,7 @@ pub struct Engine {
     shared: Arc<Shared>,
     /// Each chain's head poller, by name, with the source it polls.
     pollers: HashMap<String, (Source, JoinHandle<()>)>,
-    /// The probe, balance, gateway and config workers.
+    /// The probe, balance and gateway workers.
     tasks: Vec<JoinHandle<()>>,
     plan: channel::Sender<Arc<Plan>>,
     focus: channel::Sender<Option<String>>,

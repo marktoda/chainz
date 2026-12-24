@@ -448,6 +448,28 @@ impl fmt::Display for Backend {
 /// Keyring service used for new keyring signers (and by v1).
 pub(crate) const KEYRING_SERVICE: &str = "chainz";
 
+/// The one wording for a signer that has no cached address, which
+/// `@wallet`, `@<signer>`, `ETH_FROM` and `fork --fund` need.
+///
+/// The fix depends on the backend: removing a signer whose key chainz holds
+/// deletes that key, so for those the hint is `signer migrate`, which
+/// unlocks the key once and caches its address. Only a reference (keystore
+/// file, 1Password item) survives `signer rm`.
+pub fn no_cached_address(name: &str, backend: Backend) -> String {
+    let fix = match backend {
+        Backend::Keyring | Backend::Encrypted => format!(
+            "run `chainz signer migrate {name} --to {backend}` to unlock it once and cache its address"
+        ),
+        Backend::Plaintext => format!(
+            "run `chainz signer migrate {name}`, which moves it into safe storage and caches its address"
+        ),
+        Backend::Keystore | Backend::OnePassword => format!(
+            "re-add it with `chainz signer rm {name}` and `chainz signer add {name}` (the {backend} item itself stays)"
+        ),
+    };
+    format!("signer '{name}' has no cached address; {fix}")
+}
+
 /// A key reference plus its cached public address. Holds no key material.
 ///
 /// A flat record rather than an enum tagged by backend: which optional
@@ -585,7 +607,7 @@ impl Signer {
     }
 
     /// Keyring service and username for a keyring signer named `name`.
-    pub(crate) fn keyring_entry<'a>(&'a self, name: &'a str) -> (&'a str, &'a str) {
+    pub fn keyring_entry<'a>(&'a self, name: &'a str) -> (&'a str, &'a str) {
         (
             self.service.as_deref().unwrap_or(KEYRING_SERVICE),
             self.username.as_deref().unwrap_or(name),
@@ -687,6 +709,20 @@ impl Config {
         self.explorers
             .get(name)
             .ok_or_else(|| not_found("explorer", name))
+    }
+
+    /// The signers whose key is the keyring entry (service, username)
+    /// `entry`: it must outlive each of them.
+    pub fn signers_reading<'a>(
+        &'a self,
+        entry: (&'a str, &'a str),
+    ) -> impl Iterator<Item = &'a str> {
+        self.signers
+            .iter()
+            .filter(move |(name, s)| {
+                s.backend == Backend::Keyring && s.keyring_entry(name) == entry
+            })
+            .map(|(name, _)| name.as_str())
     }
 
     /// The chain an ID names: never a fork that shares its parent's ID
@@ -976,21 +1012,31 @@ impl Chain {
                 }
             }
         }
-        let mut moved = |what: &str, old: String, new: String| {
+        let mut moved = |what: &str, old: Vec<&String>, new: Vec<&String>| {
+            let text = |names: &[&String]| match names {
+                [] => "none".to_string(),
+                names => names
+                    .iter()
+                    .map(|n| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            };
             if old != new {
-                out.push(format!("{what}: {old} → {new}"));
+                out.push(format!("{what}: {} → {}", text(&old), text(&new)));
             }
         };
-        let list = |l: &[String]| match l.is_empty() {
-            true => "none".to_string(),
-            false => l.join(", "),
-        };
-        let or_none = |v: &Option<String>| v.clone().unwrap_or_else(|| "none".to_string());
-        moved("active endpoint", old.rpc.clone(), rpc.clone());
-        moved("failover", list(&old.failover), list(failover));
-        moved("signer", or_none(&old.signer), or_none(signer));
-        moved("explorer", or_none(&old.explorer), or_none(explorer));
-        moved("parent", or_none(&old.parent), or_none(parent));
+        fn one(value: &Option<String>) -> Vec<&String> {
+            value.iter().collect()
+        }
+        moved("active endpoint", vec![&old.rpc], vec![rpc]);
+        moved(
+            "failover",
+            old.failover.iter().collect(),
+            failover.iter().collect(),
+        );
+        moved("signer", one(&old.signer), one(signer));
+        moved("explorer", one(&old.explorer), one(explorer));
+        moved("parent", one(&old.parent), one(parent));
         out
     }
 

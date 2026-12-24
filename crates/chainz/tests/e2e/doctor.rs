@@ -520,6 +520,14 @@ fn doctor_offers_a_fork_none_of_its_parents_public_endpoints() {
         text.contains("`chainz update vnet --add-rpc URL`"),
         "{text}"
     );
+    // Forks that fail together get the same advice as one.
+    sb.ok(&["update", "eth", "--rpc", &url]);
+    let text = stdout(&sb.run(&["doctor"]));
+    assert!(
+        text.contains("`chainz update CHAIN --add-rpc URL`")
+            && !text.contains("doctor CHAIN --discover"),
+        "{text}"
+    );
 }
 
 /// An explorer's URLs may hold a secret like an endpoint's.

@@ -321,20 +321,25 @@ fn add_with_parent_attaches_no_default_explorer() {
     assert_eq!(v["parent"], "eth");
 }
 
-/// The chainlist entry of a fork's ID is its parent's, name and all.
+/// Chainlist describes public networks, and a fork is none, whichever ID
+/// it has.
 #[test]
-fn add_with_parent_does_not_take_the_parents_chainlist_name() {
+fn add_with_parent_takes_no_chainlist_name() {
     let sb = Sandbox::new();
     sb.seed(&[("eth", 1)]);
     seed_chainlist(&sb, "Ethereum Mainnet", 1, &["https://eth.example"]);
-    let add = |name: &str, more: &[&str]| {
-        let mut args = vec!["add", "--name", name, "--no-check"];
-        args.extend(["--url", "http://127.0.0.1:1"]);
-        args.extend(more);
-        sb.ok(&args);
-    };
-    add("vnet", &["--parent", "eth"]);
+    let add = [
+        "--parent",
+        "eth",
+        "--url",
+        "http://127.0.0.1:1",
+        "--no-check",
+    ];
+    sb.ok(&[&["add", "--name", "vnet"][..], &add].concat());
     assert!(!sb.config().contains("Ethereum Mainnet"), "{}", sb.config());
+    seed_chainlist(&sb, "Some Public Net", 4242, &["https://net.example"]);
+    sb.ok(&[&["add", "4242", "--name", "own"][..], &add].concat());
+    assert!(!sb.config().contains("Some Public Net"), "{}", sb.config());
 }
 
 /// The advice for a taken ID works: a fork can't be a parent, so it is

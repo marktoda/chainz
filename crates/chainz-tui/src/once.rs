@@ -79,13 +79,13 @@ pub(crate) fn text(state: &State, now_ms: u64) -> String {
             Tab::Balances => ui::balances::body(ctx),
             _ => ui::chains::body(ctx),
         };
-        if let Some(heading) = heading {
-            body.context = Some(vec![vec![heading.into()]]);
-        }
         if let Content::Table { selected, .. } = &mut body.content {
             *selected = None;
         }
-        ui::body_text(ctx, WIDTH, body).trim_end().to_string()
+        let text = ui::body_text(ctx, WIDTH, body);
+        let (context, table) = text.split_once('\n').unwrap_or((&text, ""));
+        let first = heading.as_deref().unwrap_or(context);
+        format!("{first}\n{table}").trim_end().to_string()
     };
     let mut pages = vec![page(&app, state, None)];
     app.tab = Tab::Balances;
@@ -98,8 +98,8 @@ pub(crate) fn text(state: &State, now_ms: u64) -> String {
         signed = true;
         if !up.chains.is_empty() {
             app.signer = i;
-            // The signer chips become one plain heading.
-            let heading = format!("signer {} {}", signer.name, address.to_checksum());
+            // The signer chips become one plain heading, never cut.
+            let heading = format!(" signer {} {}", signer.name, address.to_checksum());
             pages.push(page(&app, &up, Some(heading)));
         }
     }

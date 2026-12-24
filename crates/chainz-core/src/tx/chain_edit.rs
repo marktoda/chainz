@@ -286,7 +286,7 @@ pub struct MissingExplorers {
 }
 
 impl MissingExplorers {
-    /// The chains in `config` with no explorer.
+    /// The chains in `config` with no explorer, forks aside.
     pub fn of(config: &crate::model::Config) -> Self {
         let mut missing = Self::default();
         for (name, chain) in config.chains.iter().filter(|(_, c)| c.explorer.is_none()) {
@@ -503,11 +503,10 @@ impl Tx {
         for (ep_name, endpoint, role) in
             edit.added_with(name, chain, choice.as_ref(), &secrets.vars)?
         {
-            let mut endpoints = [(ep_name, endpoint)];
+            let mut endpoint = endpoint;
             report
                 .moved
-                .extend(self.extract_secrets(name, &mut endpoints)?);
-            let [(ep_name, endpoint)] = endpoints;
+                .extend(self.extract_secrets(name, &ep_name, &mut endpoint)?);
             self.add_endpoint(name, &ep_name, &endpoint, role)?;
             report.added_endpoints.push(ep_name);
         }
@@ -553,11 +552,9 @@ impl Tx {
             changed = true;
         }
         if changed {
-            let mut endpoints = [(ep_name.to_string(), endpoint)];
             report
                 .moved
-                .extend(self.extract_secrets(name, &mut endpoints)?);
-            let [(_, endpoint)] = endpoints;
+                .extend(self.extract_secrets(name, ep_name, &mut endpoint)?);
             self.set_endpoint(name, ep_name, &endpoint)?;
         }
         Ok(())
@@ -644,7 +641,9 @@ impl Tx {
             changes.extend(change);
             report.api_key_var = Some(var);
         }
-        self.set_explorer(explorer, &record)?;
+        if configured != Some(&record) {
+            self.set_explorer(explorer, &record)?;
+        }
         Ok(changes)
     }
 

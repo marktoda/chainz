@@ -21,7 +21,7 @@ moves with `chainz`'s.
 
 1. Confirm CI is green on `main`. The release job does not install anvil,
    so CI is where the fork tests run.
-2. In `CHANGELOG.md`, replace `Unreleased` with the release date. The
+2. In `CHANGELOG.md`, replace `Unreleased` with `VERSION - DATE`. The
    GitHub release notes are that version's section
    (`scripts/release-notes.sh VERSION` prints them), and the release job
    fails before publishing when it is missing or its heading has no date.

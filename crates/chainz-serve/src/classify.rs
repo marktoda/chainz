@@ -267,8 +267,10 @@ mod tests {
     /// Fetching an old block needs no archive node.
     #[test]
     fn an_old_block_needs_no_archive() {
-        let call = single(json!({"id":1,"method":"eth_getBlockByNumber","params":["0x1",false]}));
-        assert!(needs(&call, Some(1_000_000)) == Needs::default());
+        for m in METHODS.iter().filter(|m| m.params == Params::Block) {
+            let call = single(json!({"id":1,"method":m.name,"params":["0x1"]}));
+            assert!(!needs(&call, Some(1_000_000)).archive, "{}", m.name);
+        }
     }
 
     #[test]

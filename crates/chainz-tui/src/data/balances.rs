@@ -136,8 +136,10 @@ async fn read(
             Ok(None) => shared.multicall.mark_absent(chain.info.id, target),
             // An endpoint that is unreachable or rate limiting will not
             // answer the batch either; do not hit it twice.
-            Err(e) if e.is_transient() || e.is_rate_limited() => return Err(e),
-            // A rejected or malformed call falls back for this round only.
+            Err(e @ (RpcError::Timeout | RpcError::Connect)) => return Err(e),
+            Err(e) if e.is_rate_limited() => return Err(e),
+            // A rejected or malformed call, or a gateway that gave up on
+            // the large one, falls back for this round only.
             Err(_) => {}
         }
     }

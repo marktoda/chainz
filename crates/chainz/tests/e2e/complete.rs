@@ -487,4 +487,7 @@ fn parent_completes_only_chains_that_can_be_forked() {
     seed_forks(&sb);
     assert_set(fish(&sb, &["update", "vnet", "--parent", ""]), &["eth"]);
     assert_set(fish(&sb, &["add", "--parent", ""]), &["eth"]);
+    sb.ok(&["update", "eth", "--alias", "mainnet"]);
+    sb.ok(&["update", "own", "--alias", "mine"]);
+    assert_set(fish(&sb, &["add", "--parent", "m"]), &["mainnet"]);
 }

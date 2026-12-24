@@ -769,7 +769,7 @@ impl<'a> Expander<'a> {
             ContextToken::Wallet => {
                 let signer = scope.signer().ok_or_else(|| anyhow!(no_signer(chain)))?;
                 let address = signer.record.address.ok_or_else(|| {
-                    anyhow!(crate::signer::no_cached_address(
+                    anyhow!(crate::model::no_cached_address(
                         &signer.name,
                         signer.record.backend
                     ))

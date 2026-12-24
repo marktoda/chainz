@@ -32,8 +32,8 @@ pub struct ChainPlan {
     /// Endpoints in config order.
     pub endpoints: Vec<EndpointPlan>,
     /// Where it reads from, as an identity: two plans of a chain with the
-    /// same source read it the same way (same name, ID and active
-    /// endpoint, URL and headers as resolved), so a poller, a balance
+    /// same source read it the same way (same name, ID, tokens
+    /// and active endpoint, URL and headers as resolved), so a poller, a balance
     /// read or a head for one is good for the other. Workers stamp their
     /// updates with it; the state drops updates from another source.
     pub source: Source,

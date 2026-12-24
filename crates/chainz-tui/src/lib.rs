@@ -17,14 +17,14 @@
 // - `gateway`: the one adapter over the control protocol, into model
 //   types;
 // - `data`: background workers that poll, probe, read balances and watch
-//   the gateway and the config, reporting model updates;
+//   the gateway, reporting model updates;
 // - `view`: the state as each tab's rows, every figure derived once;
 // - `app`: selection, tabs and key bindings;
-// - `ui`: rendering of (app, view, clock) into a buffer, and the
-//   message and table text `--once` shares;
+// - `ui`: rendering of (app, view, clock) into a buffer, or
+//   a tab's body as text for `--once`;
 // - `snapshot` and `once`: the `--once` JSON document and text tables,
 //   from the same view;
-// - `term`: the terminal and the event loop;
+// - `term`: the terminal, the event loop and the config watch;
 // - `fmt`: number, time and text formatting for both outputs; `golden`
 //   pins the `--once` output.
 

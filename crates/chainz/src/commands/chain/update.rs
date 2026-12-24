@@ -117,10 +117,7 @@ fn print_report(report: &EditReport) {
         .map(|explorer| format!("created [explorers.{explorer}]"));
     let changes: Vec<String> = created.chain(report.changes.iter().cloned()).collect();
     println!("{}", ui::updated_chain(&report.chain, &changes));
-    ui::report_moved(&report.moved);
-    for warning in &report.warnings {
-        eprintln!("{}", ui::ERR.warn(warning));
-    }
+    ui::report_asides(report);
 }
 
 // ----------------------------------------------------------------- menu

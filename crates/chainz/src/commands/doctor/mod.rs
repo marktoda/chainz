@@ -332,27 +332,20 @@ fn credentials(chainz: &mut Chainz, fix: bool, report: &mut Report) -> Result<()
         }
     }
     for (name, explorer) in &config.explorers {
-        for (key, url) in [("api", Some(&explorer.api)), ("url", explorer.url.as_ref())] {
-            let Some(kind) = url.and_then(|url| extract::manual_credential(url)) else {
-                continue;
-            };
-            let problem = match key {
-                "api" => format!(
-                    "literal credential in the URL ({kind}); move it into a variable by hand"
-                ),
-                _ => format!(
-                    "literal credential in the URL ({kind}); links would show it, so remove it"
-                ),
-            };
-            let at = format!("{}.{key}", Record::Explorer(name));
-            manual
-                .entry((at.clone(), problem.clone()))
-                .or_default()
-                .push(Finding {
-                    on: name.clone(),
-                    alone: format!("{at}: {problem}"),
-                });
-        }
+        // Not the browser URL: an ID in a link is for whoever has the link.
+        let Some(kind) = extract::manual_credential(&explorer.api) else {
+            continue;
+        };
+        let problem =
+            format!("literal credential in the URL ({kind}); move it into a variable by hand");
+        let at = format!("{}.api", Record::Explorer(name));
+        manual
+            .entry((at.clone(), problem.clone()))
+            .or_default()
+            .push(Finding {
+                on: name.clone(),
+                alone: format!("{at}: {problem}"),
+            });
     }
     // Credentials `--fix` moves, one line per record name and kind.
     let mut movable = Groups::new();
@@ -436,7 +429,7 @@ fn signers(config: &Config, report: &mut Report) {
             b => report.ok(&format!("signer '{name}' ({b})")),
         }
         if s.address.is_none() {
-            report.note(&chainz_core::signer::no_cached_address(name, s.backend));
+            report.note(&chainz_core::model::no_cached_address(name, s.backend));
         }
     }
 }

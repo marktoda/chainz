@@ -7,7 +7,7 @@
 //! latency on its own (`chainz`'s `ui::Speed`), the dashboard against the
 //! median of every chain (`chainz-tui`'s `SLOW_FACTOR`).
 
-pub type Rgb = (u8, u8, u8);
+use crate::chains::Rgb;
 
 /// What a stream can show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

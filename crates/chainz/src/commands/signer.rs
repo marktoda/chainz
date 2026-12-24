@@ -187,7 +187,14 @@ fn rm(backend: &dyn KeyBackend, args: &SignerRmArgs, ask: &mut dyn prompt::Ask) 
     let mut chainz = open()?;
     let record = chainz.config().signer(name)?.clone();
     let users = chainz.config().chains_using_signer(name).join(", ");
-    let unassign = removal_consent(ask, name, &record, &users, args)?;
+    let shared = record.backend == Backend::Keyring
+        && chainz
+            .config()
+            .signers_reading(record.keyring_entry(name))
+            .any(|other| other != name);
+    // An entry another signer uses stays.
+    let deleted = record.backend.key_material().filter(|_| !shared);
+    let unassign = removal_consent(ask, name, record.backend, deleted, &users, args)?;
     let users = if unassign {
         Users::Unassign
     } else {
@@ -216,7 +223,8 @@ fn rm(backend: &dyn KeyBackend, args: &SignerRmArgs, ask: &mut dyn prompt::Ask) 
 fn removal_consent(
     ask: &mut dyn prompt::Ask,
     name: &str,
-    record: &Signer,
+    backend: Backend,
+    deleted: Option<&str>,
     users: &str,
     args: &SignerRmArgs,
 ) -> Result<bool> {
@@ -224,11 +232,11 @@ fn removal_consent(
     if !users.is_empty() {
         does.push(format!("unassigns it from {users}"));
     }
-    does.push(match record.backend.key_material() {
+    does.push(match deleted {
         Some(material) => format!("deletes {material}, which can't be undone"),
-        None => format!("removes signer '{name}' ({} kept)", record.backend),
+        None => format!("removes signer '{name}' ({backend} kept)"),
     });
-    let question = match (users.is_empty(), record.backend.key_material()) {
+    let question = match (users.is_empty(), deleted) {
         (true, Some(material)) => {
             format!("Remove signer '{name}' and delete {material}? This can't be undone")
         }
@@ -342,10 +350,18 @@ mod tests {
     /// covers unassigning and deleting.
     #[test]
     fn signer_rm_asks_once_or_names_every_flag() {
-        let key = Signer::new(Backend::Plaintext, None);
+        let key = Backend::Plaintext;
+        let deleted = key.key_material();
         let err = |args: &SignerRmArgs, users: &str| {
-            let err =
-                removal_consent(&mut Script::off_tty(), "deployer", &key, users, args).unwrap_err();
+            let err = removal_consent(
+                &mut Script::off_tty(),
+                "deployer",
+                key,
+                deleted,
+                users,
+                args,
+            )
+            .unwrap_err();
             assert_eq!(ui::exit_code(&err), 2, "a usage error");
             err.to_string().lines().next().unwrap().to_string()
         };
@@ -353,7 +369,15 @@ mod tests {
         assert!(err(&args(false, true), "base").ends_with("; pass --unassign to confirm"));
         assert!(err(&args(false, false), "").ends_with("; pass --yes to confirm"));
         let ok = |args: &SignerRmArgs, users: &str| {
-            removal_consent(&mut Script::off_tty(), "deployer", &key, users, args).unwrap()
+            removal_consent(
+                &mut Script::off_tty(),
+                "deployer",
+                key,
+                deleted,
+                users,
+                args,
+            )
+            .unwrap()
         };
         assert!(ok(&args(true, true), "base"));
         assert!(!ok(&args(false, true), ""));
@@ -363,7 +387,8 @@ mod tests {
             removal_consent(
                 &mut script,
                 "deployer",
-                &key,
+                key,
+                deleted,
                 "base, op",
                 &args(false, false)
             )
@@ -376,8 +401,15 @@ mod tests {
             ]
         );
         let mut script = Script::new([Yes(false)]);
-        let err =
-            removal_consent(&mut script, "deployer", &key, "", &args(false, false)).unwrap_err();
+        let err = removal_consent(
+            &mut script,
+            "deployer",
+            key,
+            deleted,
+            "",
+            &args(false, false),
+        )
+        .unwrap_err();
         assert!(ui::is_cancelled(&err));
     }
 }

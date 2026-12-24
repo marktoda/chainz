@@ -395,7 +395,7 @@ fn migrate_key(
             }
             address = Some(derived);
             let mut s = SignerSecret::default();
-            s.private_key = Some(crate::signer::normalize_key(value).to_string());
+            s.private_key = Some(crate::address::normalize_key(value).to_string());
             secret = Some(s);
             attention.push(format!(
                 "signer '{name}' is plaintext; move it with `chainz signer migrate {name}`"
@@ -437,7 +437,7 @@ fn migrate_key(
                 "signer '{name}' had an invalid cached address, which was dropped"
             ));
         }
-        attention.push(crate::signer::no_cached_address(name, signer.backend));
+        attention.push(crate::model::no_cached_address(name, signer.backend));
     }
     signer.address = address;
     Ok((signer, secret))
