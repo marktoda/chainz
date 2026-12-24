@@ -37,7 +37,7 @@ expanded) and hand it in. The five library crates are published only so
 
 - **The hot path is offline.** `exec`, `env` and `ls` call only core (and
   `ls` reads the recorded health file). They start no runtime, open no
-  socket and spawn no thread before `execvp`. Core can't reach the network
+  socket and, for one chain with a command, spawn no thread before `execvp`. Core can't reach the network
   (it has no tokio, reqwest or hyper), and the binary's hot path calls only
   core; `crates/chainz/tests/e2e/hot_path.rs` checks that at run time.
 - **Keys are unlocked only for `--expose-key`.** Everything else (`@wallet`,
@@ -148,6 +148,13 @@ can't hang them. A record never holds params, URLs or bodies.
   not export `ETH_KEYSTORE`; anvil's `--unlocked` impersonation is the only
   signing path. Forks resolve by name only, so `exec 8453` is always the
   real chain.
+- A chain configured with `parent` is a fork that runs elsewhere (a Tenderly
+  virtual testnet). It may share its parent's chain ID, and then the ID
+  still names the parent. Forks are one level deep. Labels it lacks are its
+  parent's. What describes the public network is never attached to it: no
+  default explorer, chainlist name or public endpoint. Where it shares the
+  parent's ID, `--expose-key` is refused and `ETH_KEYSTORE` is not exported,
+  as on an anvil fork.
 - Anvil runs in its own process group with `PR_SET_PDEATHSIG` on Linux; on
   macOS the next `fork` or `fork ls` reaps an anvil whose supervisor died.
 
@@ -155,8 +162,7 @@ can't hang them. A record never holds params, URLs or bodies.
 
 The hot path is protected exactly by the strace test, which fails on any
 socket or thread. Its speed is checked loosely: `scripts/perf-gate.sh`
-(which holds the ratio; the workflow holds the baseline, the last
-release) compares the median of `exec 1 -- true` and `ls` (17 chains),
+(which holds the ratio; the baseline is the newest release tag) compares the median of `exec 1 -- true` and `ls` (17 chains),
 with enough room that only a real mistake trips it, since two builds of
 the same code differ by a few percent on a shared runner. The gateway's `latency` example
 fails when it adds 1 ms or more to the p50 round trip.
@@ -164,7 +170,8 @@ fails when it adds 1 ms or more to the p50 round trip.
 ## Decisions
 
 - **`execvp`, not spawn and wait:** signals, exit codes and TTYs behave as
-  if chainz weren't there. This is why Windows is not supported.
+  if chainz weren't there. (Several chains at once and the subshell do spawn
+  and wait.) This is why Windows is not supported.
 - **A workspace, not one crate:** core, which the hot path calls, cannot
   link the network stack, so keeping the hot path offline is the binary's
   job alone (and the strace test's to check).

@@ -495,3 +495,44 @@ fn doctor_tokens_is_unlisted_and_conflicts_with_fix() {
         .code(2)
         .stderr(predicate::str::contains("cannot be used with"));
 }
+
+/// Chainlist's endpoints for a fork's ID are its parent's: adding them
+/// would send what is meant for the fork to the real chain.
+#[test]
+fn doctor_offers_a_fork_none_of_its_parents_public_endpoints() {
+    let sb = Sandbox::new();
+    seed_forks(&sb);
+    let rpc = Mock::chain_id(1);
+    let url = rpc.url();
+    seed_chainlist(&sb, "Ethereum Mainnet", 1, &[&url]);
+    let before = sb.config();
+    let out = sb.run(&["doctor", "vnet", "--discover", "--yes"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("`chainz update vnet --add-rpc URL`"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(sb.config(), before);
+    let text = stdout(&sb.run(&["doctor", "vnet"]));
+    assert!(!text.contains("--discover"), "{text}");
+    assert!(
+        text.contains("`chainz update vnet --add-rpc URL`"),
+        "{text}"
+    );
+}
+
+/// An explorer's URLs may hold a secret like an endpoint's.
+#[test]
+fn doctor_reports_a_credential_in_an_explorer_url() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1)]);
+    let config = sb.config()
+        + "\n[explorers.vnet]\napi = \"https://vnet.example/0123456789abcdef0123456789abcdef/verify\"\n";
+    sb.write_config(&config);
+    let text = stdout(&sb.run(&["doctor"]));
+    assert!(
+        text.contains("explorers.vnet.api: literal credential in the URL (path segment)"),
+        "{text}"
+    );
+}

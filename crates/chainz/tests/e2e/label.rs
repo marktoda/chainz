@@ -640,3 +640,30 @@ fn label_on_a_fork_sharing_its_parents_id_is_refused() {
         stderr(&out)
     );
 }
+
+/// A fork with its own ID answers to its parent's labels wherever `exec`
+/// says so: in `label ls`, in the filter, and in completion.
+#[test]
+fn a_fork_with_its_own_id_shows_its_parents_labels() {
+    let sb = Sandbox::new();
+    seed_forks(&sb);
+    sb.ok(&["label", "add", "myrouter", ROUTER, "--chain", "eth"]);
+    let listed = sb.ok(&["label", "ls", "--chain", "own", "--builtin"]);
+    assert!(
+        listed.contains("myrouter") && listed.contains("usdc"),
+        "{listed}"
+    );
+    sb.cmd()
+        .args(["label", "--chain", "own"])
+        .write_stdin(format!("to {ROUTER}\n"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("myrouter"));
+    let completed = sb
+        .process()
+        .env("CHAINZ_COMPLETE", "fish")
+        .args(["--", "chainz", "exec", "own", "--", "echo", "@my"])
+        .output()
+        .unwrap();
+    assert!(stdout(&completed).contains("@myrouter"));
+}

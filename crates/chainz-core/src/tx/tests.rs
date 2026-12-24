@@ -303,7 +303,7 @@ fn set_address_refuses_to_overwrite_and_write_address_replaces() {
     );
     assert_eq!(text(&tx), before);
     assert_eq!(
-        tx.write_address(&crate::broadcast::AddressWrite {
+        tx.write_address(&AddressWrite {
             name: "router".into(),
             chain: "eth".into(),
             address: addr(A2),
@@ -327,7 +327,7 @@ fn set_address_rejects_reserved_names_signers_and_unknown_chains() {
     let mut tx = tx(LABELS);
     let before = text(&tx);
     let set = |tx: &mut Tx, name: &str, scope: &str| {
-        tx.write_address(&crate::broadcast::AddressWrite {
+        tx.write_address(&AddressWrite {
             name: name.into(),
             chain: scope.into(),
             address: addr(A1),

@@ -113,10 +113,6 @@ pub struct ForkClaim {
 }
 
 impl ForkClaim {
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
     /// Write (or rewrite) the fork's record, atomically. Its name must be
     /// the claimed one.
     pub fn register(&self, record: &ForkRecord) -> io::Result<()> {

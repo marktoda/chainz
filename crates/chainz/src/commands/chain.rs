@@ -296,18 +296,16 @@ fn ask_custom(
     })
 }
 
-/// The chain ID `url` answers `eth_chainId` with.
+/// The chain ID `url` answers `eth_chainId` with. A URL that needs the
+/// chain's name or ID can't be asked: neither is known yet.
 fn read_chain_id(chainz: &Chainz, url: &str) -> Result<u64> {
-    let endpoint = Endpoint::new(url);
-    // The chain is not known yet: 0 stands in for its ID, which only a
-    // check would compare.
-    let target = net::target(
-        chainz,
-        "new",
-        0,
-        &names::endpoint_name_for_url(url),
-        &endpoint,
-    )?;
+    if let Some(name) = chainz_core::secrets::builtin_reference(url) {
+        bail!(
+            "the chain ID is read from this URL, so it can't hold ${{{name}}}; type it out, or add the chain by ID with `chainz add ID --name NAME --url URL`"
+        );
+    }
+    let endpoint = names::endpoint_name_for_url(url);
+    let target = net::target(chainz, "new", 0, &endpoint, &Endpoint::new(url))?;
     eprintln!("{}", ui::ERR.dim("reading the chain ID…"));
     net::block_on(chainz_rpc::RpcClient::new().chain_id(&target))
         .map_err(|e| anyhow!("could not read the chain ID from {}: {e}", redact::url(url)))
@@ -711,6 +709,20 @@ mod tests {
                     .name,
                 "dev"
             );
+        }
+
+        #[test]
+        fn a_url_that_needs_the_chain_id_cannot_be_asked_for_it() {
+            let store = store();
+            let args = AddArgs {
+                urls: vec!["http://127.0.0.1:1/${CHAIN_ID}".into()],
+                ..AddArgs::default()
+            };
+            let err = ask_custom(&store.chainz, &args, &registry(), &mut Script::new([]))
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(err.contains("can't hold ${CHAIN_ID}"), "{err}");
         }
 
         #[test]

@@ -12,9 +12,6 @@ pub const SLOW_FLOOR_MS: u32 = 200;
 /// An endpoint is slow when its median is this many times the median of
 /// all chains (and above [`SLOW_FLOOR_MS`]).
 pub const SLOW_FACTOR: u32 = 3;
-/// How often the chain on screen has its endpoints probed: half of
-/// [`health::ROUND_WINDOW_MS`], so one missed round still compares.
-pub const PROBE_EVERY_MS: u64 = health::ROUND_WINDOW_MS / 2;
 
 /// The health of a chain's active endpoint, as shown in the Chains tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

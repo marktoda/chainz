@@ -156,6 +156,15 @@ impl Endpoint {
         crate::urls::is_http(&self.url)
     }
 
+    /// The URL as it may be shown: its secrets redacted, or as configured
+    /// (`${NAME}`s unexpanded) with `reveal`.
+    pub fn shown_url(&self, reveal: bool) -> String {
+        match reveal {
+            true => self.url.clone(),
+            false => redact::url(&self.url),
+        }
+    }
+
     /// Why `url` cannot be an endpoint URL, if it cannot: it must be
     /// non-empty, free of whitespace, well-formed `${NAME}` templates, and
     /// (with templates blanked) an `http(s)://` or `ws(s)://` URL with a
@@ -584,7 +593,8 @@ impl Signer {
     }
 }
 
-/// A config record that holds `${VAR}` templates.
+/// A config record that holds `${VAR}` templates. `Display` is its path in
+/// `config.toml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Record<'a> {
     /// `chains.<chain>.rpcs.<endpoint>`

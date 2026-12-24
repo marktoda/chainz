@@ -91,7 +91,7 @@ pub async fn probe_chains(
                 let lane = race.as_ref().map(|race| race.lane(i));
                 let client = client.clone();
                 async move {
-                    health::probe_endpoint(&client, &target, &url, depth, |result| {
+                    health::probe_endpoint_with(&client, &target, &url, depth, |result| {
                         if let Some(lane) = lane {
                             lane.finish(result);
                         }
@@ -113,7 +113,8 @@ pub async fn probe_chains(
     if let Some(spinner) = spinner {
         spinner.clear();
     }
-    if let Some(warning) = health::record(store, out.iter().flat_map(|c| &c.probes)) {
+    health::record(store, out.iter().flat_map(|c| &c.probes));
+    if let Some(warning) = store.save_or_warn() {
         eprintln!("{}", ui::ERR.warn(&warning));
     }
     Ok(out)

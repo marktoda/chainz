@@ -185,8 +185,8 @@ pub enum Command {
     /// Add a chain from chainlist (by ID or name) or by hand
     Add(AddArgs),
 
-    /// Change a chain: endpoints, signer, explorer, name, aliases (a menu
-    /// with no flags)
+    /// Change a chain: endpoints, signer, explorer, name, aliases, parent (a
+    /// menu with no flags)
     Update(UpdateArgs),
 
     /// Remove a chain (exact name or ID) and its labels; asks first unless
@@ -536,7 +536,7 @@ pub struct AddArgs {
     /// The chain this one forks (a Tenderly virtual testnet, a remote
     /// anvil): it may share that chain's ID, and gets its labels. Needs
     /// --name and --url
-    #[arg(long, value_name = "CHAIN", requires_all = ["name", "urls"], add = ArgValueCompleter::new(complete::configured_chains))]
+    #[arg(long, value_name = "CHAIN", requires_all = ["name", "urls"], add = ArgValueCompleter::new(complete::parents))]
     pub parent: Option<String>,
 }
 
@@ -608,7 +608,7 @@ pub struct UpdateArgs {
     #[arg(long, value_name = "NAME", conflicts_with = "no_explorer", help_heading = "Signer and explorer", add = ArgValueCompleter::new(complete::explorers))]
     pub explorer: Option<String>,
     /// Detach the explorer
-    #[arg(long, help_heading = "Signer and explorer")]
+    #[arg(long, conflicts_with_all = ["explorer_api", "explorer_url"], help_heading = "Signer and explorer")]
     pub no_explorer: bool,
     /// The explorer's verifier API URL: defines --explorer NAME when it is
     /// new, else changes the chain's explorer
@@ -634,7 +634,7 @@ pub struct UpdateArgs {
     pub rm_aliases: Vec<String>,
     /// Mark the chain as a fork of CHAIN: it may share that chain's ID, and
     /// gets its labels
-    #[arg(long, value_name = "CHAIN", conflicts_with = "no_parent", help_heading = "Fork", add = ArgValueCompleter::new(complete::configured_chains))]
+    #[arg(long, value_name = "CHAIN", conflicts_with = "no_parent", help_heading = "Fork", add = ArgValueCompleter::new(complete::parents))]
     pub parent: Option<String>,
     /// Detach the chain from its parent
     #[arg(long, help_heading = "Fork")]

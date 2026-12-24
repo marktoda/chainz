@@ -320,3 +320,34 @@ fn add_with_parent_attaches_no_default_explorer() {
     assert_eq!(v["explorer"], serde_json::Value::Null);
     assert_eq!(v["parent"], "eth");
 }
+
+/// The chainlist entry of a fork's ID is its parent's, name and all.
+#[test]
+fn add_with_parent_does_not_take_the_parents_chainlist_name() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1)]);
+    seed_chainlist(&sb, "Ethereum Mainnet", 1, &["https://eth.example"]);
+    let add = |name: &str, more: &[&str]| {
+        let mut args = vec!["add", "--name", name, "--no-check"];
+        args.extend(["--url", "http://127.0.0.1:1"]);
+        args.extend(more);
+        sb.ok(&args);
+    };
+    add("vnet", &["--parent", "eth"]);
+    assert!(!sb.config().contains("Ethereum Mainnet"), "{}", sb.config());
+}
+
+/// The advice for a taken ID works: a fork can't be a parent, so it is
+/// not offered as one.
+#[test]
+fn a_forks_id_is_refused_without_a_circular_hint() {
+    let sb = Sandbox::new();
+    seed_forks(&sb);
+    let out = sb.run(&["add", "73571", "--name", "x", "--url", "http://127.0.0.1:1"]);
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(
+        err.contains("chain ID 73571 is already configured as 'own'") && !err.contains("--parent"),
+        "{err}"
+    );
+}

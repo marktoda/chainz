@@ -26,9 +26,19 @@ use std::time::{Duration, Instant};
 const FIRST_PORT: u16 = 8601;
 /// How long anvil may take to come up (it fetches the fork block first).
 const READY_TIMEOUT: Duration = Duration::from_secs(120);
-/// How long `--detach` waits for the background supervisor: finding an
-/// endpoint, anvil's [`READY_TIMEOUT`], then funding.
-const DETACH_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long one request to anvil may take once it is up: a deal walks
+/// upstream state through the proxy.
+const DEAL_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long finding an endpoint and reserving a port may take.
+const SETUP_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// How long `--detach` waits for the background supervisor to set up,
+/// start anvil and make `grants` grants.
+fn detach_timeout(grants: usize) -> Duration {
+    let requests = u32::try_from(grants).unwrap_or(u32::MAX).saturating_add(1);
+    (SETUP_TIMEOUT + READY_TIMEOUT).saturating_add(DEAL_TIMEOUT.saturating_mul(requests))
+}
+
 /// How many auto-allocated ports a fork tries. Each lost attempt means
 /// another program (or another user's or runtime dir's chainz, which the
 /// reservation does not see) bound that port first, and the next attempt
@@ -147,10 +157,11 @@ pub fn start(args: ForkArgs) -> Result<i32> {
         _ => {}
     }
 
-    if args.detach {
-        return detach(&runtime, &name);
-    }
     let detached = sys::is_detached();
+    if args.detach && !detached {
+        let grants = funding.as_ref().map_or(0, |f| f.tokens.len() + 1);
+        return detach(&runtime, &name, detach_timeout(grants));
+    }
 
     let job = Job {
         chainz: &chainz,
@@ -195,11 +206,11 @@ fn registered(runtime: &Runtime, name: &str, pid: u32) -> Result<bool> {
 /// `--detach`: run this command again as a background supervisor and
 /// return once it is ready: it prints the summary, then closes the pipe.
 /// Its stderr, and later its stdout, is the log.
-fn detach(runtime: &Runtime, name: &str) -> Result<i32> {
+fn detach(runtime: &Runtime, name: &str, timeout: Duration) -> Result<i32> {
     let log_path = process::log_path(name)?;
     let mut child = sys::launch_detached(&log_path, LogMode::Truncate)
         .context("unable to start the background supervisor")?;
-    let started = child.wait_started(DETACH_TIMEOUT, process::SUPERVISOR_GRACE, |pid| {
+    let started = child.wait_started(timeout, process::SUPERVISOR_GRACE, |pid| {
         registered(runtime, name, pid)
     })?;
     let why = match started {
@@ -216,7 +227,7 @@ fn detach(runtime: &Runtime, name: &str) -> Result<i32> {
             return Ok(0);
         }
         Started::Failed(status) => format!("({status})"),
-        Started::TimedOut => format!("within {} s", DETACH_TIMEOUT.as_secs()),
+        Started::TimedOut => format!("within {} s", timeout.as_secs()),
     };
     bail!(
         "the fork did not start {why}:\n{}",
@@ -338,12 +349,12 @@ async fn start_fork(supervisor: &mut Supervisor, job: &Job<'_>) -> Result<Runnin
     } else {
         LogMode::Truncate
     };
-    let log = sys::open_log(&log_path, mode)?;
+    let log = chainz_os::open_own_log(&log_path, mode)
+        .with_context(|| format!("unable to open {}", log_path.display()))?;
     let mut record = spawn_on_free_port(supervisor, job, &proxy.url(), &log, &log_path).await?;
     let port = record.port;
 
-    // Deals walk upstream state through the proxy: allow them time.
-    let anvil_client = RpcClient::with_timeout(Duration::from_secs(90));
+    let anvil_client = RpcClient::with_timeout(DEAL_TIMEOUT);
     let anvil = process::anvil_target(chain_id, port)?;
     let block = anvil_client
         .block_number(&anvil)

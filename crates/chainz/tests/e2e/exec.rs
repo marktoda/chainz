@@ -541,18 +541,7 @@ fn exec_fan_out_usage_errors() {
 #[test]
 fn exec_on_a_configured_fork() {
     let sb = Sandbox::new();
-    sb.seed(&[("eth", 1), ("vnet", 1), ("own", 73571)]);
-    let config = sb
-        .config()
-        .replace(
-            "[chains.vnet]\nid = 1\n",
-            "[chains.vnet]\nid = 1\nparent = \"eth\"\n",
-        )
-        .replace(
-            "[chains.own]\nid = 73571\n",
-            "[chains.own]\nid = 73571\nparent = \"eth\"\n",
-        );
-    sb.write_config(&config);
+    seed_forks(&sb);
     let usdc = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
     assert_eq!(sb.ok(&["exec", "vnet", "--", "echo", "@usdc"]).trim(), usdc);
     assert_eq!(sb.ok(&["exec", "own", "--", "echo", "@usdc"]).trim(), usdc);

@@ -552,6 +552,11 @@ async fn balance_errors_are_reported_without_hammering() {
     let fault = read_sheet(&shared, &plan_limited).await.unwrap_err();
     assert_eq!(fault.class, FaultClass::Rpc(ErrorClass::RateLimited));
     assert_eq!(limited.hits(), 1);
+    // The same said inside a 200.
+    let limited = rpc(|_, _| Err(-32005));
+    let plan_limited = plan(vec![chain("eth", 1, &[("a", &limited.url())])]);
+    read_sheet(&shared, &plan_limited).await.unwrap_err();
+    assert_eq!(limited.hits(), 1);
 
     // Nothing works at all: multicall, then the batch, then an error.
     let broken = rpc(|_, _| Err(-32000));

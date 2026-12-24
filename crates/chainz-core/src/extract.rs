@@ -22,7 +22,7 @@
 //! `_3`… on collision. A value some variable already holds reuses that
 //! variable.
 
-use crate::model::{Config, Endpoint, Explorer};
+use crate::model::{Config, Endpoint, Explorer, Record};
 use crate::template;
 use indexmap::IndexMap;
 use std::collections::HashMap;
@@ -168,13 +168,17 @@ pub enum Location {
 impl fmt::Display for Location {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Location::Url { chain, endpoint } => write!(f, "chains.{chain}.rpcs.{endpoint}"),
+            Location::Url { chain, endpoint } => Record::Endpoint { chain, endpoint }.fmt(f),
             Location::Header {
                 chain,
                 endpoint,
                 header,
-            } => write!(f, "chains.{chain}.rpcs.{endpoint} header '{header}'"),
-            Location::ExplorerKey { explorer } => write!(f, "explorers.{explorer}.key"),
+            } => write!(
+                f,
+                "{} header '{header}'",
+                Record::Endpoint { chain, endpoint }
+            ),
+            Location::ExplorerKey { explorer } => write!(f, "{}.key", Record::Explorer(explorer)),
         }
     }
 }

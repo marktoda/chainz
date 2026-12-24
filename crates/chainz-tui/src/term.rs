@@ -298,13 +298,7 @@ impl Dashboard {
         let warning = notices.iter().any(Notice::is_warning);
         let text: Vec<String> = notices
             .iter()
-            .map(|n| {
-                let label = if n.is_warning() { "warning: " } else { "" };
-                format!(
-                    "{label}{}",
-                    n.to_string().lines().collect::<Vec<_>>().join(" ")
-                )
-            })
+            .map(|n| n.labelled_lines().join(" "))
             .collect();
         self.app.notify(text.join(" · "), warning, now_ms());
     }

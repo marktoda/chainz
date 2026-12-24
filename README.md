@@ -262,8 +262,8 @@ $ chainz fork stop base-fork        # or Ctrl-C, or --all
 - Your signer gets ETH by default; `--fund` adds tokens, `--no-fund` skips
   it.
 - A fork shares its parent's chain ID, so a signature made for it would be
-  valid on the real chain. Chainz refuses `--expose-key` on forks: send
-  with `--unlocked`, or give the fork its own ID with `--chain-id N`.
+  valid on the real chain. Chainz refuses `--expose-key` on every fork it
+  runs, `--chain-id N` or not: send with `--unlocked`.
 - Anvil dies with chainz, even on SIGKILL (Linux).
 
 ## Configuration

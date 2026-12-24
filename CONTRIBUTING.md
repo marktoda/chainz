@@ -16,11 +16,11 @@ that need `anvil` or `strace` skip when it is missing; with
 `CHAINZ_REQUIRE_TOOLS=1` they fail instead, as in CI.
 
 The hot-path gate compares release builds against the last release, the
-commit the `perf` job in `.github/workflows/test.yml` checks out
-(`scripts/perf-gate.sh` holds the ratio, and says why it is loose):
+newest `v*` tag (`scripts/perf-gate.sh` holds the ratio, and says why it is
+loose):
 
 ```bash
-base=$(grep -oE 'ref: [0-9a-f]{40}' .github/workflows/test.yml | cut -c6-)
+base=$(git tag -l 'v*' --sort=-v:refname | head -1)
 git worktree add .worktrees/base "$base"
 cargo build --release -p chainz --manifest-path .worktrees/base/Cargo.toml
 cargo build --release -p chainz

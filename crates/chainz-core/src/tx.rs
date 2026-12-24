@@ -13,7 +13,7 @@
 
 use crate::address::Address;
 use crate::extract::{self, Moved, VarTable};
-use crate::labels::{ALL_CHAINS, scope_phrase};
+use crate::labels::{ALL_CHAINS, AddressWrite, Held, scope_phrase};
 use crate::model::{Chain, Config, Endpoint, Explorer, Signer, not_found};
 use crate::names;
 use crate::redact;
@@ -41,49 +41,6 @@ pub enum SetAddress {
     Unchanged,
     /// An existing entry was overwritten (only by [`Tx::write_address`]).
     Replaced(Address),
-}
-
-/// What a label entry holds where a write of an address would go: the one
-/// decision behind `label add` ([`Tx::set_address`]) and `label import`
-/// ([`plan`](crate::broadcast::plan)).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Held {
-    /// No entry: the write adds one.
-    Nothing,
-    /// This very address: the write changes nothing.
-    Same,
-    /// Another address.
-    Other(Address),
-    /// A value that is not an address.
-    Invalid,
-}
-
-impl Held {
-    /// What label `name` (lowercase) holds on `scope` (a chain name or
-    /// [`ALL_CHAINS`]), compared with `address`.
-    pub(crate) fn of(config: &Config, name: &str, scope: &str, address: &Address) -> Held {
-        let stored = config
-            .addresses
-            .get(name)
-            .and_then(|entry| entry.get(scope));
-        match stored.map(|stored| stored.parse::<Address>()) {
-            None => Held::Nothing,
-            Some(Ok(held)) if held == *address => Held::Same,
-            Some(Ok(held)) => Held::Other(held),
-            Some(Err(_)) => Held::Invalid,
-        }
-    }
-
-    /// Why writing over it needs care, worded once (callers add how):
-    /// `None` when it adds or changes nothing.
-    pub(crate) fn conflict(self, name: &str, scope: &str) -> Option<String> {
-        let on = scope_phrase(scope);
-        match self {
-            Held::Nothing | Held::Same => None,
-            Held::Other(held) => Some(format!("@{name} is already {held} {on}")),
-            Held::Invalid => Some(format!("@{name} holds an invalid address {on}")),
-        }
-    }
 }
 
 /// The role of an endpoint a [`ChainEdit`] adds
@@ -513,7 +470,7 @@ impl Tx {
 
     /// Apply a label write an import planned (it already decided the
     /// write may replace what the label held).
-    pub fn write_address(&mut self, write: &crate::broadcast::AddressWrite) -> Result<SetAddress> {
+    pub fn write_address(&mut self, write: &AddressWrite) -> Result<SetAddress> {
         self.put_address(&write.name, &write.chain, &write.address, true)
     }
 

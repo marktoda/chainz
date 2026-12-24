@@ -120,19 +120,19 @@ impl SameEndpoint {
 ///
 /// What is retried is fixed: every transient failure
 /// ([`RpcError::is_transient`]) and every rate limit
-/// ([`RpcError::is_rate_limited`]; a 429 only while its wait is at most
-/// [`RetryPolicy::max_retry_after`]).
+/// ([`RpcError::is_rate_limited`]; a 429 only while it asks for a wait of
+/// at most 10 s).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetryPolicy {
     /// Total attempts, including the first (0 is treated as 1).
-    pub max_attempts: u32,
+    max_attempts: u32,
     /// Wait before the first retry; doubles after each retry.
-    pub backoff: Duration,
+    backoff: Duration,
     /// Cap on the doubled backoff.
-    pub max_backoff: Duration,
+    max_backoff: Duration,
     /// A 429 asking to wait longer than this is returned immediately as
     /// [`RpcError::RateLimited`] instead of being waited out.
-    pub max_retry_after: Duration,
+    max_retry_after: Duration,
 }
 
 impl RetryPolicy {
@@ -405,18 +405,5 @@ mod tests {
         big.resize(MAX_INSPECTED_BODY, b' ');
         big.extend(br#""}"#);
         assert_eq!(rpc_error_code(&big), None);
-    }
-
-    #[test]
-    fn backoff_doubles_and_caps() {
-        let p = RetryPolicy {
-            backoff: Duration::from_millis(10),
-            max_backoff: Duration::from_millis(50),
-            ..quick(5)
-        };
-        let waits: Vec<_> = [1, 2, 3, 4, 60]
-            .map(|r| p.backoff_for(r).as_millis())
-            .into();
-        assert_eq!(waits, [10, 20, 40, 50, 50]);
     }
 }

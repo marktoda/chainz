@@ -5,28 +5,17 @@
 
 use anyhow::{Context, Result};
 use chainz_os::LogMode;
-use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-/// Open one of chainz's own logs (under the state directory), creating
-/// its directory owner-only and the file mode 0600 when missing.
-pub fn open_log(path: &Path, mode: LogMode) -> Result<File> {
-    chainz_os::open_own_log(path, mode)
-        .with_context(|| format!("unable to open {}", path.display()))
-}
-
 /// Set (to `1`) in the environment of a process [`launch_detached`]
 /// started: the background copy knows it is one.
 pub const DETACHED_ENV: &str = "CHAINZ_DETACHED";
 
-/// The flag [`launch_detached`] drops from the re-executed command line.
-const DETACH_FLAG: &str = "--detach";
-
 /// Whether this process is the background copy [`launch_detached`]
-/// started.
+/// started: `--detach` is then done.
 pub fn is_detached() -> bool {
     std::env::var_os(DETACHED_ENV).is_some()
 }
@@ -38,8 +27,8 @@ pub struct Detached {
     ready: Option<ChildStdout>,
 }
 
-/// Run this program again in the background: the full command line minus
-/// [`DETACH_FLAG`], marked with [`DETACHED_ENV`], in a new session (`setsid`:
+/// Run this program again in the background: the same command line, marked
+/// with [`DETACHED_ENV`], in a new session (`setsid`:
 /// no controlling terminal, so the terminal's Ctrl-C and hangup never reach
 /// it). Its stdin is empty, its stderr is the private log at `log` (opened
 /// per `mode`), and its stdout is a pipe back to us: the child prints what
@@ -50,7 +39,7 @@ pub fn launch_detached(log: &Path, mode: LogMode) -> io::Result<Detached> {
     let exe = std::env::current_exe()?;
     let mut command = Command::new(exe);
     command
-        .args(std::env::args_os().skip(1).filter(|arg| arg != DETACH_FLAG))
+        .args(std::env::args_os().skip(1))
         .env(DETACHED_ENV, "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -99,7 +88,7 @@ impl Detached {
         grace: Duration,
         registered: impl FnOnce(u32) -> Result<bool>,
     ) -> Result<Started> {
-        let said = match self.wait_ready(Some(timeout)) {
+        let said = match self.wait_ready(timeout) {
             Err(e) if e.kind() == io::ErrorKind::TimedOut => {
                 let _ = self.stop(grace);
                 return Ok(Started::TimedOut);
@@ -114,30 +103,25 @@ impl Detached {
 
     /// Wait until the child is ready (it closed its stdout, see
     /// [`detached_ready`]) or has exited, and return what it printed. An
-    /// [`io::ErrorKind::TimedOut`] error after `timeout`, if one is given.
-    fn wait_ready(&mut self, timeout: Option<Duration>) -> io::Result<String> {
+    /// [`io::ErrorKind::TimedOut`] error after `timeout`.
+    fn wait_ready(&mut self, timeout: Duration) -> io::Result<String> {
         use std::os::fd::AsRawFd;
         let Some(mut pipe) = self.ready.take() else {
             return Ok(String::new());
         };
-        let deadline = timeout.map(|t| Instant::now() + t);
+        let deadline = Instant::now() + timeout;
         let mut out = Vec::new();
         let mut chunk = [0u8; 4096];
         loop {
-            let wait_ms = match deadline {
-                None => -1,
-                Some(deadline) => {
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        self.ready = Some(pipe);
-                        return Err(io::Error::new(
-                            io::ErrorKind::TimedOut,
-                            "the background process did not get ready in time",
-                        ));
-                    }
-                    i32::try_from(left.as_millis().max(1)).unwrap_or(i32::MAX)
-                }
-            };
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.ready = Some(pipe);
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the background process did not get ready in time",
+                ));
+            }
+            let wait_ms = i32::try_from(left.as_millis().max(1)).unwrap_or(i32::MAX);
             let mut poll = libc::pollfd {
                 fd: pipe.as_raw_fd(),
                 events: libc::POLLIN,
@@ -279,21 +263,19 @@ mod tests {
     fn readiness_is_the_child_closing_its_stdout() {
         // Ready while still running: what it printed comes back.
         let mut up = background("printf 'up\n'; exec 1>&2; sleep 30");
-        let said = up.wait_ready(Some(Duration::from_secs(10))).unwrap();
+        let said = up.wait_ready(Duration::from_secs(10)).unwrap();
         assert_eq!(said, "up\n");
         assert!(up.child.try_wait().unwrap().is_none(), "still running");
         up.stop(Duration::ZERO).unwrap();
 
         // Exiting counts too; the caller tells the two apart.
         let mut failed = background("printf 'no'; exit 3");
-        assert_eq!(failed.wait_ready(None).unwrap(), "no");
+        assert_eq!(failed.wait_ready(Duration::from_secs(10)).unwrap(), "no");
         assert_eq!(failed.child.wait().unwrap().code(), Some(3));
 
         // Never ready: a timeout, and the child is left to the caller.
         let mut stuck = background("sleep 30");
-        let err = stuck
-            .wait_ready(Some(Duration::from_millis(100)))
-            .unwrap_err();
+        let err = stuck.wait_ready(Duration::from_millis(100)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         stuck.stop(Duration::ZERO).unwrap();
     }

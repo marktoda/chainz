@@ -1,5 +1,5 @@
 use crate::common::*;
-use chainz_rpc::{Capabilities, RpcClient, Target, probe_capabilities};
+use chainz_rpc::{RpcClient, probe_capabilities};
 use serde_json::json;
 
 #[tokio::test]
@@ -41,7 +41,7 @@ async fn probes_each_capability() {
 }
 
 #[tokio::test]
-async fn pruned_node_and_websocket() {
+async fn a_pruned_node() {
     let server = Mock::http(|_, req| match req.method().as_str() {
         "eth_getBalance" => Reply::rpc_error(req, -32000, "missing trie node"),
         _ => Reply::rpc_error(req, -32601, "method not found"),
@@ -50,18 +50,6 @@ async fn pruned_node_and_websocket() {
     assert_eq!(caps.archive, Some(false));
     assert_eq!(caps.debug_trace, Some(false));
     assert_eq!(caps.max_logs_range, None);
-
-    let ws = Target::new(1, "ws", "wss://example.invalid/x", &[]).unwrap();
-    let caps = probe_capabilities(&RpcClient::new(), &ws).await;
-    assert_eq!(
-        caps,
-        Capabilities {
-            websocket: true,
-            probed_at: caps.probed_at,
-            ..Default::default()
-        }
-    );
-    assert_eq!(caps.tags(), vec!["ws"]);
 }
 
 #[tokio::test]

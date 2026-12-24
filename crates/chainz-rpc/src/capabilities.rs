@@ -29,7 +29,9 @@ pub struct Capabilities {
     /// [`probe_capabilities`] tries; `None` when unknown or when even the smallest range
     /// failed.
     pub max_logs_range: Option<u64>,
-    /// The URL is `ws://` or `wss://`.
+    /// Always `false`: a websocket is never probed. Older releases refuse
+    /// a health file without it.
+    #[serde(default)]
     pub websocket: bool,
     /// When these were probed, in unix seconds.
     pub probed_at: Option<u64>,
@@ -37,7 +39,7 @@ pub struct Capabilities {
 
 impl Capabilities {
     /// Display tags for the known-true capabilities, e.g.
-    /// `["archive", "debug", "trace", "logs:10000", "ws"]`.
+    /// `["archive", "debug", "trace", "logs:10000"]`.
     pub fn tags(&self) -> Vec<String> {
         let mut tags = Vec::new();
         if self.archive == Some(true) {
@@ -51,9 +53,6 @@ impl Capabilities {
         }
         if let Some(range) = self.max_logs_range {
             tags.push(format!("logs:{range}"));
-        }
-        if self.websocket {
-            tags.push("ws".to_string());
         }
         tags
     }
@@ -88,11 +87,6 @@ impl Needs {
     /// chain at `head`.
     pub fn is_historical(block: u64, head: u64) -> bool {
         block.saturating_add(Self::ARCHIVE_DEPTH) < head
-    }
-
-    /// Whether anything is needed.
-    pub fn any(&self) -> bool {
-        self.debug || self.trace || self.archive
     }
 
     /// Both sets of needs.
@@ -134,18 +128,9 @@ impl Needs {
 ///   errors with something other than "method missing";
 /// - max_logs_range: the largest of a fixed set of ranges, tried from the
 ///   widest down, for which `eth_getLogs` over `[head - range, head]` with
-///   a never-matching topic succeeds;
-/// - websocket: [`Target::is_websocket`]. Websocket targets are otherwise not
-///   probed (all other fields stay `None`).
+///   a never-matching topic succeeds.
 pub async fn probe_capabilities(client: &RpcClient, target: &Target) -> Capabilities {
-    let mut caps = Capabilities {
-        websocket: target.is_websocket(),
-        probed_at: Some(chainz_os::now_secs()),
-        ..Capabilities::default()
-    };
-    if caps.websocket {
-        return caps;
-    }
+    let probed_at = Some(chainz_os::now_secs());
     let (archive, debug, trace, logs) = tokio::join!(
         async {
             match client
@@ -160,11 +145,14 @@ pub async fn probe_capabilities(client: &RpcClient, target: &Target) -> Capabili
         method_supported(client, target, "trace_block", json!([hex::quantity(1)])),
         max_logs_range(client, target),
     );
-    caps.archive = archive;
-    caps.debug_trace = debug;
-    caps.trace_block = trace;
-    caps.max_logs_range = logs;
-    caps
+    Capabilities {
+        archive,
+        debug_trace: debug,
+        trace_block: trace,
+        max_logs_range: logs,
+        websocket: false,
+        probed_at,
+    }
 }
 
 /// `Some(false)` when the error is a definite refusal by the server,
@@ -259,10 +247,10 @@ mod tests {
             debug_trace: Some(false),
             trace_block: None,
             max_logs_range: Some(10_000),
-            websocket: true,
+            websocket: false,
             probed_at: Some(1),
         };
-        assert_eq!(caps.tags(), vec!["archive", "logs:10000", "ws"]);
+        assert_eq!(caps.tags(), vec!["archive", "logs:10000"]);
         assert!(Capabilities::default().tags().is_empty());
     }
 

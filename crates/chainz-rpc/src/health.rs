@@ -39,7 +39,7 @@ pub const FAILOVER_LAG: u64 = 2;
 pub(crate) const P50_WINDOW: usize = 16;
 /// Recorded samples taken this long before the newest of a chain's are not
 /// compared with it ([`judge_latest`]): they say nothing about how far
-/// behind their endpoint is now. Two of the dashboard's 15 s probe rounds.
+/// behind their endpoint is now.
 pub const ROUND_WINDOW_MS: u64 = 30_000;
 
 /// Median latency over a short window of the most recent successful samples of a
@@ -50,9 +50,7 @@ where
     I: IntoIterator<Item = &'a HealthSample>,
     I::IntoIter: DoubleEndedIterator,
 {
-    let latencies = samples
-        .into_iter()
-        .map(|s| s.error.is_none().then_some(s.latency_ms));
+    let latencies = samples.into_iter().map(HealthSample::ok_latency_ms);
     p50_ms(latencies).map(|ms| Duration::from_millis(u64::from(ms)))
 }
 
@@ -154,14 +152,19 @@ impl Health {
     }
 }
 
-/// Classify each observation. Lagging = more than [`ENDPOINT_LAG`] blocks
-/// behind the best head among the successful ones.
-pub fn classify<O: Observation>(observations: &[O]) -> Vec<Health> {
-    let best = observations
+/// The best head among the observations that succeeded.
+fn best_head<O: Observation>(observations: &[O]) -> Option<u64> {
+    observations
         .iter()
         .filter(|o| o.error().is_none())
         .filter_map(Observation::head)
-        .max();
+        .max()
+}
+
+/// Classify each observation. Lagging = more than [`ENDPOINT_LAG`] blocks
+/// behind the best head among the successful ones.
+pub fn classify<O: Observation>(observations: &[O]) -> Vec<Health> {
+    let best = best_head(observations);
     observations
         .iter()
         .map(|o| match (o.error(), o.head(), best) {
@@ -242,11 +245,7 @@ pub fn judge_latest(latest: &[Option<&HealthSample>]) -> Vec<Option<Judged>> {
         .map(|s| s.filter(|s| s.at_ms.saturating_add(ROUND_WINDOW_MS) >= newest))
         .collect();
     let observed: Vec<&HealthSample> = current.iter().flatten().copied().collect();
-    let best = observed
-        .iter()
-        .filter(|s| s.error.is_none())
-        .filter_map(|s| s.head)
-        .max();
+    let best = best_head(&observed);
     let mut health = classify(&observed).into_iter();
     current
         .into_iter()
@@ -309,9 +308,19 @@ pub enum Depth {
 }
 
 /// Probe `target`, the endpoint configured as `url`, as deep as `depth`
-/// says. `probed` sees the health probe as soon as it is in, before any
-/// capability probe.
+/// says.
 pub async fn probe_endpoint(
+    client: &RpcClient,
+    target: &Target,
+    url: &str,
+    depth: Depth,
+) -> EndpointProbe {
+    probe_endpoint_with(client, target, url, depth, |_| {}).await
+}
+
+/// [`probe_endpoint`]; `probed` sees the health probe as soon as it is in,
+/// before any capability probe.
+pub async fn probe_endpoint_with(
     client: &RpcClient,
     target: &Target,
     url: &str,
@@ -335,20 +344,15 @@ pub async fn probe_endpoint(
     }
 }
 
-/// Record `probes` in `store` (a sample each, plus capabilities where
-/// probed) and save it; see [`HealthStore::save_or_warn`]. Every probe
-/// chainz records goes through here.
-pub fn record<'a>(
-    store: &mut HealthStore,
-    probes: impl IntoIterator<Item = &'a EndpointProbe>,
-) -> Option<String> {
+/// Record `probes` in `store`: a sample each, plus capabilities where
+/// probed. The caller saves it ([`HealthStore::save_or_warn`]).
+pub fn record<'a>(store: &mut HealthStore, probes: impl IntoIterator<Item = &'a EndpointProbe>) {
     for probe in probes {
         store.record(probe.id(), probe.sample());
         if let Some(capabilities) = &probe.capabilities {
             store.set_capabilities(probe.id(), capabilities.clone());
         }
     }
-    store.save_or_warn()
 }
 
 #[cfg(test)]
@@ -512,7 +516,8 @@ mod tests {
                 capabilities: None,
             },
         ];
-        assert_eq!(record(&mut store, &probes), None);
+        record(&mut store, &probes);
+        assert_eq!(store.save_or_warn(), None);
         let loaded = HealthStore::load(dir.path()).unwrap();
         let [a, b] = probes.each_ref().map(EndpointProbe::id);
         assert_eq!(loaded.latest(a).unwrap().head, Some(100));

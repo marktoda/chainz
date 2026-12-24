@@ -115,7 +115,7 @@ impl EndpointHealth {
             .zip(latest)
             .zip(judged)
             .map(|(((name, endpoint), sample), judged)| Self {
-                latency_ms: sample.filter(|s| s.error.is_none()).map(|s| s.latency_ms),
+                latency_ms: sample.and_then(HealthSample::ok_latency_ms),
                 head: sample.and_then(|s| s.head),
                 probed_at_ms: sample.map(|s| s.at_ms),
                 error: sample.and_then(|s| s.error),
@@ -179,11 +179,7 @@ impl EndpointView {
     ) -> Self {
         Self {
             name: name.to_string(),
-            url: if reveal {
-                endpoint.url.clone()
-            } else {
-                redact::url(&endpoint.url)
-            },
+            url: endpoint.shown_url(reveal),
             headers: endpoint
                 .headers
                 .iter()
@@ -229,13 +225,7 @@ impl ChainView {
             rpc: chain.rpc.clone(),
             rpc_url: chain
                 .active()
-                .map(|e| {
-                    if reveal {
-                        e.url.clone()
-                    } else {
-                        redact::url(&e.url)
-                    }
-                })
+                .map(|e| e.shown_url(reveal))
                 .unwrap_or_default(),
             failover: chain.failover.clone(),
             signer: chain.signer.clone(),
@@ -391,10 +381,7 @@ fn recorded_health(store: &HealthStore, chain: &Chain, now_ms: u64) -> String {
     let Some(latest) = samples.last() else {
         return ui::faint("-");
     };
-    let series: Vec<Option<u32>> = samples
-        .iter()
-        .map(|s| s.error.is_none().then_some(s.latency_ms))
-        .collect();
+    let series: Vec<Option<u32>> = samples.iter().map(HealthSample::ok_latency_ms).collect();
     let word = match latest.error {
         Some(class) => failed(class),
         None => fmt::latency(latest.latency_ms),

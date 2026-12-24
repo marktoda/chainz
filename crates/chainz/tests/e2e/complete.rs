@@ -484,3 +484,11 @@ fn a_generic_complete_variable_is_ignored() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(out.stdout.is_empty());
 }
+
+#[test]
+fn parent_completes_only_chains_that_can_be_forked() {
+    let sb = Sandbox::new();
+    seed_forks(&sb);
+    assert_set(fish(&sb, &["update", "vnet", "--parent", ""]), &["eth"]);
+    assert_set(fish(&sb, &["add", "--parent", ""]), &["eth"]);
+}

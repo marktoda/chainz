@@ -129,15 +129,13 @@ pub async fn find_archive(
             chainz_core::fmt::count(candidates.len(), "endpoint")
         ))
     );
-    let probes =
-        candidates.iter().map(|(_, url, target)| {
-            let (client, target, url) = (client.clone(), target.clone(), url.to_string());
-            async move {
-                health::probe_endpoint(&client, &target, &url, Depth::Capabilities, |_| {}).await
-            }
-        });
+    let probes = candidates.iter().map(|(_, url, target)| {
+        let (client, target, url) = (client.clone(), target.clone(), url.to_string());
+        async move { health::probe_endpoint(&client, &target, &url, Depth::Capabilities).await }
+    });
     let probed = net::join_indexed(probes.collect()).await?;
-    if let Some(warning) = health::record(&mut store, &probed) {
+    health::record(&mut store, &probed);
+    if let Some(warning) = store.save_or_warn() {
         eprintln!("{}", ui::ERR.warn(&warning));
     }
     let chosen = probed

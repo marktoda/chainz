@@ -47,7 +47,7 @@ pub(super) fn body(ctx: Ctx) -> Body {
             Span::styled(format!(" ({})", chain.info.id), t.dim()),
         ],
         vec![Span::styled(
-            format!("{} endpoints", chain.endpoints.len()),
+            chainz_core::fmt::count(chain.endpoints.len(), "endpoint"),
             t.dim(),
         )],
         active,

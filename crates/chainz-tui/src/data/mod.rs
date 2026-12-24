@@ -35,7 +35,7 @@ use tokio::sync::{Notify, mpsc, watch as channel};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::gateway::GatewayLink;
-use crate::model::{Fault, GatewayInfo, PROBE_EVERY_MS, Probed, Refresh, Update};
+use crate::model::{Fault, GatewayInfo, Probed, Refresh, Update};
 use crate::plan::{self, ChainPlan, EndpointPlan, Plan, Source};
 use chainz_os::now_ms;
 
@@ -87,7 +87,8 @@ impl Default for Tuning {
             error_pace: Duration::from_secs(4),
             request_timeout: Duration::from_secs(5),
             block_span: 200,
-            probe_every: Duration::from_millis(PROBE_EVERY_MS),
+            // Half the window, so one missed round still compares.
+            probe_every: Duration::from_millis(health::ROUND_WINDOW_MS / 2),
             balance_every: Duration::from_secs(30),
             traffic_every: Duration::from_secs(1),
             watch_every: Duration::from_secs(2),
@@ -115,8 +116,14 @@ impl HealthSink {
     /// merges under a file lock). A save error is returned once, not again
     /// until a save succeeds or fails differently.
     fn record(&self, probes: &[EndpointProbe]) -> Option<String> {
-        let warning = health::record(&mut lock(&self.store), probes);
-        self.failed.report(warning)
+        // Saved from a copy: the UI thread reads the store, and must not
+        // wait for the disk.
+        let store = {
+            let mut store = lock(&self.store);
+            health::record(&mut store, probes);
+            store.clone()
+        };
+        self.failed.report(store.save_or_warn())
     }
 }
 
@@ -631,7 +638,7 @@ async fn probe_chain(shared: &Arc<Shared>, chain: &ChainPlan) {
         let client = shared.client.clone();
         let url = endpoint.config_url.clone();
         round.spawn(async move {
-            let probe = probe_endpoint(&client, &target, &url, Depth::Health, |_| {});
+            let probe = probe_endpoint(&client, &target, &url, Depth::Health);
             (i, probe.await)
         });
     }

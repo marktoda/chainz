@@ -70,7 +70,7 @@ fn running(runtime: &Runtime) -> Result<Option<ServeInfo>> {
 
 fn start(args: ServeArgs) -> Result<i32> {
     preflight()?;
-    if args.detach {
+    if args.detach && !sys::is_detached() {
         return detach();
     }
     let mut foreground = Foreground {

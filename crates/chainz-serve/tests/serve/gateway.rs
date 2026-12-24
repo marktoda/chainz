@@ -1157,6 +1157,12 @@ async fn shutdown_drains_in_flight_requests() {
     );
 }
 
+fn text(notice: &chainz_serve::Notice) -> &str {
+    match notice {
+        chainz_serve::Notice::Info(text) | chainz_serve::Notice::Warning(text) => text,
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_change_already_reloaded_is_not_reloaded_again_by_the_watch() {
     let a = named("a");
@@ -1175,7 +1181,7 @@ async fn a_change_already_reloaded_is_not_reloaded_again_by_the_watch() {
     let mut reloads = || {
         let mut n = 0;
         while let Ok(notice) = notices.try_recv() {
-            n += usize::from(notice.text().contains("reloaded"));
+            n += usize::from(text(&notice).contains("reloaded"));
         }
         n
     };
@@ -1206,7 +1212,7 @@ async fn a_broken_config_is_reported_once_per_change() {
     let mut notices = rig.gateway().notices();
     Rig::write_config(rig.dir.path(), "version = 2\n[chains.eth\n");
     let first = notices.recv().await.unwrap();
-    assert!(first.text().contains("reload failed"), "{first:?}");
+    assert!(text(&first).contains("reload failed"), "{first:?}");
     tokio::time::sleep(watch * 6).await;
     assert!(notices.try_recv().is_err(), "reported again");
     Rig::write_config(
@@ -1247,7 +1253,7 @@ async fn secrets_and_headers_are_applied_upstream_and_follow_reloads() {
     let mut notices = rig.gateway().notices();
     write_secrets("two");
     tokio::time::timeout(Duration::from_secs(5), async {
-        while !notices.recv().await.unwrap().text().contains("reloaded") {}
+        while !text(&notices.recv().await.unwrap()).contains("reloaded") {}
     })
     .await
     .expect("no reload");

@@ -33,6 +33,11 @@ pub struct HealthSample {
 }
 
 impl HealthSample {
+    /// The latency, if the probe succeeded.
+    pub fn ok_latency_ms(&self) -> Option<u32> {
+        self.error.is_none().then_some(self.latency_ms)
+    }
+
     /// A sample from a probe result that came in at `at_ms`.
     pub fn from_probe(result: &ProbeResult, at_ms: u64) -> Self {
         HealthSample {

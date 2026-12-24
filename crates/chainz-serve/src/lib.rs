@@ -52,12 +52,6 @@ pub enum Notice {
 }
 
 impl Notice {
-    /// What it says, without a label.
-    pub fn text(&self) -> &str {
-        match self {
-            Notice::Info(text) | Notice::Warning(text) => text,
-        }
-    }
     /// Whether it says what happened rather than a problem.
     pub fn is_info(&self) -> bool {
         matches!(self, Notice::Info(_))

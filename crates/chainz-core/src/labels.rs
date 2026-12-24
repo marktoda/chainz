@@ -489,6 +489,60 @@ pub(crate) fn no_label(config: &Config, name: &str) -> anyhow::Error {
     anyhow::anyhow!("label '{name}' not found{hint}")
 }
 
+/// What a label entry holds where a write of an address would go: the one
+/// decision behind `label add` ([`Tx::set_address`]) and `label import`
+/// ([`plan`](crate::broadcast::plan)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// No entry: the write adds one.
+    Nothing,
+    /// This very address: the write changes nothing.
+    Same,
+    /// Another address.
+    Other(Address),
+    /// A value that is not an address.
+    Invalid,
+}
+
+impl Held {
+    /// What label `name` (lowercase) holds on `scope` (a chain name or
+    /// [`ALL_CHAINS`]), compared with `address`.
+    pub(crate) fn of(config: &Config, name: &str, scope: &str, address: &Address) -> Held {
+        let stored = config
+            .addresses
+            .get(name)
+            .and_then(|entry| entry.get(scope));
+        match stored.map(|stored| stored.parse::<Address>()) {
+            None => Held::Nothing,
+            Some(Ok(held)) if held == *address => Held::Same,
+            Some(Ok(held)) => Held::Other(held),
+            Some(Err(_)) => Held::Invalid,
+        }
+    }
+
+    /// Why writing over it needs care, worded once (callers add how):
+    /// `None` when it adds or changes nothing.
+    pub(crate) fn conflict(self, name: &str, scope: &str) -> Option<String> {
+        let on = scope_phrase(scope);
+        match self {
+            Held::Nothing | Held::Same => None,
+            Held::Other(held) => Some(format!("@{name} is already {held} {on}")),
+            Held::Invalid => Some(format!("@{name} holds an invalid address {on}")),
+        }
+    }
+}
+
+/// A label an import writes: `[addresses.<name>] <chain> = <address>`.
+/// [`Tx::write_address`](crate::tx::Tx::write_address) applies it; the plan
+/// already decided whether it may replace what the label held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressWrite {
+    pub name: String,
+    /// The configured chain it goes on.
+    pub chain: String,
+    pub address: Address,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

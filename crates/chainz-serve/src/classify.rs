@@ -331,22 +331,25 @@ mod tests {
         let call_at = |block: Value| {
             single(json!({"id":1,"method":"eth_call","params":[{"to":"0x00"}, block]}))
         };
-        assert!(!needs(&call_at(json!("latest")), head).any());
-        assert!(!needs(&call_at(json!("0x3e0")), head).any(), "992: recent");
+        assert!(needs(&call_at(json!("latest")), head) == Needs::default());
+        assert!(
+            needs(&call_at(json!("0x3e0")), head) == Needs::default(),
+            "992: recent"
+        );
         assert!(needs(&call_at(json!("0x64")), head).archive);
         assert!(needs(&call_at(json!("earliest")), head).archive);
         assert!(needs(&call_at(json!({"blockNumber":"0x1"})), head).archive);
         assert!(
-            !needs(&call_at(json!("0x64")), None).any(),
+            needs(&call_at(json!("0x64")), None) == Needs::default(),
             "unknown head: no claim"
         );
         // Strict hex: a sign is not a digit.
-        assert!(!needs(&call_at(json!("0x+f")), head).any());
+        assert!(needs(&call_at(json!("0x+f")), head) == Needs::default());
         let storage =
             single(json!({"id":1,"method":"eth_getStorageAt","params":["0x00","0x0","0x1"]}));
         assert!(needs(&storage, head).archive);
         let logs = single(json!({"id":1,"method":"eth_getLogs","params":[{"fromBlock":"0x1"}]}));
-        assert!(!needs(&logs, head).any());
+        assert!(needs(&logs, head) == Needs::default());
         let debug = single(json!({"id":1,"method":"debug_traceTransaction","params":["0x"]}));
         assert_eq!(
             needs(&debug, head),

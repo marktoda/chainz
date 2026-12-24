@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 /// never prints: notices queue on the [`Chainz`] until the caller takes
 /// them ([`Chainz::take_notices`]) or names a sink
 /// ([`Chainz::set_notice_sink`]). `Display` is one or more lines, without
-/// a label: each front end marks a warning ([`Notice::is_warning`]) its own way.
+/// a label ([`Notice::labelled_lines`] has one).
 #[derive(Debug)]
 pub enum Notice {
     /// A private file has loose permissions that could not be tightened
@@ -52,6 +52,15 @@ impl Notice {
     /// fix), rather than reporting what was done (a migration).
     pub fn is_warning(&self) -> bool {
         matches!(self, Notice::Permissions(_))
+    }
+
+    /// Its lines, the first marked `warning: ` if it is one.
+    pub fn labelled_lines(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self.to_string().lines().map(str::to_string).collect();
+        if let Some(first) = lines.first_mut().filter(|_| self.is_warning()) {
+            first.insert_str(0, "warning: ");
+        }
+        lines
     }
 }
 
@@ -121,6 +130,28 @@ pub enum LoadMode {
     Peek,
 }
 
+/// Migrate a v1 config under `lock`, if there is one to migrate.
+fn migrate_notice(lock: &WriteLock) -> Result<Option<Notice>> {
+    let summary = migrate::migrate_locked(lock)?;
+    Ok(summary.map(|summary| Notice::Migrated {
+        summary,
+        config: lock.paths().config().to_path_buf(),
+    }))
+}
+
+/// An edit applied to the files, not written.
+struct Edited<T> {
+    /// What the edit returned.
+    out: T,
+    /// `config.toml` as it is on disk, if there is one.
+    config_text: Option<String>,
+    /// `secrets.toml` as it is on disk (empty if there is none).
+    secrets_text: String,
+    tx: Tx,
+    config: Config,
+    secrets: Secrets,
+}
+
 impl Chainz {
     /// Load from the standard locations, migrating v1 first if needed.
     pub fn open() -> Result<Self> {
@@ -145,12 +176,7 @@ impl Chainz {
         notices.extend(warning.map(Notice::Permissions));
         if text.is_none() && access == Access::Own && migrate::pending(&paths).is_some() {
             let lock = WriteLock::acquire(&paths)?;
-            if let Some(summary) = migrate::migrate_locked(&lock)? {
-                notices.push(Notice::Migrated {
-                    summary,
-                    config: paths.config().to_path_buf(),
-                });
-            }
+            notices.extend(migrate_notice(&lock)?);
             stamp = paths.stamp();
             text = files::read(paths.config(), access)?.0;
         }
@@ -317,32 +343,25 @@ impl Chainz {
     /// if it changed. On any error nothing is written.
     pub fn transact<T>(&mut self, edit: impl FnOnce(&mut Tx) -> Result<T>) -> Result<T> {
         let lock = WriteLock::acquire(&self.paths)?;
-        if let Some(summary) = migrate::migrate_locked(&lock)? {
-            self.notify(Notice::Migrated {
-                summary,
-                config: self.paths.config().to_path_buf(),
-            });
+        if let Some(notice) = migrate_notice(&lock)? {
+            self.notify(notice);
         }
-        let config_text = self.read(self.paths.config())?;
-        let secrets_text = self.read(self.paths.secrets())?;
-        let config_orig = config_text.clone().unwrap_or_else(new_config);
-        let secrets_orig = secrets_text.unwrap_or_default();
-        let mut tx = Tx::parse(
-            &config_orig,
-            self.paths.config(),
-            &secrets_orig,
-            self.paths.secrets(),
-        )?;
-        let out = edit(&mut tx)?;
-        let (config, secrets) = tx.check(self.paths.config())?;
+        let Edited {
+            out,
+            config_text,
+            secrets_text,
+            tx,
+            config,
+            secrets,
+        } = self.edited(edit)?;
         let (new_config, new_secrets) = tx.texts();
         // The first write materializes config.toml even when the edit
         // left the new-file text as it was.
-        let config_changed = new_config != config_orig || config_text.is_none();
+        let config_changed = config_text.is_none_or(|text| text != new_config);
         files::write_pair(
             &self.paths,
             config_changed.then_some(new_config.as_str()),
-            (new_secrets != secrets_orig).then_some(new_secrets.as_str()),
+            (new_secrets != secrets_text).then_some(new_secrets.as_str()),
         )?;
         self.stamp = self.paths.stamp();
         drop(lock);
@@ -356,17 +375,29 @@ impl Chainz {
     /// are now, and check the result, but write nothing: what a
     /// confirmation prompt or a dry run shows.
     pub fn preview<T>(&self, edit: impl FnOnce(&mut Tx) -> Result<T>) -> Result<T> {
-        let config_text = self.read(self.paths.config())?.unwrap_or_else(new_config);
+        Ok(self.edited(edit)?.out)
+    }
+
+    /// The files as they are now, with `edit` applied and checked.
+    fn edited<T>(&self, edit: impl FnOnce(&mut Tx) -> Result<T>) -> Result<Edited<T>> {
+        let config_text = self.read(self.paths.config())?;
         let secrets_text = self.read(self.paths.secrets())?.unwrap_or_default();
         let mut tx = Tx::parse(
-            &config_text,
+            &config_text.clone().unwrap_or_else(new_config),
             self.paths.config(),
             &secrets_text,
             self.paths.secrets(),
         )?;
         let out = edit(&mut tx)?;
-        tx.check(self.paths.config())?;
-        Ok(out)
+        let (config, secrets) = tx.check(self.paths.config())?;
+        Ok(Edited {
+            out,
+            config_text,
+            secrets_text,
+            tx,
+            config,
+            secrets,
+        })
     }
 
     /// The text of `config.toml` as it is on disk now (a new file's text

@@ -94,6 +94,21 @@ pub fn configured_chains(current: &OsStr) -> Vec<CompletionCandidate> {
     chains(current, false)
 }
 
+/// `--parent`: the configured chains, but no fork (forks are one level
+/// deep).
+pub fn parents(current: &OsStr) -> Vec<CompletionCandidate> {
+    let (Some(prefix), Some(config)) = (current.to_str(), load_config()) else {
+        return Vec::new();
+    };
+    let mut out = Candidates::new(prefix);
+    for (name, chain) in &config.chains {
+        if !chain.is_fork() {
+            out.push(name, format!("chain {}", chain.id));
+        }
+    }
+    out.done()
+}
+
 /// Configured chains by name only: an argument resolved with
 /// `Policy::Exact` (`rm`), which refuses an alias.
 pub fn chain_names(current: &OsStr) -> Vec<CompletionCandidate> {

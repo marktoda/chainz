@@ -15,7 +15,7 @@ use crate::ui;
 use anyhow::Result;
 use chainz_core::extract::{self, Location};
 use chainz_core::labels::LabelIndex;
-use chainz_core::model::{Backend, Config};
+use chainz_core::model::{Backend, Config, Record};
 use chainz_core::resolve::{self, Policy};
 use chainz_core::{Chainz, paths, validate};
 use indexmap::IndexMap;
@@ -320,9 +320,38 @@ fn credentials(chainz: &mut Chainz, fix: bool, report: &mut Report) -> Result<()
                     .or_default()
                     .push(Finding {
                         on: chain.clone(),
-                        alone: format!("chains.{chain}.rpcs.{ep}: {problem}"),
+                        alone: format!(
+                            "{}: {problem}",
+                            Record::Endpoint {
+                                chain,
+                                endpoint: ep
+                            }
+                        ),
                     });
             }
+        }
+    }
+    for (name, explorer) in &config.explorers {
+        for (key, url) in [("api", Some(&explorer.api)), ("url", explorer.url.as_ref())] {
+            let Some(kind) = url.and_then(|url| extract::manual_credential(url)) else {
+                continue;
+            };
+            let problem = match key {
+                "api" => format!(
+                    "literal credential in the URL ({kind}); move it into a variable by hand"
+                ),
+                _ => format!(
+                    "literal credential in the URL ({kind}); links would show it, so remove it"
+                ),
+            };
+            let at = format!("{}.{key}", Record::Explorer(name));
+            manual
+                .entry((at.clone(), problem.clone()))
+                .or_default()
+                .push(Finding {
+                    on: name.clone(),
+                    alone: format!("{at}: {problem}"),
+                });
         }
     }
     // Credentials `--fix` moves, one line per record name and kind.

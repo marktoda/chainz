@@ -11,7 +11,6 @@ use chainz_core::Chainz;
 use chainz_core::chains::native_symbol;
 use chainz_core::labels::{builtin_tokens, token_order};
 use chainz_core::model::Endpoint;
-use chainz_core::redact;
 use chainz_core::route::Route;
 use chainz_rpc::Target;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -163,11 +162,7 @@ impl EndpointPlan {
             config_url: endpoint.url.clone(),
             info: EndpointInfo {
                 name: name.to_string(),
-                url: if reveal {
-                    endpoint.url.clone()
-                } else {
-                    redact::url(&endpoint.url)
-                },
+                url: endpoint.shown_url(reveal),
                 websocket: endpoint.is_websocket(),
                 invalid: target.as_ref().err().cloned(),
             },

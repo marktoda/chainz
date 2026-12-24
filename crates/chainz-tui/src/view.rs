@@ -92,7 +92,7 @@ pub fn endpoint_rows<'a>(state: &'a State, chain: &'a ChainState) -> Vec<Endpoin
                 status,
                 lag,
                 latest,
-                latency_ms: latest.filter(|s| s.error.is_none()).map(|s| s.latency_ms),
+                latency_ms: latest.and_then(HealthSample::ok_latency_ms),
                 p50_ms: endpoint.p50(),
             }
         })

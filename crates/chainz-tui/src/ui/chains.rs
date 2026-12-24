@@ -123,7 +123,7 @@ pub(crate) fn body(ctx: Ctx) -> Body {
     let rows = view::chain_rows(ctx.state, visible.iter().copied(), ctx.now_ms);
 
     let mut parts = vec![vec![Span::styled(
-        format!("{} chains", ctx.state.chains.len()),
+        chainz_core::fmt::count(ctx.state.chains.len(), "chain"),
         t.dim(),
     )]];
     for kind in StatusKind::ALL {

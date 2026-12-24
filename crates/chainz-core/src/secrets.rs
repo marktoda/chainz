@@ -149,6 +149,12 @@ pub(crate) fn is_builtin(name: &str) -> bool {
     BUILTIN_VARS.contains(&name)
 }
 
+/// The first built-in variable `text` references, if any.
+pub fn builtin_reference(text: &str) -> Option<&str> {
+    let names = crate::template::references(text).ok()?;
+    names.into_iter().find(|name| is_builtin(name))
+}
+
 /// A name for a new variable built from `base`: cleaned into a valid
 /// name, `_VAR` appended if that is a built-in, then `_2`, `_3`… past
 /// every name `taken` rejects. Extraction and v1 migration both name

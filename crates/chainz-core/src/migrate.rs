@@ -26,10 +26,11 @@
 //! are never dropped without such a note.
 
 use crate::address::Address;
+use crate::contract::headers;
 use crate::extract::{self, VarTable};
 use crate::model::{Backend, Chain, Endpoint, Explorer, Signer};
 use crate::names;
-use crate::secrets::{SignerSecret, is_builtin};
+use crate::secrets::{SignerSecret, check_var_name};
 use crate::store::files::{StorePaths, WriteLock, new_config_text};
 use crate::template;
 use crate::tx::Tx;
@@ -239,7 +240,7 @@ fn signer_name(raw: &str, taken: &HashSet<String>) -> String {
 /// that are already valid are claimed first, so a cleaned-up name never
 /// takes one; a clash gets `_2`, `_3`….
 fn var_renames(vars: &BTreeMap<String, String>) -> HashMap<String, String> {
-    let keep = |n: &str| template::is_valid_name(n) && !is_builtin(n);
+    let keep = |n: &str| check_var_name(n).is_ok();
     let mut taken: HashSet<String> = vars.keys().filter(|n| keep(n)).cloned().collect();
     let mut renames = HashMap::new();
     for name in vars.keys().filter(|n| !keep(n)) {
@@ -721,13 +722,14 @@ fn migrate_endpoints(
                 ));
                 value = crate::template::reference(&var);
             }
-            if !extract::is_literal(&value) && value.contains(['\r', '\n']) {
+            let problem = headers::problem(&value);
+            if !extract::is_literal(&value) && problem == Some(headers::Problem::LineBreak) {
                 summary.attention.push(format!(
                     "{at} contains a line break and was dropped; it stays in the v1 backup"
                 ));
                 continue;
             }
-            if crate::contract::headers::problem(&value).is_some() {
+            if problem.is_some() {
                 unexportable.push(at);
             }
             endpoint.headers.insert(header.to_string(), value);
@@ -817,13 +819,9 @@ fn migrate_explorer(
         return Some(existing.clone());
     }
     let host = names::UrlName::of(&group.0);
-    let exp_name = names::unique_name(
-        match host.host() {
-            Some(host) if host != "rpc" && host != "local" => host,
-            _ => "explorer",
-        },
-        |n| explorers.contains_key(n),
-    );
+    let exp_name = names::unique_name(host.host().unwrap_or("explorer"), |n| {
+        explorers.contains_key(n)
+    });
     let mut explorer = Explorer {
         api: group.0.clone(),
         key: group.1.clone(),
@@ -869,7 +867,6 @@ pub(crate) fn migrate_locked(lock: &WriteLock) -> Result<Option<Summary>> {
         return Ok(None);
     };
     let mut plan = plan_file(&source)?;
-    chainz_os::create_private_dir(paths.dir())?;
     let secrets = (!plan.secrets_toml.is_empty()).then_some(plan.secrets_toml.as_str());
     crate::store::files::write_pair(paths, Some(&plan.config_toml), secrets)?;
     let backup = backup_path(&source);

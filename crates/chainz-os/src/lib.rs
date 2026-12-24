@@ -373,14 +373,14 @@ pub fn probe_lock(path: &Path) -> io::Result<bool> {
 pub enum Contention {
     /// Give up at once.
     GiveUp,
-    /// Retry for up to [`PROBE_GRACE`]: a lock held only by a
+    /// Retry for a moment (100 ms): a lock held only by a
     /// [`probe_lock`] is taken; one held by a live process is not.
     OutwaitProbes,
 }
 
 /// How long [`Contention::OutwaitProbes`] retries. A probe holds its lock
 /// for microseconds; this leaves room for a loaded machine.
-pub const PROBE_GRACE: Duration = Duration::from_millis(100);
+const PROBE_GRACE: Duration = Duration::from_millis(100);
 const PROBE_RETRY: Duration = Duration::from_millis(2);
 
 /// Take the exclusive lock on the file at `path` without blocking:

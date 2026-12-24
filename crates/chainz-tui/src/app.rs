@@ -172,17 +172,7 @@ const COMMON: &[Binding] = {
     &[
         hidden(&[Esc], Command::Back),
         hidden(
-            &[
-                Char('1'),
-                Char('2'),
-                Char('3'),
-                Char('4'),
-                Char('5'),
-                Char('6'),
-                Char('7'),
-                Char('8'),
-                Char('9'),
-            ],
+            &[Char('1'), Char('2'), Char('3'), Char('4')],
             Command::NumberedTab,
         ),
         hidden(&[TabKey], Command::NextTab),
@@ -196,9 +186,6 @@ const COMMON: &[Binding] = {
         hidden(&[Char('G'), End], Command::Step(isize::MAX)),
         hidden(&[Char('l'), Right], Command::Sidestep(1)),
         hidden(&[Char('h'), Left], Command::Sidestep(-1)),
-        hidden(&[Char('r')], Command::Refresh),
-        hidden(&[Char('s')], Command::SetRpc),
-        hidden(&[Char('y')], Command::Copy),
         bind("q", "quit", &[Char('q')], Command::Quit),
     ]
 };

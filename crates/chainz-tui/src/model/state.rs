@@ -123,12 +123,7 @@ impl ChainState {
         let samples = endpoints
             .iter()
             .find(|e| e.active)
-            .map(|e| {
-                e.samples
-                    .iter()
-                    .map(|s| s.error.is_none().then_some(s.latency_ms))
-                    .collect()
-            })
+            .map(|e| e.samples.iter().map(HealthSample::ok_latency_ms).collect())
             .unwrap_or_default();
         ChainState {
             info: plan.info.clone(),

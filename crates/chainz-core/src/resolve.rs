@@ -28,19 +28,13 @@ pub enum ChainRef {
 }
 
 impl ChainRef {
-    /// The configured chain behind the reference: itself, or a fork's
-    /// parent.
-    pub fn configured_name(&self) -> &str {
-        match self {
-            ChainRef::Configured(name) => name,
-            ChainRef::Fork(fork) => &fork.parent,
-        }
-    }
-
     /// The configured chain behind the reference (itself, or a fork's
     /// parent), by name. An error when `config` no longer has it.
     pub fn configured<'c>(&self, config: &'c Config) -> Result<(&'c str, &'c Chain)> {
-        let name = self.configured_name();
+        let name = match self {
+            ChainRef::Configured(name) => name,
+            ChainRef::Fork(fork) => &fork.parent,
+        };
         match config.chains.get_key_value(name) {
             Some((name, chain)) => Ok((name, chain)),
             None => match self {

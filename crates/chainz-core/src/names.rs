@@ -271,7 +271,10 @@ impl UrlName {
     pub fn of(url: &str) -> Self {
         match crate::urls::host(url) {
             Some(host) if crate::urls::is_local_host(&host) => UrlName::Local,
-            Some(host) => UrlName::Host(slugify(crate::urls::domain_label(&host).unwrap_or("rpc"))),
+            Some(host) => match crate::urls::domain_label(&host) {
+                Some(label) => UrlName::Host(slugify(label)),
+                None => UrlName::Unknown,
+            },
             None => UrlName::Unknown,
         }
     }

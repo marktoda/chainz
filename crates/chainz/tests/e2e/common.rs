@@ -239,6 +239,17 @@ pub fn chain_rpc(chain_id: u64, head: u64, delay: Duration) -> Mock {
     })
 }
 
+/// `eth` (1) with two forks: `vnet`, which shares its ID, and `own`
+/// (73571).
+pub fn seed_forks(sb: &Sandbox) {
+    sb.seed(&[("eth", 1), ("vnet", 1), ("own", 73571)]);
+    let mut config = sb.config();
+    for fork in ["[chains.vnet]\n", "[chains.own]\n"] {
+        config = config.replace(fork, &format!("{fork}parent = \"eth\"\n"));
+    }
+    sb.write_config(&config);
+}
+
 /// A fresh chainlist cache with one entry.
 pub fn seed_chainlist(sb: &Sandbox, name: &str, chain_id: u64, rpcs: &[&str]) {
     let path = sb.cache_file("chains.json");

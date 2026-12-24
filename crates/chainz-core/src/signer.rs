@@ -463,13 +463,9 @@ impl Chainz {
         if let Err(e) = written {
             return Err(provision.abandon(keys, name, e));
         }
-        let new = &provision.signer;
-        let stale = old.backend == Backend::Keyring
-            && !(new.backend == Backend::Keyring
-                && new.keyring_entry(name) == old.keyring_entry(name));
-        let warning = stale
-            .then(|| delete_external(keys, name, &old).err())
-            .flatten()
+        let warning = self
+            .delete_external(keys, name, &old)
+            .err()
             .map(|e| format!("the old keyring entry for '{name}' remains: {e:#}"));
         Ok(Moved::From(old.backend, warning))
     }
@@ -503,22 +499,31 @@ impl Chainz {
         let unassigned = self.transact(|tx| tx.remove_signer(name, users))?;
         Ok(Removed {
             unassigned,
-            external: delete_external(keys, name, &record),
+            external: self.delete_external(keys, name, &record),
         })
     }
-}
 
-/// Delete a signer's external keyring entry (after it left config).
-fn delete_external(keys: &dyn KeyBackend, name: &str, signer: &Signer) -> Result<()> {
-    if signer.backend == Backend::Keyring {
-        let (service, username) = signer.keyring_entry(name);
-        keys.keyring_delete(service, username)?;
+    /// Delete the keyring entry of `old` (signer `name` as it was, before
+    /// it left the config or moved), unless another signer reads the same
+    /// one.
+    fn delete_external(&self, keys: &dyn KeyBackend, name: &str, old: &Signer) -> Result<()> {
+        if old.backend != Backend::Keyring {
+            return Ok(());
+        }
+        let entry = old.keyring_entry(name);
+        let shared = self
+            .config()
+            .signers
+            .iter()
+            .any(|(n, s)| s.backend == Backend::Keyring && s.keyring_entry(n) == entry);
+        if !shared {
+            keys.keyring_delete(entry.0, entry.1)?;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
-/// Unlock a signer's private key. Only `--expose-key` and backend migration
-/// call this.
+/// Unlock a signer's private key.
 pub(crate) fn unlock(
     keys: &dyn KeyBackend,
     prompter: &dyn Prompter,
@@ -847,6 +852,19 @@ mod tests {
         assert!(removed.external.is_ok());
         assert!(chainz.config().signers.is_empty());
         assert!(chainz.secrets().unwrap().signers.is_empty());
+
+        // An entry another signer reads stays until that one goes too.
+        b.keyring_set("chainz", "both", KEY).unwrap();
+        std::fs::write(
+            paths.config(),
+            "version = 2\n[signers.one]\nbackend = \"keyring\"\nusername = \"both\"\n[signers.both]\nbackend = \"keyring\"\n",
+        )
+        .unwrap();
+        let mut chainz = Chainz::open_at(paths.clone(), crate::LoadMode::Strict).unwrap();
+        chainz.remove_signer(&b, "one", Users::Keep).unwrap();
+        assert_eq!(b.entries.borrow().len(), 1);
+        chainz.remove_signer(&b, "both", Users::Keep).unwrap();
+        assert!(b.entries.borrow().is_empty());
 
         // A failed write undoes the keyring entry it created.
         std::fs::write(paths.config(), "not toml [").unwrap();

@@ -306,7 +306,7 @@ pub fn build(
     if opts.expose_key {
         if facts.fork.is_some() {
             bail!(
-                "--expose-key is refused on a fork: a fork shares the real chain ID, so its signatures replay on the real chain. Use `cast send --unlocked` (anvil impersonates ETH_FROM)"
+                "--expose-key is refused on a fork: signatures made for it can replay on the real chain. Use `cast send --unlocked` (anvil impersonates ETH_FROM)"
             );
         }
         if let Some(parent) = &facts.replays_on {

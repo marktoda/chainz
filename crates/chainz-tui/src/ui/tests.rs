@@ -439,7 +439,7 @@ fn endpoints_tab_redacts_urls_and_follows_the_selection() {
     other.chain = Some("zora".into());
     let text = frame(&other, &state, 100, 8);
     assert!(
-        text.contains("zora (7777777) · 1 endpoints · active uniswap · probing…"),
+        text.contains("zora (7777777) · 1 endpoint · active uniswap · probing…"),
         "{text}"
     );
     assert!(text.contains("▸● uniswap  …"), "{text}");

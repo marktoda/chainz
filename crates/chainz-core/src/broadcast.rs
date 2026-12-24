@@ -18,10 +18,10 @@
 //! such object per chain under `deployments`.
 
 use crate::address::Address;
+use crate::labels::{AddressWrite, Held};
 use crate::model::Config;
 use crate::names;
 use crate::names::check_label_name;
-use crate::tx::Held;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -304,17 +304,6 @@ pub struct Options {
     pub only: Vec<String>,
     /// Overwrite a label that holds a different address on the chain.
     pub force: bool,
-}
-
-/// A label the plan writes: `[addresses.<name>] <chain> = <address>`.
-/// [`Tx::write_address`](crate::tx::Tx::write_address) applies it; the plan
-/// already decided whether it may replace what the label held.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AddressWrite {
-    pub name: String,
-    /// The configured chain it goes on.
-    pub chain: String,
-    pub address: Address,
 }
 
 /// What importing one deployment does.
