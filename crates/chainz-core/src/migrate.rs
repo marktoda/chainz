@@ -29,7 +29,7 @@ use crate::address::Address;
 use crate::extract::{self, VarTable};
 use crate::model::{Backend, Chain, Endpoint, Explorer, Signer};
 use crate::names;
-use crate::secrets::{BUILTIN_VARS, SignerSecret};
+use crate::secrets::{SignerSecret, is_builtin};
 use crate::store::files::{StorePaths, WriteLock, new_config_text};
 use crate::template;
 use crate::tx::Tx;
@@ -239,7 +239,7 @@ fn signer_name(raw: &str, taken: &HashSet<String>) -> String {
 /// that are already valid are claimed first, so a cleaned-up name never
 /// takes one; a clash gets `_2`, `_3`….
 fn var_renames(vars: &BTreeMap<String, String>) -> HashMap<String, String> {
-    let keep = |n: &str| template::is_valid_name(n) && !BUILTIN_VARS.contains(&n);
+    let keep = |n: &str| template::is_valid_name(n) && !is_builtin(n);
     let mut taken: HashSet<String> = vars.keys().filter(|n| keep(n)).cloned().collect();
     let mut renames = HashMap::new();
     for name in vars.keys().filter(|n| !keep(n)) {

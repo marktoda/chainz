@@ -44,6 +44,9 @@ const TICK: Duration = Duration::from_secs(1);
 /// And this often while a new block's pulse is showing, so it fades on
 /// time.
 const PULSE_TICK: Duration = Duration::from_millis(120);
+/// How often to look for a changed config.
+const CONFIG_EVERY: Duration = Duration::from_secs(2);
+
 /// With no key pressed for this long, heads are polled at the slowest pace
 /// and endpoints are not probed until the next key: a dashboard left open
 /// should cost little.
@@ -144,8 +147,11 @@ struct Dashboard {
     state: State,
     app: App,
     engine: Option<Engine>,
-    /// The config files' stamp when `chainz` was read from them.
-    loaded: StoreStamp,
+    /// The config files as last read, whether or not that worked, so a
+    /// broken config is reported once per change.
+    tried: StoreStamp,
+    /// When the config files were last looked at.
+    looked: Instant,
 }
 
 impl Dashboard {
@@ -169,11 +175,10 @@ impl Dashboard {
             .enable_all()
             .build()
             .context("failed to start the async runtime")?;
-        // The stamp may be a little newer than what `chainz` read; a change
-        // in between is then picked up at the next reload, not now.
-        let loaded = chainz.paths().stamp();
         let mut dash = Dashboard {
             engine: None,
+            tried: chainz.stamp(),
+            looked: Instant::now(),
             chainz,
             reveal,
             shell,
@@ -183,7 +188,6 @@ impl Dashboard {
             plan,
             state,
             app,
-            loaded,
         };
         // Know about a running gateway before the first frame.
         dash.shared.watch_gateway();
@@ -191,9 +195,8 @@ impl Dashboard {
         Ok(dash)
     }
 
-    /// Fold in everything the workers sent. Returns whether anything came,
-    /// and whether the config files changed from what is loaded.
-    fn drain(&mut self) -> (bool, bool) {
+    /// Fold in everything the workers sent. Returns whether anything came.
+    fn drain(&mut self) -> bool {
         let mut any = false;
         while let Ok(event) = self.events.try_recv() {
             any = true;
@@ -202,16 +205,22 @@ impl Dashboard {
                 data::Event::Warning(text) => self.app.notify(text, true, now_ms()),
             }
         }
-        let changed = self.shared.take_config_changed();
-        // A change this dashboard made itself (`s`) is already loaded.
-        (any, changed && self.chainz.paths().stamp() != self.loaded)
+        any
+    }
+
+    /// Whether the config files changed since they were last read, looking
+    /// every [`CONFIG_EVERY`].
+    fn config_changed(&mut self) -> bool {
+        if self.looked.elapsed() < CONFIG_EVERY {
+            return false;
+        }
+        self.looked = Instant::now();
+        self.chainz.paths().stamp() != self.tried
     }
 
     /// Start the workers on the current plan.
     fn run_engine(&mut self) {
-        let mut engine = Engine::start(self.rt.handle(), &self.shared, &self.plan);
-        engine.watch_config(self.chainz.paths().clone(), self.loaded);
-        self.engine = Some(engine);
+        self.engine = Some(Engine::start(self.rt.handle(), &self.shared, &self.plan));
     }
 
     /// Hand the engine the chain to probe; it ignores a repeat.
@@ -238,9 +247,10 @@ impl Dashboard {
 
     /// Re-read the config from disk and restart the workers on it.
     fn reload(&mut self) {
-        self.loaded = self.chainz.paths().stamp();
+        self.tried = self.chainz.paths().stamp();
         match Chainz::open_at(self.chainz.paths().clone(), LoadMode::Strict) {
             Ok(chainz) => {
+                self.tried = chainz.stamp();
                 self.chainz = chainz;
                 self.start();
                 self.say_notices();
@@ -248,9 +258,8 @@ impl Dashboard {
             Err(error) => {
                 let text = format!("config not reloaded: {error:#}");
                 self.app.notify(text, true, now_ms());
-                // Back from the shell nothing runs, and `r` and the config
-                // watcher run with the engine: carry on with the config
-                // loaded last rather than with nothing.
+                // Back from the shell nothing runs: carry on with the
+                // config loaded last rather than with nothing.
                 if self.engine.is_none() {
                     self.start();
                 }
@@ -262,7 +271,7 @@ impl Dashboard {
         let edited = self.chainz.transact(|tx| tx.set_active(chain, endpoint));
         match edited {
             Ok(()) => {
-                self.loaded = self.chainz.paths().stamp();
+                self.tried = self.chainz.stamp();
                 self.start();
                 // The gateway watches the config too; this only makes the
                 // switch immediate.
@@ -403,10 +412,10 @@ pub(crate) fn run(
             }
         }
         dash.shared.set_idle(last_key.elapsed() >= IDLE_AFTER);
-        let (any, reload) = dash.drain();
-        dirty |= any || reload;
-        if reload {
+        dirty |= dash.drain();
+        if dash.config_changed() {
             dash.reload();
+            dirty = true;
         }
         // The focus follows the tab, the selection and the chain list.
         dash.sync_focus();
@@ -490,6 +499,43 @@ mod tests {
         assert!(notice.error && notice.text.starts_with("config not reloaded"));
         dash.rt.shutdown_background();
     }
+
+    /// Every change on disk is seen once: a broken config is not retried
+    /// until it changes again, `secrets.toml` counts, and what the
+    /// dashboard wrote itself is not a change.
+    #[test]
+    fn a_config_change_is_seen_once() {
+        let dir = crate::data::testing::short_tempdir();
+        let paths = StorePaths::in_dir(dir.path().join("config"));
+        write_config(&paths, CHAINS);
+        let chainz = Chainz::open_at(paths.clone(), LoadMode::Strict).unwrap();
+        let store = HealthStore::load(dir.path()).unwrap();
+        let runtime = Runtime::at(dir.path().join("runtime"));
+        let mut dash = Dashboard::new(chainz, runtime, store, false, Box::new(|_| Ok(()))).unwrap();
+        let changed = |dash: &mut Dashboard| {
+            dash.looked = Instant::now().checked_sub(CONFIG_EVERY).unwrap();
+            dash.config_changed()
+        };
+        assert!(!changed(&mut dash));
+        write_config(&paths, "version = 2\n[chains.eth\n");
+        assert!(!dash.config_changed(), "looked a moment ago");
+        assert!(changed(&mut dash));
+        dash.reload();
+        assert!(!changed(&mut dash), "the broken config was reported");
+        write_config(&paths, CHAINS);
+        assert!(changed(&mut dash));
+        dash.reload();
+        chainz_os::write_private(paths.secrets(), b"[vars]\n").unwrap();
+        assert!(changed(&mut dash));
+        dash.reload();
+        dash.set_active("eth", "b");
+        assert_eq!(dash.chainz.config().chains["eth"].rpc, "b");
+        assert!(!changed(&mut dash));
+        dash.engine = None;
+        dash.rt.shutdown_background();
+    }
+
+    const CHAINS: &str = "version = 2\n[chains.eth]\nid = 1\nrpc = \"a\"\nrpcs.a = \"http://127.0.0.1:1\"\nrpcs.b = \"http://127.0.0.1:1/b\"\n";
 
     #[test]
     fn what_a_reload_had_to_say_is_shown() {

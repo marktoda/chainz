@@ -3,10 +3,8 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use chainz_core::runtime::{GatewayState, Runtime, ServeInfo};
-use chainz_core::{StorePaths, StoreStamp};
 use tokio::sync::watch;
 
 use super::{SayOnce, Shared, Signals, Update, traffic_snapshot};
@@ -126,19 +124,5 @@ async fn follow_feed(shared: Arc<Shared>) {
             }
         }
         tokio::time::sleep(shared.tuning.traffic_every).await;
-    }
-}
-
-/// Raise [`Shared::take_config_changed`] whenever the config under `paths`
-/// differs from what was seen last, starting from `since`.
-pub(super) async fn config_loop(shared: Arc<Shared>, paths: StorePaths, since: StoreStamp) {
-    let mut seen = since;
-    loop {
-        tokio::time::sleep(shared.tuning.watch_every).await;
-        let now = paths.stamp();
-        if now != seen {
-            seen = now;
-            shared.config_changed.store(true, Ordering::Relaxed);
-        }
     }
 }

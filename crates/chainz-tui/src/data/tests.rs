@@ -4,7 +4,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use chainz_core::StorePaths;
 use chainz_core::runtime::ServeInfo;
 use chainz_rpc::{ErrorClass, RpcError};
 use serde_json::{Value, json};
@@ -459,8 +458,8 @@ async fn balances_come_from_one_multicall_where_it_is_deployed() {
     let sheet = read_sheet(&shared, &plan).await.unwrap();
     assert_eq!(sheet.via, Via::Multicall3);
     // Only signers with a cached address are read; `cold` has none.
-    let names: Vec<&str> = sheet.holders.iter().map(|h| h.signer.as_str()).collect();
-    assert_eq!(names, ["default", "funder"]);
+    let holders: Vec<_> = sheet.holders.iter().map(|h| h.holder).collect();
+    assert_eq!(holders, [address(HOLDER_A), address(HOLDER_B)]);
     assert_eq!(sheet.holders[0].native, Some(1_000_000_000_000_000_000));
     assert_eq!(sheet.holders[0].tokens, [Some(12_500_000), None]);
     assert_eq!(sheet.holders[1].native, Some(0));
@@ -851,38 +850,6 @@ async fn traffic_follows_the_gateway_control_socket() {
     })
     .await;
     assert!(state.traffic.is_none());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_config_change_on_disk_is_announced() {
-    let dir = short_tempdir();
-    let config = dir.path().join("config.toml");
-    std::fs::write(&config, "version = 2\n").unwrap();
-    let (shared, updates) = shared(dir.path(), fast());
-    let paths = StorePaths::in_dir(dir.path().to_path_buf());
-    let mut engine = Engine::start(&Handle::current(), &shared, &plan(vec![]));
-    engine.watch_config(paths.clone(), paths.stamp());
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!shared.take_config_changed());
-    // A new mtime, even on filesystems with coarse timestamps.
-    let later = std::time::SystemTime::now() + Duration::from_secs(5);
-    std::fs::File::options()
-        .write(true)
-        .open(&config)
-        .unwrap()
-        .set_modified(later)
-        .unwrap();
-    wait_until("the config change", || shared.take_config_changed()).await;
-    // `secrets.toml` counts too (`var set`), and a rewrite is seen whatever
-    // its modification time says.
-    std::fs::write(dir.path().join("secrets.tmp"), "[vars]\n").unwrap();
-    std::fs::rename(
-        dir.path().join("secrets.tmp"),
-        dir.path().join("secrets.toml"),
-    )
-    .unwrap();
-    wait_until("the secrets change", || shared.take_config_changed()).await;
-    drop(updates);
 }
 
 #[tokio::test]

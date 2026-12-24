@@ -3,10 +3,12 @@
 //! new chain or a first signer attach.
 
 use super::{EndpointRole, Tx};
-use crate::extract::Moved;
-use crate::model::{Chain, Endpoint, Explorer, RpcChoice, is_header_name};
+use crate::extract::{Moved, VarTable};
+use crate::model::{
+    BuiltinFit, Chain, Endpoint, Explorer, Record, RpcChoice, has_alias, is_header_name,
+};
 use crate::names;
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use zeroize::Zeroizing;
 
 /// A patch to one chain. `None` (or empty) leaves a field alone.
@@ -73,17 +75,15 @@ impl ChainEdit {
         if self.add_aliases.is_empty() && self.remove_aliases.is_empty() {
             return None;
         }
-        let held =
-            |list: &[String], alias: &str| list.iter().any(|a| a.eq_ignore_ascii_case(alias));
         let mut aliases: Vec<String> = chain
             .aliases
             .iter()
-            .filter(|a| !held(&self.remove_aliases, a))
+            .filter(|a| !has_alias(&self.remove_aliases, a))
             .cloned()
             .collect();
         for alias in &self.add_aliases {
             let alias = alias.trim();
-            if !alias.eq_ignore_ascii_case(name) && !held(&aliases, alias) {
+            if !alias.eq_ignore_ascii_case(name) && !has_alias(&aliases, alias) {
                 aliases.push(alias.to_string());
             }
         }
@@ -93,17 +93,15 @@ impl ChainEdit {
     /// Set the alias changes so that `chain`'s aliases become `wanted`
     /// (compared without case): the `update` menu's alias field.
     pub fn want_aliases(&mut self, chain: &Chain, wanted: &[String]) {
-        let held =
-            |list: &[String], alias: &str| list.iter().any(|a| a.eq_ignore_ascii_case(alias));
         self.add_aliases = wanted
             .iter()
-            .filter(|a| !held(&chain.aliases, a))
+            .filter(|a| !has_alias(&chain.aliases, a))
             .cloned()
             .collect();
         self.remove_aliases = chain
             .aliases
             .iter()
-            .filter(|a| !held(wanted, a))
+            .filter(|a| !has_alias(wanted, a))
             .cloned()
             .collect();
     }
@@ -237,7 +235,7 @@ pub struct EditReport {
     pub changes: Vec<String>,
     /// The endpoints `--rpc URL` and `--add-rpc` added, in that order.
     pub added_endpoints: Vec<String>,
-    /// The explorer `--explorer etherscan` created, if it created one.
+    /// The explorer `--explorer` defined, if it was new.
     pub created_explorer: Option<String>,
     /// The variable `--api-key` stored the key in.
     pub api_key_var: Option<String>,
@@ -261,32 +259,23 @@ impl EditReport {
     }
 }
 
-/// What [`Tx::insert_chain`] attaches to a new chain that names none.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Attach {
-    /// The only signer, if there is exactly one, and `[explorers.etherscan]`,
-    /// if it is configured and covers the chain.
-    Defaults,
-    /// The built-in explorer only, on the same terms (`--no-signer`).
-    ExplorerOnly,
-    Nothing,
-}
-
-/// What [`Tx::insert_chain`] attached by default.
+/// What [`Tx::add_chain`] attached where the edit said nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Attached {
+    /// The only signer, if there is exactly one.
     pub signer: Option<String>,
+    /// `[explorers.etherscan]`, if it is configured and covers the chain.
     pub explorer: Option<String>,
-    /// Why `[explorers.etherscan]`, though configured, was not attached
-    /// (`Explorer::etherscan_gap`).
+    /// Why `[explorers.etherscan]`, though configured, was not attached to
+    /// a chain that isn't a fork.
     pub explorer_skipped: Option<String>,
     /// Why no signer was attached though some exist: `2 signers to choose
     /// from: a, b`.
     pub signer_skipped: Option<String>,
 }
 
-/// The chains with no explorer, split by whether the built-in `etherscan`
-/// covers them: what
+/// The chains with no explorer that aren't forks, split by whether the
+/// built-in `etherscan` covers them: what
 /// [`Tx::attach_explorer_where_missing`] attaches it to, and skips.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MissingExplorers {
@@ -301,9 +290,10 @@ impl MissingExplorers {
     pub fn of(config: &crate::model::Config) -> Self {
         let mut missing = Self::default();
         for (name, chain) in config.chains.iter().filter(|(_, c)| c.explorer.is_none()) {
-            match Explorer::etherscan_covers(chain.id) {
-                true => missing.covered.push(name.clone()),
-                false => missing.skipped.push(name.clone()),
+            match Explorer::builtin_fit(chain) {
+                BuiltinFit::Covered => missing.covered.push(name.clone()),
+                BuiltinFit::Gap(_) => missing.skipped.push(name.clone()),
+                BuiltinFit::Fork => {}
             }
         }
         missing
@@ -320,26 +310,28 @@ pub struct ExplorersAttached {
 }
 
 impl Tx {
-    /// Insert a new chain (name, ID and signer checked), first filling in
-    /// what `attach` asks for where `chain` names nothing.
-    pub fn insert_chain(&mut self, name: &str, chain: &Chain, attach: Attach) -> Result<Attached> {
+    /// Add chain `name` with ID `id`, as `edit` describes it (its `rpc` is
+    /// the active endpoint). Where the edit says nothing of a signer or an
+    /// explorer, the default one is attached, if there is one.
+    pub fn add_chain(
+        &mut self,
+        name: &str,
+        id: u64,
+        edit: &ChainEdit,
+    ) -> Result<(EditReport, Attached)> {
         let config = self.config()?;
-        config.check_new_chain(
-            name,
-            chain.id,
-            chain.parent.as_deref(),
-            chain.signer.as_deref(),
-        )?;
-        let mut chain = chain.clone();
+        let mut edit = edit.clone();
+        let signer = edit.signer.as_ref().and_then(Option::as_deref);
+        let mut chain = Chain::new(id);
+        chain.parent = edit.parent.clone().flatten();
+        config.check_new_chain(name, id, chain.parent.as_deref(), signer)?;
+
         let mut attached = Attached::default();
-        if attach == Attach::Defaults && chain.signer.is_none() {
+        if edit.signer.is_none() {
             let signers: Vec<&str> = config.signers.keys().map(String::as_str).collect();
             match signers[..] {
                 [] => {}
-                [only] => {
-                    chain.signer = Some(only.to_string());
-                    attached.signer = Some(only.to_string());
-                }
+                [only] => attached.signer = Some(only.to_string()),
                 _ => {
                     attached.signer_skipped = Some(format!(
                         "{} signers to choose from: {}",
@@ -348,23 +340,23 @@ impl Tx {
                     ));
                 }
             }
+            edit.signer = attached.signer.clone().map(Some);
         }
-        // A fork's contracts are not on its parent's explorer.
-        if attach != Attach::Nothing
-            && chain.explorer.is_none()
-            && chain.parent.is_none()
-            && config.explorers.contains_key(Explorer::ETHERSCAN)
-        {
-            match Explorer::etherscan_gap(chain.id) {
-                None => {
-                    chain.explorer = Some(Explorer::ETHERSCAN.to_string());
-                    attached.explorer = Some(Explorer::ETHERSCAN.to_string());
-                }
-                Some(gap) => attached.explorer_skipped = Some(gap),
+        if edit.explorer.is_none() && config.explorers.contains_key(Explorer::ETHERSCAN) {
+            match Explorer::builtin_fit(&chain) {
+                BuiltinFit::Covered => attached.explorer = Some(Explorer::ETHERSCAN.to_string()),
+                BuiltinFit::Gap(gap) => attached.explorer_skipped = Some(gap),
+                BuiltinFit::Fork => {}
             }
+            edit.explorer = attached.explorer.clone().map(Some);
         }
         self.put_chain(name, &chain)?;
-        Ok(attached)
+        let report = self.edit_chain(name, &edit)?;
+        // Written afresh, so its keys are in the record's order rather than
+        // the order the edit set them in.
+        let chain = self.config()?.chain(&report.chain)?.clone();
+        self.put_chain(&report.chain, &chain)?;
+        Ok((report, attached))
     }
 
     /// Attach signer `signer` to every chain that has none (a first
@@ -412,11 +404,10 @@ impl Tx {
         })
     }
 
-    /// Apply `edit` to chain `name`: endpoint and headers first, then
-    /// failover, explorer and key, signer, aliases, and the rename last.
+    /// Apply `edit` to chain `name`: the endpoints first, the rename last.
     /// Validation runs on commit, as for every transaction. The report's
     /// changes are [`Chain::changes`] from before to after (so a no-op
-    /// edit reports none), then the explorer key and the rename.
+    /// edit reports none), then the explorer's own and the rename.
     pub fn edit_chain(&mut self, name: &str, edit: &ChainEdit) -> Result<EditReport> {
         let config = self.config()?;
         let chain = config.chain(name)?.clone();
@@ -434,7 +425,7 @@ impl Tx {
             self.set_failover(name, failover)?;
         }
 
-        let key_line = self.edit_explorer(name, edit, &mut report)?;
+        let explorer_changes = self.edit_explorer(name, edit, &mut report)?;
 
         if let Some(parent) = &edit.parent {
             if let Some(parent) = parent {
@@ -458,7 +449,7 @@ impl Tx {
 
         if let Some(aliases) = edit.aliases_after(name, &chain) {
             for alias in &edit.remove_aliases {
-                if !chain.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias)) {
+                if !chain.matches_alias(alias) {
                     bail!("chain '{name}' has no alias '{alias}'");
                 }
             }
@@ -469,11 +460,8 @@ impl Tx {
         }
 
         let after = self.config()?.chains[name].clone();
-        // Explorer redefinitions were reported as they applied.
-        let mut changes = Chain::changes(&chain, &after);
-        changes.append(&mut report.changes);
-        changes.extend(key_line);
-        report.changes = changes;
+        report.changes = Chain::changes(&chain, &after);
+        report.changes.extend(explorer_changes);
         if let Some(new) = &edit.name
             && new != name
         {
@@ -564,153 +552,142 @@ impl Tx {
         Ok(())
     }
 
-    /// `--explorer` and `--api-key`. Returns the line saying where the key
-    /// went, when it changed anything.
+    /// The explorer flags: which explorer the chain names, its URLs (which
+    /// define it when it is new) and its key. Returns a line per change to
+    /// the explorer itself.
     fn edit_explorer(
         &mut self,
         name: &str,
         edit: &ChainEdit,
         report: &mut EditReport,
-    ) -> Result<Option<String>> {
+    ) -> Result<Vec<String>> {
         let defines = edit.explorer_api.is_some() || edit.explorer_url.is_some();
-        if defines && edit.explorer == Some(None) {
-            bail!("--explorer-api and --explorer-url need an explorer; drop --no-explorer");
+        if edit.explorer.is_none() && !defines && edit.api_key.is_none() {
+            return Ok(Vec::new());
         }
-        if let Some(explorer) = &edit.explorer {
-            if let Some(explorer) = explorer
-                && !self.config()?.explorers.contains_key(explorer)
-            {
-                match &edit.explorer_api {
-                    Some(api) => {
-                        let new = Explorer {
-                            api: check_explorer_url(api, "--explorer-api")?,
-                            key: None,
-                            url: edit
-                                .explorer_url
-                                .as_deref()
-                                .map(|url| check_explorer_url(url, "--explorer-url"))
-                                .transpose()?,
-                        };
-                        self.set_explorer(explorer, &new)?;
-                    }
-                    None if explorer == Explorer::ETHERSCAN => {
-                        self.set_explorer(Explorer::ETHERSCAN, &Explorer::etherscan())?;
-                    }
-                    None => bail!(
-                        "explorer '{explorer}' not found; define it with --explorer-api URL (`{}` is built in)",
-                        Explorer::ETHERSCAN
-                    ),
-                }
-                report.created_explorer = Some(explorer.clone());
-            } else if defines && let Some(explorer) = explorer {
-                self.redefine_explorer(explorer, edit, report)?;
+        let config = self.config()?;
+        let chain = &config.chains[name];
+        let explorer = match &edit.explorer {
+            Some(explorer) => explorer,
+            None => &chain.explorer,
+        };
+        let Some(explorer) = explorer else {
+            if defines {
+                bail!("chain '{name}' has no explorer to define; pass --explorer NAME");
             }
-            if explorer.as_deref() == Some(Explorer::ETHERSCAN)
-                && let Some(gap) = Explorer::etherscan_gap(self.config()?.chains[name].id)
-            {
-                report
-                    .warnings
-                    .push(format!("{gap}; its API will reject this chain"));
+            if edit.api_key.is_some() {
+                bail!("chain '{name}' has no explorer to set a key for; pass --explorer");
             }
             self.update_chain(name, |c| {
-                c.explorer = explorer.clone();
+                c.explorer = None;
                 Ok(())
             })?;
-        } else if defines {
-            let explorer = self.config()?.chains[name]
-                .explorer
-                .clone()
-                .ok_or_else(|| {
-                    anyhow!("chain '{name}' has no explorer to define; pass --explorer NAME")
-                })?;
-            self.redefine_explorer(&explorer, edit, report)?;
-        }
-        let Some(key) = &edit.api_key else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
+
+        let configured = config.explorers.get(explorer);
+        let mut record = match (configured, &edit.explorer_api) {
+            (Some(record), _) => record.clone(),
+            (None, Some(api)) => Explorer::new(api.trim()),
+            (None, None) if explorer == Explorer::ETHERSCAN => Explorer::etherscan(),
+            (None, None) => bail!(
+                "explorer '{explorer}' not found; define it with --explorer-api URL (`{}` is built in)",
+                Explorer::ETHERSCAN
+            ),
+        };
+        if let Some(api) = &edit.explorer_api {
+            record.api = api.trim().to_string();
+            Explorer::check_api(&record.api).context("--explorer-api")?;
+        }
+        if let Some(url) = &edit.explorer_url {
+            let url = url.trim();
+            Explorer::check_browser_url(url).context("--explorer-url")?;
+            record.url = Some(url.to_string());
+        }
+        let mut changes = Vec::new();
+        match configured {
+            None => report.created_explorer = Some(explorer.clone()),
+            Some(old) => {
+                if old.api != record.api {
+                    changes.push(format!("explorer '{explorer}': API URL changed"));
+                }
+                if old.url != record.url {
+                    changes.push(format!("explorer '{explorer}': browser URL changed"));
+                }
+            }
+        }
+        if edit.explorer.is_some()
+            && record.is_etherscan()
+            && let Some(gap) = Explorer::etherscan_gap(chain.id)
+        {
+            report
+                .warnings
+                .push(format!("{gap}; its API will reject this chain"));
+        }
+        self.update_chain(name, |c| {
+            c.explorer = Some(explorer.clone());
+            Ok(())
+        })?;
+        if let Some(key) = &edit.api_key {
+            let (var, change) = self.store_explorer_key(explorer, &mut record, key)?;
+            changes.extend(change);
+            report.api_key_var = Some(var);
+        }
+        self.set_explorer(explorer, &record)?;
+        Ok(changes)
+    }
+
+    /// Store `key` for explorer `name` (`record`, which then references
+    /// it): in the variable its key names already, else in a new one.
+    /// Returns the variable, and the line saying what changed, if anything
+    /// did.
+    fn store_explorer_key(
+        &mut self,
+        name: &str,
+        record: &mut Explorer,
+        key: &str,
+    ) -> Result<(String, Option<String>)> {
         let key = key.trim();
         if key.is_empty() {
             bail!("the API key is empty");
         }
-        let config = self.config()?;
-        let explorer_name = config.chains[name].explorer.clone().ok_or_else(|| {
-            anyhow!("chain '{name}' has no explorer to set a key for; pass --explorer")
-        })?;
-        let mut explorer = config.explorers[&explorer_name].clone();
-        let var = explorer.key_var(&explorer_name);
-        let held = self.secrets()?.vars.get(&var).map(|v| v == key);
+        let vars = self.secrets()?.vars.clone();
+        let referenced = record
+            .key
+            .as_deref()
+            .and_then(crate::template::sole_reference);
+        let var = match referenced {
+            Some(var) => var.to_string(),
+            // Every Etherscan explorer shares forge's variable.
+            None if record.is_etherscan() => record.key_var(name),
+            None => VarTable::with_vars(&vars).intern(&record.key_var(name), key),
+        };
+        let held = vars.get(&var).map(|v| v == key);
         self.set_var(&var, key)?;
-        let reference = crate::template::reference(&var);
-        let referenced = explorer.key.as_deref() == Some(&reference);
-        if !referenced {
-            explorer.key = Some(reference);
-            self.set_explorer(&explorer_name, &explorer)?;
-        }
-        report.api_key_var = Some(var.clone());
-        let users = config
-            .chains
-            .iter()
-            .filter(|(_, c)| c.explorer.as_deref() == Some(&explorer_name))
-            .map(|(n, _)| n.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        Ok(match held {
-            Some(true) if referenced => None,
-            Some(false) => Some(format!(
-                "explorer key: replaced the value of ${{{var}}} (used by {users})"
-            )),
+        let change = match held {
+            Some(true) if referenced.is_some() => None,
+            Some(false) => {
+                let config = self.config()?;
+                let chains = config
+                    .chains
+                    .iter()
+                    .filter(|(_, c)| c.explorer.as_deref() == Some(name))
+                    .map(|(chain, _)| chain.clone());
+                let others = config
+                    .var_uses(&var)
+                    .into_iter()
+                    .filter(|record| *record != Record::Explorer(name))
+                    .map(|record| record.to_string());
+                Some(format!(
+                    "explorer key: replaced the value of ${{{var}}} (used by {})",
+                    chains.chain(others).collect::<Vec<_>>().join(", ")
+                ))
+            }
             _ => Some(format!(
-                "explorer key: stored in ${{{var}}} (used by every chain on {explorer_name})"
+                "explorer key: stored in ${{{var}}} (used by every chain on {name})"
             )),
-        })
+        };
+        record.key = Some(crate::template::reference(&var));
+        Ok((var, change))
     }
-
-    /// `--explorer-api` and `--explorer-url` on configured explorer
-    /// `name`: replace its API and browser URLs, one change line each.
-    fn redefine_explorer(
-        &mut self,
-        name: &str,
-        edit: &ChainEdit,
-        report: &mut EditReport,
-    ) -> Result<()> {
-        let mut explorer = self.config()?.explorer(name)?.clone();
-        let mut changed = false;
-        if let Some(api) = &edit.explorer_api {
-            let api = check_explorer_url(api, "--explorer-api")?;
-            if explorer.api != api {
-                explorer.api = api;
-                report
-                    .changes
-                    .push(format!("explorer '{name}': API URL changed"));
-                changed = true;
-            }
-        }
-        if let Some(url) = &edit.explorer_url {
-            let url = check_explorer_url(url, "--explorer-url")?;
-            if explorer.url.as_deref() != Some(url.as_str()) {
-                explorer.url = Some(url);
-                report
-                    .changes
-                    .push(format!("explorer '{name}': browser URL changed"));
-                changed = true;
-            }
-        }
-        if changed {
-            self.set_explorer(name, &explorer)?;
-        }
-        Ok(())
-    }
-}
-
-/// An explorer URL given as `flag`, trimmed: an `http(s)://` URL with a
-/// host (`${NAME}` templates allowed). Never echoes the URL.
-fn check_explorer_url(url: &str, flag: &str) -> Result<String> {
-    let url = url.trim();
-    Explorer::check_api_text(url).map_err(|e| anyhow!("{flag}: {e}"))?;
-    let parsed = url::Url::parse(&crate::template::blanked(url))
-        .map_err(|e| anyhow!("{flag} is not a valid URL ({e})"))?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host().is_none() {
-        bail!("{flag} must be an http(s):// URL with a host");
-    }
-    Ok(url.to_string())
 }

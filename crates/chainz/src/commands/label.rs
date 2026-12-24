@@ -151,14 +151,13 @@ fn ls(args: &LabelLsArgs) -> Result<i32> {
                 .collect()
         }
         // Everything, in config order; built-in tokens by chain ID, on
-        // configured chains unless --all.
+        // configured chains unless --all-chains.
         None => index
             .labels()
             .filter(|l| match (l.source, l.scope) {
                 (LabelSource::Token, LabelScope::Chain(id)) => {
                     builtin && (args.all_chains || config.chain_by_id(id).is_some())
                 }
-                (LabelSource::Token, LabelScope::AllChains) => builtin,
                 _ => true,
             })
             .map(|l| {
@@ -257,9 +256,7 @@ fn find(address: &str, json: bool) -> Result<i32> {
     let rows: Vec<Row> = addrbook::find(config, &address)
         .into_iter()
         .map(|label| {
-            let shadowed = index
-                .shadowed(&label)
-                .is_some_and(|winner| winner.address != label.address);
+            let shadowed = index.shadowed(&label).is_some();
             Row::new(config, label, shadowed)
         })
         .collect();

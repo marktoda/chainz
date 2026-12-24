@@ -142,7 +142,12 @@ pub(crate) const CHAIN_ID_VAR: &str = crate::contract::CHAIN_ID;
 /// `${CHAIN}`: the chain's short name.
 pub(crate) const CHAIN_VAR: &str = "CHAIN";
 /// Names that always resolve from the chain context.
-pub(crate) const BUILTIN_VARS: [&str; 2] = [CHAIN_ID_VAR, CHAIN_VAR];
+const BUILTIN_VARS: [&str; 2] = [CHAIN_ID_VAR, CHAIN_VAR];
+
+/// Whether `name` is a built-in variable: `CHAIN_ID` or `CHAIN`.
+pub(crate) fn is_builtin(name: &str) -> bool {
+    BUILTIN_VARS.contains(&name)
+}
 
 /// A name for a new variable built from `base`: cleaned into a valid
 /// name, `_VAR` appended if that is a built-in, then `_2`, `_3`… past
@@ -150,7 +155,7 @@ pub(crate) const BUILTIN_VARS: [&str; 2] = [CHAIN_ID_VAR, CHAIN_VAR];
 /// variables this way, so neither can pick one [`check_var_name`] refuses.
 pub(crate) fn new_var_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
     let mut base = crate::template::clean_name(base);
-    if BUILTIN_VARS.contains(&base.as_str()) {
+    if is_builtin(&base) {
         base.push_str("_VAR");
     }
     crate::names::unique_with(&base, '_', taken)
@@ -162,7 +167,7 @@ pub fn check_var_name(name: &str) -> anyhow::Result<()> {
     if !crate::template::is_valid_name(name) {
         anyhow::bail!("variable name '{name}' must match [A-Za-z_][A-Za-z0-9_]*");
     }
-    if BUILTIN_VARS.contains(&name) {
+    if is_builtin(name) {
         anyhow::bail!("'{name}' is built in (the chain being run); pick another name");
     }
     Ok(())

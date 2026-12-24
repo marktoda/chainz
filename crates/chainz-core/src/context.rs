@@ -96,9 +96,6 @@ struct ChainFacts {
     /// The chain ID `@label`s resolve on: the configured chain's, also for
     /// a fork (see [`ChainRef::label_chain`]).
     labels_on: u64,
-    /// For a configured fork ([`Chain::parent`]) with its own ID: the
-    /// parent's ID, where `@label`s not found on `labels_on` resolve.
-    labels_fallback: Option<u64>,
     /// A configured fork running with its parent's ID: its signatures
     /// replay on the parent, as a live fork's do.
     replays_on: Option<String>,
@@ -116,14 +113,13 @@ impl ChainFacts {
 
     fn of<'c>(config: &'c Config, target: &ChainRef) -> Result<(Self, &'c Chain)> {
         let (configured, chain) = target.configured(config)?;
-        let parent = config.parent_of(configured);
         let facts = ChainFacts {
             name: target.name().to_string(),
             configured: configured.to_string(),
             chain_id: target.chain_id(chain),
             labels_on: chain.id,
-            labels_fallback: parent.map(|(_, p)| p.id).filter(|&id| id != chain.id),
-            replays_on: parent
+            replays_on: config
+                .parent_of(configured)
                 .filter(|_| config.shares_parent_id(configured))
                 .map(|(name, _)| name.to_string()),
             fork: match target {
@@ -593,10 +589,6 @@ impl<'s> Scope<'s> {
         self.facts().labels_on
     }
 
-    fn labels_fallback(self) -> Option<u64> {
-        self.facts().labels_fallback
-    }
-
     fn signer(self) -> Option<&'s SignerContext> {
         match self {
             Scope::Own(ctx) => ctx.signer.as_ref(),
@@ -813,16 +805,7 @@ impl<'a> Expander<'a> {
 
     fn label_value(&self, scope: Scope<'_>, name: &str) -> Result<ExpandedArg> {
         let (chain, chain_id) = (scope.chain(), scope.labels_on());
-        let resolved = match (
-            self.labels().resolve(name, chain_id),
-            scope.labels_fallback(),
-        ) {
-            (Err(LabelError::NotOnChain { .. }), Some(parent)) => {
-                self.labels().resolve(name, parent)
-            }
-            (resolved, _) => resolved,
-        };
-        match resolved {
+        match self.labels().resolve(name, chain_id) {
             Ok(label) => Ok(ExpandedArg::public(label.address.to_string())),
             Err(LabelError::NotOnChain { name, .. }) => {
                 bail!("@{name} has no address on chain '{chain}' ({chain_id})")

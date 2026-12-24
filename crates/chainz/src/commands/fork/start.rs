@@ -95,11 +95,11 @@ fn plan_funding(
     Ok(Some(FundPlan {
         signer,
         address,
-        native_symbol: chainz_core::chains::native_symbol(chain.id),
+        native_symbol: chainz_core::chains::native_symbol(config.network_id(chain)),
         tokens: fund::plan_tokens(
             config,
             chain_name,
-            chain.id,
+            chain,
             args.fund.as_deref().unwrap_or(""),
         )?,
     }))
@@ -122,7 +122,7 @@ pub fn start(args: ForkArgs) -> Result<i32> {
     let config = chainz.config();
     let (parent, chain) = resolve::configured(config, query, Policy::Prefix)?;
     let parent = parent.to_string();
-    forks::check_forkable(&parent, chain.id)?;
+    forks::check_forkable(&parent, config.network_id(chain))?;
 
     process::reap(&runtime)?;
     let name = args

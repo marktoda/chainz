@@ -103,7 +103,7 @@ async fn read_round(shared: &Arc<Shared>, plan: &Plan, only: Option<&HashSet<Str
 pub(super) async fn read_update(
     shared: Arc<Shared>,
     chain: ChainPlan,
-    holders: Arc<Vec<(String, Address)>>,
+    holders: Arc<Vec<Address>>,
 ) -> Update {
     // Two requests at worst: the multicall, then its fallback.
     let deadline = shared.tuning.request_timeout * 2;
@@ -126,7 +126,7 @@ async fn read(
     shared: &Shared,
     chain: &ChainPlan,
     target: &Target,
-    holders: &[(String, Address)],
+    holders: &[Address],
 ) -> Result<Sheet, RpcError> {
     if !shared.multicall.absent(chain.info.id, target) {
         match multicall(shared, chain, target, holders).await {
@@ -136,9 +136,7 @@ async fn read(
             Ok(None) => shared.multicall.mark_absent(chain.info.id, target),
             // An endpoint that is unreachable or rate limiting will not
             // answer the batch either; do not hit it twice.
-            Err(e @ (RpcError::Timeout | RpcError::Connect | RpcError::RateLimited { .. })) => {
-                return Err(e);
-            }
+            Err(e) if e.is_transient() || e.is_rate_limited() => return Err(e),
             // A rejected or malformed call falls back for this round only.
             Err(_) => {}
         }
@@ -153,10 +151,10 @@ async fn multicall(
     shared: &Shared,
     chain: &ChainPlan,
     target: &Target,
-    holders: &[(String, Address)],
+    holders: &[Address],
 ) -> Result<Option<Vec<Option<u128>>>, RpcError> {
     let mut calls = Vec::with_capacity(holders.len() * (1 + chain.info.tokens.len()));
-    for (_, holder) in holders {
+    for holder in holders {
         let holder = holder.as_bytes();
         calls.push((
             abi::MULTICALL3,
@@ -186,10 +184,10 @@ async fn batch(
     shared: &Shared,
     chain: &ChainPlan,
     target: &Target,
-    holders: &[(String, Address)],
+    holders: &[Address],
 ) -> Result<Vec<Option<u128>>, RpcError> {
     let mut calls: Vec<(&str, Value)> = Vec::new();
-    for (_, holder) in holders {
+    for holder in holders {
         calls.push(("eth_getBalance", json!([holder.to_lower_hex(), "latest"])));
         for token in &chain.info.tokens {
             let call = json!({
@@ -224,20 +222,15 @@ async fn batch(
 
 /// Lay a flat list of values (per holder: native, then each token) out as
 /// a sheet.
-fn sheet(
-    via: Via,
-    chain: &ChainPlan,
-    holders: &[(String, Address)],
-    values: Vec<Option<u128>>,
-) -> Sheet {
+fn sheet(via: Via, chain: &ChainPlan, holders: &[Address], values: Vec<Option<u128>>) -> Sheet {
     let stride = 1 + chain.info.tokens.len();
     Sheet {
         via,
         holders: holders
             .iter()
             .zip(values.chunks(stride))
-            .map(|((signer, _), row)| Holding {
-                signer: signer.clone(),
+            .map(|(holder, row)| Holding {
+                holder: *holder,
                 native: row[0],
                 tokens: row[1..].to_vec(),
             })

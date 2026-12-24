@@ -4,7 +4,7 @@ use crate::net;
 use crate::probe::{self, probe_urls};
 use crate::prompt::Ask;
 use crate::ui;
-use anyhow::Result;
+use anyhow::{Result, bail};
 use chainz_core::Chainz;
 use chainz_core::model::Endpoint;
 use chainz_core::tx::ChainEdit;
@@ -22,6 +22,11 @@ pub fn run(
     ask: &mut dyn Ask,
 ) -> Result<()> {
     let c = chainz.config().chains[chain].clone();
+    if c.is_fork() {
+        bail!(
+            "'{chain}' is a fork, and chainlist lists no endpoint of it; add one with `chainz update {chain} --add-rpc URL`"
+        );
+    }
     println!("{}", ui::section(&format!("discover {chain}")));
     let registry = net::chainlist(refresh)?;
     let entry = registry.find(c.id)?;

@@ -14,8 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use chainz_core::labels::LabelIndex;
 use chainz_core::model::{Chain, Config, Endpoint};
-use chainz_core::{Chainz, LoadMode, StorePaths, StoreStamp, resolve};
-use chainz_os::FileStamp;
+use chainz_core::{Chainz, LoadMode, StorePaths, resolve};
 use chainz_rpc::capabilities::Needs;
 use chainz_rpc::control::ChainStatus;
 use chainz_rpc::health::FAILOVER_LAG;
@@ -300,27 +299,6 @@ impl ChainState {
     }
 }
 
-/// The files a snapshot was built from, as they were just before they were
-/// read: the watcher reloads when the config files change, and re-reads
-/// capability tags when the health store does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Stamps {
-    /// The config's files (`config.toml`, `secrets.toml`).
-    pub store: StoreStamp,
-    /// `health.json` (capability tags).
-    pub health: Option<FileStamp>,
-}
-
-impl Stamps {
-    /// The files as they are now.
-    pub fn take(paths: &StorePaths, state_dir: Option<&Path>) -> Stamps {
-        Stamps {
-            store: paths.stamp(),
-            health: state_dir.and_then(|dir| FileStamp::of(&HealthStore::path(dir))),
-        }
-    }
-}
-
 /// Everything the router needs, built from one read of the config.
 pub struct Snapshot {
     /// Served chains, in config order.
@@ -336,9 +314,6 @@ pub struct Snapshot {
     /// (websockets excluded: those are expected), and an unreadable health
     /// store (warnings).
     pub notices: Vec<Notice>,
-    /// The files as they were just before they were read; the health
-    /// stamp moves on when capability tags are re-read.
-    stamps: Mutex<Stamps>,
 }
 
 impl std::fmt::Debug for Snapshot {
@@ -347,7 +322,6 @@ impl std::fmt::Debug for Snapshot {
             .field("chains", &self.chains)
             .field("labels", &self.labels)
             .field("notices", &self.notices)
-            .field("stamps", &self.stamps())
             .finish_non_exhaustive()
     }
 }
@@ -360,9 +334,6 @@ impl Snapshot {
         state_dir: Option<&Path>,
         previous: Option<&Snapshot>,
     ) -> Result<Snapshot> {
-        // Stamped before the read, so the watcher sees a change made
-        // while it runs.
-        let stamps = Stamps::take(paths, state_dir);
         let chainz = Chainz::open_at(paths.clone(), LoadMode::Strict)?;
         let config = chainz.config();
         let mut notices: Vec<Notice> = chainz
@@ -454,7 +425,6 @@ impl Snapshot {
             labels: LabelIndex::new(config),
             config: config.clone(),
             notices,
-            stamps: Mutex::new(stamps),
         })
     }
 
@@ -465,18 +435,8 @@ impl Snapshot {
         self.chains.get(*self.index.get(name)?)
     }
 
-    /// The files this snapshot reflects, as they were just before they were
-    /// read.
-    pub fn stamps(&self) -> Stamps {
-        *self.stamps.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Re-read capability tags from the health store. The health stamp is
-    /// taken first, so a read that fails is not retried until the file
-    /// changes again.
+    /// Re-read capability tags from the health store.
     pub fn refresh_capabilities(&self, state_dir: &Path) -> std::io::Result<()> {
-        let stamp = FileStamp::of(&HealthStore::path(state_dir));
-        self.stamps.lock().unwrap_or_else(|e| e.into_inner()).health = stamp;
         let health = HealthStore::load(state_dir)?;
         for chain in &self.chains {
             for endpoint in chain.endpoints.values().flatten() {

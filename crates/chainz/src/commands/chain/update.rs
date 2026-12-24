@@ -125,11 +125,58 @@ fn print_report(report: &EditReport) {
 
 // ----------------------------------------------------------------- menu
 
-/// The menu's entries, in order.
-const MENU: [&str; 6] = ["RPC", "Signer", "Explorer", "Name", "Aliases", "Done"];
+/// The menu's entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Rpc,
+    Signer,
+    Explorer,
+    Name,
+    Aliases,
+    Done,
+}
 
-/// The index of `Done` in [`MENU`].
-const DONE: usize = MENU.len() - 1;
+impl Field {
+    const ALL: [Field; 6] = [
+        Field::Rpc,
+        Field::Signer,
+        Field::Explorer,
+        Field::Name,
+        Field::Aliases,
+        Field::Done,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Field::Rpc => "RPC",
+            Field::Signer => "Signer",
+            Field::Explorer => "Explorer",
+            Field::Name => "Name",
+            Field::Aliases => "Aliases",
+            Field::Done => "Done",
+        }
+    }
+
+    /// Whether `edit` changes this field, and what "discard N pending
+    /// changes (…)?" then calls it.
+    fn pending(self, edit: &ChainEdit) -> Option<&'static str> {
+        let (word, pending) = match self {
+            Field::Rpc => ("RPC", edit.rpc.is_some()),
+            Field::Signer => ("signer", edit.signer.is_some()),
+            Field::Explorer => (
+                "explorer",
+                edit.explorer.is_some() || edit.api_key.is_some(),
+            ),
+            Field::Name => ("name", edit.name.is_some()),
+            Field::Aliases => (
+                "aliases",
+                !edit.add_aliases.is_empty() || !edit.remove_aliases.is_empty(),
+            ),
+            Field::Done => return None,
+        };
+        pending.then_some(word)
+    }
+}
 
 /// The menu over chain `name`: each pick edits one field of the
 /// patch, and `Done` returns it (nothing is written until then).
@@ -150,20 +197,22 @@ pub(super) fn menu(
     let mut cursor = 0;
     loop {
         let shown = Shown::of(config, vars, name, &edit);
-        let items: Vec<String> = MENU
+        let items: Vec<String> = Field::ALL
             .iter()
-            .zip([
-                shown.rpc.clone(),
-                shown.signer.clone(),
-                shown.explorer.clone(),
-                shown.name.clone(),
-                shown.aliases.clone(),
-            ])
-            .map(|(entry, now)| format!("{entry:<9} {now}"))
-            .chain(std::iter::once(MENU[DONE].to_string()))
+            .map(|field| {
+                let value = match field {
+                    Field::Rpc => &shown.rpc,
+                    Field::Signer => &shown.signer,
+                    Field::Explorer => &shown.explorer,
+                    Field::Name => &shown.name,
+                    Field::Aliases => &shown.aliases,
+                    Field::Done => return field.label().to_string(),
+                };
+                format!("{:<9} {value}", field.label())
+            })
             .collect();
         let Some(pick) = ask.choose(&format!("Change {name}"), &items, cursor, Esc::Exit)? else {
-            let pending = pending_fields(&edit);
+            let pending: Vec<&str> = Field::ALL.iter().filter_map(|f| f.pending(&edit)).collect();
             if pending.is_empty()
                 || ask.confirm(
                     &format!(
@@ -178,12 +227,10 @@ pub(super) fn menu(
             }
             continue;
         };
-        if pick == DONE {
-            return Ok(edit);
-        }
         let before = edit.clone();
-        match pick {
-            0 => {
+        match Field::ALL[pick] {
+            Field::Done => return Ok(edit),
+            Field::Rpc => {
                 let options: Vec<String> = chain
                     .rpcs
                     .iter()
@@ -216,7 +263,7 @@ pub(super) fn menu(
                     UrlPick::Url(url) => Some(url),
                 };
             }
-            1 => {
+            Field::Signer => {
                 let mut options: Vec<String> = config
                     .signers
                     .iter()
@@ -238,7 +285,7 @@ pub(super) fn menu(
                 let signer = config.signers.get_index(pick).map(|(n, _)| n.clone());
                 edit.signer = (signer != chain.signer).then_some(signer);
             }
-            2 => {
+            Field::Explorer => {
                 let names: Vec<String> = config
                     .explorer_choices()
                     .into_iter()
@@ -265,12 +312,12 @@ pub(super) fn menu(
                 edit.explorer =
                     (explorer != chain.explorer || edit.api_key.is_some()).then_some(explorer);
             }
-            3 => {
+            Field::Name => {
                 let new = ask.text("Chain name", Some(&shown.name))?;
                 let new = new.trim();
                 edit.name = (!new.is_empty() && new != name).then(|| new.to_string());
             }
-            _ => {
+            Field::Aliases => {
                 let current = shown.aliases_list(chain);
                 let answer = ask.text("Aliases (comma-separated)", Some(&current.join(", ")))?;
                 let wanted: Vec<String> = answer
@@ -282,28 +329,11 @@ pub(super) fn menu(
                 edit.want_aliases(chain, &wanted);
             }
         }
-        cursor = if edit == before { pick } else { DONE };
+        cursor = match edit == before {
+            true => pick,
+            false => Field::ALL.len() - 1,
+        };
     }
-}
-
-/// The menu fields `edit` changes, for "discard N pending changes (…)?".
-fn pending_fields(edit: &ChainEdit) -> Vec<&'static str> {
-    [
-        ("RPC", edit.rpc.is_some()),
-        ("signer", edit.signer.is_some()),
-        (
-            "explorer",
-            edit.explorer.is_some() || edit.api_key.is_some(),
-        ),
-        ("name", edit.name.is_some()),
-        (
-            "aliases",
-            !edit.add_aliases.is_empty() || !edit.remove_aliases.is_empty(),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(field, pending)| pending.then_some(field))
-    .collect()
 }
 
 /// What the menu shows for each field: the chain's value, or the pending

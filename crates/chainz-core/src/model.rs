@@ -14,7 +14,7 @@ use std::fmt;
 /// The only config version this build reads and writes.
 pub(crate) const CONFIG_VERSION: u32 = 2;
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct Config {
     /// Must be `CONFIG_VERSION` (2).
     #[serde(default)]
@@ -40,7 +40,7 @@ pub struct Config {
 
 /// The `[ui]` table: presentation choices. None changes what a command
 /// does, or anything a pipe or a script reads.
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ui {
     /// `exec` prints one line naming the chain, endpoint and wallet
@@ -50,7 +50,7 @@ pub struct Ui {
 }
 
 /// One chain, keyed by its short name in [`Config::chains`].
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Chain {
     pub id: u64,
@@ -161,13 +161,12 @@ impl Endpoint {
     /// (with templates blanked) an `http(s)://` or `ws(s)://` URL with a
     /// host. Never echoes the URL.
     pub fn check_url(url: &str) -> anyhow::Result<()> {
-        Self::check_url_text(url)?;
-        let parsed = url::Url::parse(&crate::template::blanked(url))
-            .map_err(|e| anyhow::anyhow!("the endpoint URL is not a valid URL ({e})"))?;
-        if !matches!(parsed.scheme(), "http" | "https" | "ws" | "wss") || parsed.host().is_none() {
-            anyhow::bail!("the endpoint URL must be an http(s):// or ws(s):// URL with a host");
-        }
-        Ok(())
+        check_new_url(
+            url,
+            "the endpoint URL",
+            &["http", "https", "ws", "wss"],
+            "an http(s):// or ws(s)://",
+        )
     }
 }
 
@@ -222,7 +221,7 @@ impl fmt::Debug for Endpoint {
 }
 
 /// A block explorer API, shared by every chain that names it.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Explorer {
     /// API URL; `${CHAIN_ID}` lets one definition serve many chains.
@@ -236,6 +235,15 @@ pub struct Explorer {
 }
 
 impl Explorer {
+    /// An explorer with this API URL and nothing else.
+    pub(crate) fn new(api: impl Into<String>) -> Self {
+        Self {
+            api: api.into(),
+            key: None,
+            url: None,
+        }
+    }
+
     /// Etherscan-family explorers are left to forge's built-in Etherscan v2
     /// handling: exec exports only `ETHERSCAN_API_KEY` for them.
     pub(crate) fn is_etherscan(&self) -> bool {
@@ -249,14 +257,10 @@ impl Explorer {
     /// The built-in `[explorers.etherscan]`: Etherscan's v2 multichain API
     /// with the key in `${ETHERSCAN_API_KEY}`, the variable forge reads.
     pub fn etherscan() -> Self {
-        let mut explorer = Self {
-            api: format!(
-                "https://api.etherscan.io/v2/api?chainid={}",
-                crate::template::reference(crate::secrets::CHAIN_ID_VAR)
-            ),
-            key: None,
-            url: None,
-        };
+        let mut explorer = Self::new(format!(
+            "https://api.etherscan.io/v2/api?chainid={}",
+            crate::template::reference(crate::secrets::CHAIN_ID_VAR)
+        ));
         explorer.key = Some(crate::template::reference(
             &explorer.key_var(Self::ETHERSCAN),
         ));
@@ -275,20 +279,32 @@ impl Explorer {
         }
     }
 
-    /// Whether Etherscan's v2 API covers `chain_id` ([`crate::chains`]).
-    /// The one rule for attaching the built-in explorer by default: `add`
-    /// and `init` attach it only where it is covered, and `update
-    /// --explorer etherscan` elsewhere warns ([`Explorer::etherscan_gap`]).
-    pub(crate) fn etherscan_covers(chain_id: u64) -> bool {
-        crate::chains::known(chain_id).is_some_and(|c| c.etherscan)
+    /// Why Etherscan's v2 API does not serve `chain_id`
+    /// ([`crate::chains`]), if it does not: `etherscan doesn't cover chain
+    /// ID 31337`.
+    pub(crate) fn etherscan_gap(chain_id: u64) -> Option<String> {
+        let covered = crate::chains::known(chain_id).is_some_and(|c| c.etherscan);
+        (!covered).then(|| format!("{} doesn't cover chain ID {chain_id}", Self::ETHERSCAN))
     }
 
-    /// Why the built-in explorer does not fit `chain_id`, if it does not:
-    /// `etherscan doesn't cover chain ID 31337`.
-    pub(crate) fn etherscan_gap(chain_id: u64) -> Option<String> {
-        (!Self::etherscan_covers(chain_id))
-            .then(|| format!("{} doesn't cover chain ID {chain_id}", Self::ETHERSCAN))
+    /// Whether the built-in explorer is `chain`'s by default: the one rule
+    /// for `add` and `init`, which attach it only where it is.
+    pub(crate) fn builtin_fit(chain: &Chain) -> BuiltinFit {
+        match Self::etherscan_gap(chain.id) {
+            _ if chain.is_fork() => BuiltinFit::Fork,
+            Some(gap) => BuiltinFit::Gap(gap),
+            None => BuiltinFit::Covered,
+        }
     }
+}
+
+/// How the built-in explorer fits a chain ([`Explorer::builtin_fit`]).
+pub(crate) enum BuiltinFit {
+    Covered,
+    /// Etherscan doesn't cover the chain: why ([`Explorer::etherscan_gap`]).
+    Gap(String),
+    /// It shows the parent's contracts, not the fork's.
+    Fork,
 }
 
 impl Explorer {
@@ -298,6 +314,47 @@ impl Explorer {
     pub(crate) fn check_api_text(api: &str) -> anyhow::Result<()> {
         check_stored_url(api, "the api URL")
     }
+
+    /// Why `url` cannot be a new explorer's API URL, if it cannot: it must
+    /// be an `http(s)://` URL with a host (`${NAME}` templates allowed).
+    /// Never echoes the URL.
+    pub fn check_api(url: &str) -> anyhow::Result<()> {
+        check_new_url(url, "the API URL", &["http", "https"], "an http(s)://")
+    }
+
+    /// Why `url` cannot be an explorer's browser URL, if it cannot: as for
+    /// the API URL, and the only templates are `${CHAIN_ID}` and
+    /// `${CHAIN}`, since links ([`Config::address_url`]) hold no secrets.
+    pub fn check_browser_url(url: &str) -> anyhow::Result<()> {
+        check_new_url(url, "the browser URL", &["http", "https"], "an http(s)://")?;
+        match crate::template::references(url)?
+            .into_iter()
+            .find(|name| !crate::secrets::is_builtin(name))
+        {
+            Some(name) => anyhow::bail!(
+                "the browser URL can't hold ${{{name}}}: links fill in only ${{CHAIN_ID}} and ${{CHAIN}}"
+            ),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The rule for a URL about to be stored (`what`): [`check_stored_url`],
+/// and with templates blanked an absolute URL with a host and one of
+/// `schemes` (worded `scheme_words`).
+fn check_new_url(
+    url: &str,
+    what: &str,
+    schemes: &[&str],
+    scheme_words: &str,
+) -> anyhow::Result<()> {
+    check_stored_url(url, what)?;
+    let parsed = url::Url::parse(&crate::template::blanked(url))
+        .map_err(|e| anyhow::anyhow!("{what} is not a valid URL ({e})"))?;
+    if !schemes.contains(&parsed.scheme()) || parsed.host().is_none() {
+        anyhow::bail!("{what} must be {scheme_words} URL with a host");
+    }
+    Ok(())
 }
 
 /// The one rule for every URL stored in the config (endpoint and explorer):
@@ -316,7 +373,7 @@ impl fmt::Debug for Explorer {
         f.debug_struct("Explorer")
             .field("api", &redact::url(&self.api))
             .field("key", &self.key.as_ref().map(|_| redact::REDACTED))
-            .field("url", &self.url)
+            .field("url", &self.url.as_deref().map(redact::url))
             .finish()
     }
 }
@@ -640,6 +697,18 @@ impl Config {
             .map(|(name, chain)| (name.as_str(), chain))
     }
 
+    /// The chain ID of the network `chain` is, or forks: its parent's when
+    /// it has one (even under its own ID), else its own. What is known by
+    /// ID about a network (its tokens, its native token, whether anvil can
+    /// fork it) holds for its forks too.
+    pub fn network_id(&self, chain: &Chain) -> u64 {
+        chain
+            .parent
+            .as_deref()
+            .and_then(|parent| self.chains.get(parent))
+            .map_or(chain.id, |parent| parent.id)
+    }
+
     /// Whether chain `name` is a fork running with its parent's chain ID:
     /// its signatures replay on the parent, an ID never names it, and a
     /// label scoped to it would apply on the parent too.
@@ -686,9 +755,9 @@ impl Config {
         Some(format!("{}/address/{address}", base.trim_end_matches('/')))
     }
 
-    /// Why chain `name` with ID `id` (and signer `signer`) cannot be
-    /// added, if it cannot: an invalid or taken name, a configured ID, or
-    /// a missing signer.
+    /// Why chain `name` with ID `id` (a fork of `parent`, signing with
+    /// `signer`) cannot be added, if it cannot: an invalid or taken name, a
+    /// parent it can't have, a configured ID, or a missing signer.
     pub fn check_new_chain(
         &self,
         name: &str,
@@ -713,21 +782,17 @@ impl Config {
     /// Why chain `name` (a fork of `parent`, if given) cannot have ID
     /// `id`, if it cannot: another chain already has that ID, and it is not
     /// `parent`. Only a fork may share its parent's ID.
-    pub(crate) fn check_chain_id(
-        &self,
-        name: &str,
-        id: u64,
-        parent: Option<&str>,
-    ) -> anyhow::Result<()> {
-        if let Some((existing, _)) = self.chain_by_id(id)
-            && existing != name
-            && Some(existing) != parent
-        {
-            anyhow::bail!(
-                "chain ID {id} is already configured as '{existing}'; a fork of it may share the ID: pass --parent {existing}"
-            );
+    pub fn check_chain_id(&self, name: &str, id: u64, parent: Option<&str>) -> anyhow::Result<()> {
+        match self.chain_by_id(id) {
+            Some((existing, _)) if existing == name || Some(existing) == parent => Ok(()),
+            Some((existing, chain)) if chain.is_fork() => {
+                anyhow::bail!("chain ID {id} is already configured as '{existing}'")
+            }
+            Some((existing, _)) => anyhow::bail!(
+                "chain ID {id} is already configured as '{existing}'; only a fork of it may share the ID (--parent {existing})"
+            ),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     /// Why chain `name` cannot be a fork of `parent`, if it cannot: the
@@ -803,7 +868,33 @@ pub(crate) fn not_found(kind: &str, name: &str) -> anyhow::Error {
     anyhow::anyhow!("{kind} '{name}' not found")
 }
 
+/// Whether `aliases` hold `alias`, ignoring ASCII case.
+pub(crate) fn has_alias(aliases: &[String], alias: &str) -> bool {
+    aliases.iter().any(|a| a.eq_ignore_ascii_case(alias))
+}
+
 impl Chain {
+    /// A chain with an ID and nothing else yet.
+    pub fn new(id: u64) -> Self {
+        Self {
+            id,
+            aliases: Vec::new(),
+            parent: None,
+            signer: None,
+            explorer: None,
+            rpc: String::new(),
+            failover: Vec::new(),
+            rpcs: IndexMap::new(),
+        }
+    }
+
+    /// Whether it is a fork of another chain ([`Chain::parent`]). The
+    /// public network's own things (Etherscan, chainlist's RPCs and its
+    /// name there) are never a fork's, not even one sharing its ID.
+    pub fn is_fork(&self) -> bool {
+        self.parent.is_some()
+    }
+
     /// Endpoint `name` of this chain (named `chain`), or the error that
     /// lists the endpoints it has.
     pub fn endpoint(&self, chain: &str, name: &str) -> anyhow::Result<&Endpoint> {
@@ -825,29 +916,38 @@ impl Chain {
     }
 
     /// What changed from `old` to `new` (one chain, before and after a
-    /// write), one line per change, in a fixed order: chain ID, aliases,
-    /// endpoints, active endpoint, failover, signer, explorer. Empty when
-    /// nothing did. The one way writes describe a chain change
-    /// (`update`, `edit CHAIN`). Never shows a URL or header value.
+    /// write), one line per change. Empty when nothing did. The one way
+    /// writes describe a chain change (`update`, `edit CHAIN`). Never shows
+    /// a URL or header value.
     pub fn changes(old: &Chain, new: &Chain) -> Vec<String> {
+        // Spelled out so that a new field has to be reported here.
+        let Chain {
+            id,
+            aliases,
+            parent,
+            signer,
+            explorer,
+            rpc,
+            failover,
+            rpcs,
+        } = new;
         let mut out = Vec::new();
-        if old.id != new.id {
+        if old.id != *id {
             out.push(format!(
-                "chain ID: {} → {} (its endpoints were not re-checked)",
-                old.id, new.id
+                "chain ID: {} → {id} (its endpoints were not re-checked)",
+                old.id
             ));
         }
-        let has = |list: &[String], a: &str| list.iter().any(|x| x.eq_ignore_ascii_case(a));
-        for alias in old.aliases.iter().filter(|a| !has(&new.aliases, a)) {
+        for alias in old.aliases.iter().filter(|a| !has_alias(aliases, a)) {
             out.push(format!("alias removed: {alias}"));
         }
-        for alias in new.aliases.iter().filter(|a| !has(&old.aliases, a)) {
+        for alias in aliases.iter().filter(|a| !old.matches_alias(a)) {
             out.push(format!("alias added: {alias}"));
         }
-        for name in old.rpcs.keys().filter(|n| !new.rpcs.contains_key(*n)) {
+        for name in old.rpcs.keys().filter(|n| !rpcs.contains_key(*n)) {
             out.push(format!("removed endpoint '{name}'"));
         }
-        for (name, endpoint) in &new.rpcs {
+        for (name, endpoint) in rpcs {
             let Some(before) = old.rpcs.get(name) else {
                 out.push(format!("added endpoint '{name}'"));
                 continue;
@@ -866,42 +966,21 @@ impl Chain {
                 }
             }
         }
-        if old.rpc != new.rpc {
-            out.push(format!("active endpoint: {} → {}", old.rpc, new.rpc));
-        }
+        let mut moved = |what: &str, old: String, new: String| {
+            if old != new {
+                out.push(format!("{what}: {old} → {new}"));
+            }
+        };
         let list = |l: &[String]| match l.is_empty() {
             true => "none".to_string(),
             false => l.join(", "),
         };
-        if old.failover != new.failover {
-            out.push(format!(
-                "failover: {} → {}",
-                list(&old.failover),
-                list(&new.failover)
-            ));
-        }
         let or_none = |v: &Option<String>| v.clone().unwrap_or_else(|| "none".to_string());
-        if old.signer != new.signer {
-            out.push(format!(
-                "signer: {} → {}",
-                or_none(&old.signer),
-                or_none(&new.signer)
-            ));
-        }
-        if old.explorer != new.explorer {
-            out.push(format!(
-                "explorer: {} → {}",
-                or_none(&old.explorer),
-                or_none(&new.explorer)
-            ));
-        }
-        if old.parent != new.parent {
-            out.push(format!(
-                "parent: {} → {}",
-                or_none(&old.parent),
-                or_none(&new.parent)
-            ));
-        }
+        moved("active endpoint", old.rpc.clone(), rpc.clone());
+        moved("failover", list(&old.failover), list(failover));
+        moved("signer", or_none(&old.signer), or_none(signer));
+        moved("explorer", or_none(&old.explorer), or_none(explorer));
+        moved("parent", or_none(&old.parent), or_none(parent));
         out
     }
 
@@ -913,7 +992,7 @@ impl Chain {
     /// Whether `query` equals one of this chain's aliases, ignoring ASCII
     /// case. The chain's own name (its key) is not checked.
     pub(crate) fn matches_alias(&self, query: &str) -> bool {
-        self.aliases.iter().any(|a| a.eq_ignore_ascii_case(query))
+        has_alias(&self.aliases, query)
     }
 
     /// Why endpoint `endpoint` cannot be in the failover list of this chain
@@ -1014,33 +1093,6 @@ pub enum RpcChoice {
     New(String, Endpoint),
 }
 
-impl fmt::Debug for Config {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Config")
-            .field("version", &self.version)
-            .field("default", &self.default)
-            .field("explorers", &self.explorers)
-            .field("chains", &self.chains)
-            .field("signers", &self.signers)
-            .field("addresses", &self.addresses.keys().collect::<Vec<_>>())
-            .finish()
-    }
-}
-
-impl fmt::Debug for Chain {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Chain")
-            .field("id", &self.id)
-            .field("aliases", &self.aliases)
-            .field("signer", &self.signer)
-            .field("explorer", &self.explorer)
-            .field("rpc", &self.rpc)
-            .field("failover", &self.failover)
-            .field("rpcs", &self.rpcs)
-            .finish()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1078,7 +1130,7 @@ mod tests {
 
         let twins = config_of(&[("eth", 1, None), ("vnet", 1, None)]);
         let err = crate::validate::validate(&twins, None).unwrap_err();
-        assert!(err.to_string().contains("pass --parent eth"), "{err}");
+        assert!(err.to_string().contains("--parent eth"), "{err}");
         // A fork may not take another chain's ID.
         let other = config_of(&[
             ("eth", 1, None),
@@ -1152,11 +1204,10 @@ rpcs.a = \"https://a.example\"
     #[test]
     fn etherscan_covers_its_listed_chains_only() {
         for id in [1, 10, 8453, 42161, 11155111] {
-            assert!(Explorer::etherscan_covers(id), "{id}");
-            assert_eq!(Explorer::etherscan_gap(id), None);
+            assert_eq!(Explorer::etherscan_gap(id), None, "{id}");
         }
         for id in [31337, 999_999, 7777777, 57073] {
-            assert!(!Explorer::etherscan_covers(id), "{id}");
+            assert!(Explorer::etherscan_gap(id).is_some(), "{id}");
         }
         assert_eq!(
             Explorer::etherscan_gap(31337).as_deref(),
@@ -1265,9 +1316,9 @@ address = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf"
     }
 
     #[test]
-    fn chain_changes_cover_every_field() {
+    fn chain_changes_name_each_field() {
         let config = Config::parse(
-            "version = 2\n[chains.a]\nid = 1\naliases = [\"x\"]\nrpc = \"p\"\nfailover = [\"q\"]\n[chains.a.rpcs]\np = \"https://p.example\"\nq = { url = \"https://q.example\", headers = { h = \"1\" } }\n\n[chains.b]\nid = 2\naliases = [\"y\"]\nsigner = \"s\"\nexplorer = \"e\"\nrpc = \"q\"\n[chains.b.rpcs]\nq = { url = \"https://q2.example\", headers = { h = \"2\", k = \"3\" } }\nr = \"https://r.example\"\n",
+            "version = 2\n[chains.a]\nid = 1\naliases = [\"x\"]\nrpc = \"p\"\nfailover = [\"q\"]\n[chains.a.rpcs]\np = \"https://p.example\"\nq = { url = \"https://q.example\", headers = { h = \"1\" } }\n\n[chains.b]\nid = 2\naliases = [\"y\"]\nsigner = \"s\"\nexplorer = \"e\"\nparent = \"a\"\nrpc = \"q\"\n[chains.b.rpcs]\nq = { url = \"https://q2.example\", headers = { h = \"2\", k = \"3\" } }\nr = \"https://r.example\"\n",
         )
         .unwrap();
         let changes = Chain::changes(&config.chains["a"], &config.chains["b"]);
@@ -1286,6 +1337,7 @@ address = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf"
                 "failover: q → none",
                 "signer: none → s",
                 "explorer: none → e",
+                "parent: none → a",
             ]
         );
         assert!(Chain::changes(&config.chains["a"], &config.chains["a"]).is_empty());

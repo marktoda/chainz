@@ -248,7 +248,7 @@ fn add_with_parent_shares_the_parents_id() {
     let out = sb.run(&["add", "1", "--name", "vnet", "--url", &url]);
     assert!(!out.status.success());
     assert!(
-        stderr(&out).contains("chain ID 1 is already configured as 'eth'; a fork of it may share the ID: pass --parent eth"),
+        stderr(&out).contains("chain ID 1 is already configured as 'eth'; only a fork of it may share the ID (--parent eth)"),
         "{}",
         stderr(&out)
     );

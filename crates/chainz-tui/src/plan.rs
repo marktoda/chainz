@@ -72,7 +72,8 @@ pub struct ChainInfo {
     pub aliases: Vec<String>,
     /// Name of the active endpoint.
     pub active: String,
-    /// Built-in tokens on this chain, by label name.
+    /// Built-in tokens on this chain (a fork's are its parent's), by
+    /// label name.
     pub tokens: Vec<TokenPlan>,
     /// Symbol of the native currency.
     pub native_symbol: &'static str,
@@ -111,7 +112,10 @@ impl ChainPlan {
             }
             _ => false,
         };
-        self.info.name == other.info.name && self.info.id == other.info.id && same_endpoint
+        self.info.name == other.info.name
+            && self.info.id == other.info.id
+            && self.info.tokens == other.info.tokens
+            && same_endpoint
     }
 }
 
@@ -187,7 +191,7 @@ pub struct SignerPlan {
 }
 
 /// One built-in token on a chain.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenPlan {
     /// Label name (`weth`, `usdc`).
     pub name: String,
@@ -206,6 +210,7 @@ impl Plan {
             .chains
             .iter()
             .map(|(name, chain)| {
+                let network = config.network_id(chain);
                 let endpoints = chain
                     .rpcs
                     .iter()
@@ -216,7 +221,7 @@ impl Plan {
                     .collect();
                 let tokens: Vec<TokenPlan> = builtin_tokens()
                     .iter()
-                    .filter(|t| t.chain_id == chain.id)
+                    .filter(|t| t.chain_id == network)
                     .map(|t| TokenPlan {
                         name: t.name.clone(),
                         symbol: t.symbol.clone(),
@@ -229,7 +234,7 @@ impl Plan {
                     id: chain.id,
                     aliases: chain.aliases.clone(),
                     active: chain.rpc.clone(),
-                    native_symbol: native_symbol(chain.id),
+                    native_symbol: native_symbol(network),
                     tokens,
                 };
                 ChainPlan::new(info, endpoints)
@@ -263,12 +268,9 @@ impl Plan {
         self.chains.iter().find(|c| c.info.name == name)
     }
 
-    /// Signers that have a cached address.
-    pub fn holders(&self) -> Vec<(String, Address)> {
-        self.signers
-            .iter()
-            .filter_map(|s| Some((s.name.clone(), s.address?)))
-            .collect()
+    /// The signers' cached addresses.
+    pub fn holders(&self) -> Vec<Address> {
+        self.signers.iter().filter_map(|s| s.address).collect()
     }
 
     /// Token label names across every chain: the Balances tab's columns,

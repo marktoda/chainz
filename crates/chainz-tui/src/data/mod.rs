@@ -26,7 +26,6 @@ use std::time::{Duration, Instant};
 use chainz_core::names;
 use chainz_core::route::{GatewayTarget, Route};
 use chainz_core::runtime::Runtime;
-use chainz_core::{StorePaths, StoreStamp};
 use chainz_rpc::health;
 use chainz_rpc::{
     Depth, EndpointProbe, ErrorClass, HealthStore, RpcClient, Target, probe_endpoint,
@@ -70,7 +69,7 @@ pub struct Tuning {
     pub probe_every: Duration,
     pub balance_every: Duration,
     pub traffic_every: Duration,
-    /// How often to look for a gateway and a changed config.
+    /// How often to look for a gateway.
     pub watch_every: Duration,
     /// Gap between the first requests to chains that share a provider, so
     /// start-up is not a burst against one API key.
@@ -171,15 +170,12 @@ pub struct Shared {
     health: HealthSink,
     gateway: GatewayWatch,
     multicall: MulticallCache,
-    /// Chain name → what its head poller learned, so a restarted poller
-    /// keeps it.
-    clocks: Mutex<HashMap<String, heads::Learned>>,
+    /// Chain (name and ID) → what its head poller learned, so a restarted
+    /// poller keeps it.
+    clocks: Mutex<HashMap<(String, u64), heads::Learned>>,
     /// No key for a while: head pollers slow to the ceiling and probe
     /// rounds are skipped.
     idle: AtomicBool,
-    /// `config.toml` or `secrets.toml` changed on disk since the event
-    /// loop last looked ([`Engine::watch_config`]).
-    config_changed: AtomicBool,
 }
 
 impl std::fmt::Debug for Shared {
@@ -209,13 +205,7 @@ impl Shared {
             multicall: MulticallCache::default(),
             clocks: Mutex::new(HashMap::new()),
             idle: AtomicBool::new(false),
-            config_changed: AtomicBool::new(false),
         })
-    }
-
-    /// Whether the config files changed since the last call.
-    pub fn take_config_changed(&self) -> bool {
-        self.config_changed.swap(false, Ordering::Relaxed)
     }
 
     /// Tell the workers whether anyone is watching. Takes effect at each
@@ -376,13 +366,6 @@ impl Engine {
         };
         engine.start_pollers(plan, Some(&started));
         engine
-    }
-
-    /// Also tell the event loop when the config under `paths` changes
-    /// from `since`.
-    pub fn watch_config(&mut self, paths: StorePaths, since: StoreStamp) {
-        let task = watch::config_loop(self.shared.clone(), paths, since);
-        self.tasks.push(self.handle.spawn(task));
     }
 
     /// Move the workers to a new plan (a config change, `s`). Only what

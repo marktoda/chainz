@@ -243,7 +243,7 @@ impl ChainView {
             explorer: chain.explorer.clone(),
             parent: chain.parent.clone(),
             default: config.default.as_deref() == Some(name),
-            labels: chain_labels(config, labels, name, chain),
+            labels: chain_labels(labels, chain.id),
             endpoints: chain
                 .rpcs
                 .iter()
@@ -254,22 +254,14 @@ impl ChainView {
     }
 }
 
-/// Your labels that resolve on chain `name` (signers aside): its own,
-/// then, for a fork with its own ID, its parent's that it doesn't hide.
-fn chain_labels(config: &Config, labels: &LabelIndex, name: &str, chain: &Chain) -> Vec<String> {
-    let parent = config
-        .parent_of(name)
-        .map(|(_, p)| p.id)
-        .filter(|&id| id != chain.id);
-    let mut out: Vec<String> = Vec::new();
-    for id in std::iter::once(chain.id).chain(parent) {
-        for label in labels.labels_on(id) {
-            if !matches!(label.source, LabelSource::Signer) && !out.contains(&label.name) {
-                out.push(label.name);
-            }
-        }
-    }
-    out
+/// The labels that resolve on chain `chain_id`, signers aside.
+fn chain_labels(labels: &LabelIndex, chain_id: u64) -> Vec<String> {
+    labels
+        .labels_on(chain_id)
+        .into_iter()
+        .filter(|label| label.source != LabelSource::Signer)
+        .map(|label| label.name)
+        .collect()
 }
 
 /// All chains as views.

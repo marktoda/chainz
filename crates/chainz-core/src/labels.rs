@@ -10,9 +10,10 @@
 //! 3. the compiled-in token registry ([`builtin_tokens`]).
 //!
 //! Lookup of `name` on chain C: user entry for C, then the user `"*"`
-//! entry, then a signer of that name, then the built-in token for C. User
-//! labels may shadow built-in tokens; context tokens and signer names are
-//! reserved (enforced by validation).
+//! entry, then a signer of that name, then the built-in token for C. A
+//! name with none of these on a fork with its own ID is looked up on the
+//! chain it forks. User labels may shadow built-in tokens; context tokens
+//! and signer names are reserved (enforced by validation).
 
 use crate::address::Address;
 use crate::model::{Backend, Config};
@@ -210,6 +211,8 @@ pub struct LabelIndex {
     signers: HashMap<String, Result<Address, Backend>>,
     /// User labels, then signers, in config order.
     configured: Vec<Label>,
+    /// A fork's chain ID to its parent's, where they differ.
+    parents: HashMap<u64, u64>,
     reverse: OnceLock<Reverse>,
 }
 
@@ -227,7 +230,15 @@ impl LabelIndex {
     /// registry. Invalid user entries, and entries naming an unknown chain,
     /// are skipped (validation reports them).
     pub fn new(config: &Config) -> Self {
-        let mut index = LabelIndex::default();
+        let mut index = LabelIndex {
+            parents: config
+                .chains
+                .values()
+                .map(|chain| (chain.id, config.network_id(chain)))
+                .filter(|(id, network)| id != network)
+                .collect(),
+            ..LabelIndex::default()
+        };
         for (name, entries) in &config.addresses {
             let name = crate::names::label_name(name);
             let mut entry = Entry::default();
@@ -301,8 +312,19 @@ impl LabelIndex {
         })
     }
 
-    /// Resolve `name` (case-insensitive) on `chain_id`.
+    /// Resolve `name` (case-insensitive) on `chain_id`, else (for a fork
+    /// with its own ID) on its parent.
     pub fn resolve(&self, name: &str, chain_id: u64) -> Result<Label, LabelError> {
+        let own = self.resolve_own(name, chain_id);
+        match (&own, self.parents.get(&chain_id)) {
+            (Err(LabelError::NotOnChain { .. }), Some(&parent)) => {
+                self.resolve_own(name, parent).or(own)
+            }
+            _ => own,
+        }
+    }
+
+    fn resolve_own(&self, name: &str, chain_id: u64) -> Result<Label, LabelError> {
         let name = crate::names::label_name(name);
         if let Some(entry) = self.user.get(&name) {
             if let Some(address) = entry.per_chain.get(&chain_id) {
@@ -368,13 +390,13 @@ impl LabelIndex {
         })
     }
 
-    /// Every label for `(chain_id, address)`, preferred first.
+    /// Every label for `address` on `chain_id` and its parent, preferred
+    /// first.
     fn reverse_all(&self, chain_id: u64, address: &Address) -> Vec<&Label> {
         let reverse = self.reverse_maps();
-        let mut out: Vec<&Label> = reverse
-            .by_chain
-            .get(&(chain_id, *address))
-            .into_iter()
+        let mut out: Vec<&Label> = std::iter::once(&chain_id)
+            .chain(self.parents.get(&chain_id))
+            .filter_map(|&id| reverse.by_chain.get(&(id, *address)))
             .flatten()
             .chain(reverse.any_chain.get(address).into_iter().flatten())
             .collect();
@@ -382,17 +404,16 @@ impl LabelIndex {
         out
     }
 
-    /// The label that wins over `label` on its chain, if another one does:
-    /// a user label or signer hiding a built-in token, or a per-chain
-    /// entry hiding an every-chain one. `None` for an every-chain label
-    /// (which chain would it be shadowed on?) and for the winner itself.
+    /// The label that wins over `label` on its chain, if one at another
+    /// address does: a user label or signer hiding a built-in token. `None`
+    /// for an every-chain label (which chain would it be shadowed on?).
     pub fn shadowed(&self, label: &Label) -> Option<Label> {
         let LabelScope::Chain(chain_id) = label.scope else {
             return None;
         };
         self.resolve(&label.name, chain_id)
             .ok()
-            .filter(|winner| (winner.source, winner.address) != (label.source, label.address))
+            .filter(|winner| winner.address != label.address)
     }
 
     /// The built-in tokens that label `name` (lowercase), holding
@@ -424,7 +445,6 @@ impl LabelIndex {
     pub fn shadowed_tokens(&self) -> impl Iterator<Item = (&'static BuiltinToken, Label)> + '_ {
         builtin_tokens().iter().filter_map(|token| {
             self.shadowed(&token_label(token))
-                .filter(|winner| winner.address != token.address)
                 .map(|winner| (token, winner))
         })
     }
@@ -657,6 +677,63 @@ eth = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf"
         // labelled `usdc` there: `@usdc` names another address.
         let hidden = builtin_token(1, "usdc").unwrap().address;
         assert!(index.reverse(1, &hidden).is_none_or(|l| l.name != "usdc"));
+    }
+
+    /// On a fork with its own ID, what the fork doesn't label is what its
+    /// parent's labels say, in both directions; what it does label hides
+    /// the parent's.
+    #[test]
+    fn a_fork_with_its_own_id_falls_back_to_its_parents_labels() {
+        let config = Config::parse(
+            r#"
+version = 2
+[chains.eth]
+id = 1
+rpc = "a"
+rpcs.a = "https://a"
+[chains.own]
+id = 73571
+parent = "eth"
+rpc = "a"
+rpcs.a = "https://a"
+[addresses.router]
+eth = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf"
+own = "0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF"
+[addresses.vault]
+eth = "0x6813Eb9362372EEF6200f3b1dbC3f819671cBA69"
+"#,
+        )
+        .unwrap();
+        let index = LabelIndex::new(&config);
+        let (eth_router, own_router, vault) = (
+            index.resolve("router", 1).unwrap().address,
+            index.resolve("router", 73571).unwrap().address,
+            index.resolve("vault", 73571).unwrap().address,
+        );
+        assert_ne!(eth_router, own_router);
+        assert_eq!(vault, index.resolve("vault", 1).unwrap().address);
+        let usdc = builtin_token(1, "usdc").unwrap().address;
+        assert_eq!(index.resolve("usdc", 73571).unwrap().address, usdc);
+
+        assert_eq!(index.reverse(73571, &own_router).unwrap().name, "router");
+        assert_eq!(index.reverse(73571, &vault).unwrap().name, "vault");
+        assert_eq!(index.reverse(73571, &usdc).unwrap().name, "usdc");
+        assert!(index.reverse(73571, &eth_router).is_none());
+        // Never the other way, and the error names the chain asked for.
+        assert!(index.reverse(1, &own_router).is_none());
+        assert_eq!(
+            index.resolve("usdc", 424242).err(),
+            Some(LabelError::NotOnChain {
+                name: "usdc".into(),
+                chain_id: 424242
+            })
+        );
+        let names: Vec<String> = index.labels_on(73571).into_iter().map(|l| l.name).collect();
+        assert!(
+            ["router", "usdc", "vault"]
+                .iter()
+                .all(|n| names.contains(&n.to_string()))
+        );
     }
 
     #[test]

@@ -1193,6 +1193,29 @@ async fn a_change_already_reloaded_is_not_reloaded_again_by_the_watch() {
     assert_eq!(reloads(), 1);
 }
 
+/// The watch reports a broken config once, not on every look, and reloads
+/// when it is mended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_broken_config_is_reported_once_per_change() {
+    let a = named("a");
+    let watch = Duration::from_millis(50);
+    let rig = Rig::start_with(&eth_config("a", &[], &[("a", a.url())]), |config| {
+        config.watch_interval = watch;
+    })
+    .await;
+    let mut notices = rig.gateway().notices();
+    Rig::write_config(rig.dir.path(), "version = 2\n[chains.eth\n");
+    let first = notices.recv().await.unwrap();
+    assert!(first.text().contains("reload failed"), "{first:?}");
+    tokio::time::sleep(watch * 6).await;
+    assert!(notices.try_recv().is_err(), "reported again");
+    Rig::write_config(
+        rig.dir.path(),
+        &eth_config("b", &[], &[("a", a.url()), ("b", a.url())]),
+    );
+    eventually(|| rig.gateway().status().chains[0].active == "b").await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn secrets_and_headers_are_applied_upstream_and_follow_reloads() {
     // The mock echoes nothing; inspect what it received.

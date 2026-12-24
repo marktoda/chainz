@@ -165,10 +165,12 @@ pub fn balance_rows<'a>(
     chains
         .into_iter()
         .map(|chain| {
-            let holding: Option<&Holding> = chain
-                .balances
-                .as_ref()
-                .and_then(|sheet| sheet.holders.iter().find(|h| h.signer == signer.name));
+            let holding: Option<&Holding> = chain.balances.as_ref().and_then(|sheet| {
+                sheet
+                    .holders
+                    .iter()
+                    .find(|h| Some(h.holder) == signer.address)
+            });
             let unread = if chain.balance_fault.is_some() {
                 Balance::Unread
             } else {

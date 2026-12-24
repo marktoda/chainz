@@ -9,6 +9,7 @@ use crate::ui;
 use crate::view;
 use anyhow::Result;
 use chainz_core::Chainz;
+use chainz_core::model::Chain;
 use chainz_rpc::health::Depth;
 
 /// `doctor` with no chain: probe the active endpoint of every chain;
@@ -72,11 +73,11 @@ pub(super) fn rpc_health(chainz: &mut Chainz, fix: bool, report: &mut Report) ->
         if proposed.len() < findings.len() {
             // Nothing configured can replace it: the next step is finding
             // other endpoints, as `doctor CHAIN` says.
-            let chain = match findings.as_slice() {
-                [one] => one.on.as_str(),
-                _ => "CHAIN",
+            let hint = match findings.as_slice() {
+                [one] => more_endpoints_hint(&one.on, chainz.config().chain(&one.on)?),
+                _ => discover_hint("CHAIN"),
             };
-            println!("  {}", ui::dim(&discover_hint(chain)));
+            println!("  {}", ui::dim(&hint));
         }
         if fix {
             repairs.extend(proposed.into_iter().map(|r| (ep.clone(), r)));
@@ -113,7 +114,17 @@ pub(super) fn rpc_health(chainz: &mut Chainz, fix: bool, report: &mut Report) ->
     Ok(())
 }
 
-/// What to try when no configured endpoint of `chain` is healthy.
+/// What to try when no configured endpoint of `chain` (named `name`) is
+/// healthy.
+fn more_endpoints_hint(name: &str, chain: &Chain) -> String {
+    match chain.is_fork() {
+        true => format!(
+            "check your network, or add an endpoint of the fork with `chainz update {name} --add-rpc URL`"
+        ),
+        false => discover_hint(name),
+    }
+}
+
 fn discover_hint(chain: &str) -> String {
     format!("check your network, or find public endpoints with `chainz doctor {chain} --discover`")
 }
@@ -186,7 +197,7 @@ pub(super) fn endpoints(
     let Some(repair) = Repair::propose(chain, c, p, &ranking) else {
         report.problem(&format!(
             "no healthy endpoint on {chain}; {}",
-            discover_hint(chain)
+            more_endpoints_hint(chain, c)
         ));
         return Ok(());
     };

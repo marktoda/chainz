@@ -14,6 +14,14 @@ fn tx(config: &str) -> Tx {
     .unwrap()
 }
 
+/// What `add` passes for a chain with one endpoint, at `url`.
+fn at(url: &str) -> ChainEdit {
+    ChainEdit {
+        rpc: Some(url.into()),
+        ..ChainEdit::default()
+    }
+}
+
 fn text(tx: &Tx) -> String {
     tx.texts().0
 }
@@ -33,31 +41,17 @@ fn edits_preserve_comments_and_order() {
 #[test]
 fn insert_rename_remove_chain() {
     let mut tx = tx(DOC);
-    let mut headers = IndexMap::new();
-    headers.insert("x-secret".to_string(), "${GW}".to_string());
-    let mut rpcs = IndexMap::new();
-    rpcs.insert(
-        "gw".to_string(),
-        Endpoint {
-            url: "https://gw.example".into(),
-            headers,
-        },
-    );
-    let base = Chain {
-        id: 8453,
-        aliases: vec!["Base".into()],
-        parent: None,
-        signer: None,
-        explorer: None,
-        rpc: "gw".into(),
-        failover: vec![],
-        rpcs,
+    let base = ChainEdit {
+        add_aliases: vec!["Base".into(), "l2".into()],
+        headers: vec![("x-secret".into(), "${GW}".into())],
+        ..at("https://gw.example")
     };
-    tx.insert_chain("base", &base, Attach::Nothing).unwrap();
+    let (report, _) = tx.add_chain("base", 8453, &base).unwrap();
+    assert_eq!(report.added_endpoints, ["gw"]);
     let out = text(&tx);
     assert!(
         out.contains(
-            "[chains.base]\nid = 8453\naliases = [\"Base\"]\nrpc = \"gw\"\n\n[chains.base.rpcs]\n"
+            "[chains.base]\nid = 8453\naliases = [\"l2\"]\nrpc = \"gw\"\n\n[chains.base.rpcs]\n"
         ),
         "{out}"
     );
@@ -66,25 +60,20 @@ fn insert_rename_remove_chain() {
         "{out}"
     );
     // The checks `add` relies on.
-    let err = tx.insert_chain("base", &base, Attach::Nothing).unwrap_err();
-    assert!(err.to_string().contains("already exists"), "{err}");
-    let err = tx
-        .insert_chain("base2", &base, Attach::Nothing)
-        .unwrap_err();
-    assert!(
-        err.to_string().contains("already configured as 'base'"),
-        "{err}"
-    );
-    let mut ghost = base.clone();
-    ghost.id = 99;
-    ghost.signer = Some("ghost".into());
-    let err = tx
-        .insert_chain("other", &ghost, Attach::Nothing)
-        .unwrap_err();
-    assert!(
-        err.to_string().contains("signer 'ghost' not found"),
-        "{err}"
-    );
+    let mut err = |name: &str, id: u64, edit: &ChainEdit| {
+        tx.add_chain(name, id, edit).unwrap_err().to_string()
+    };
+    let base = at("https://gw.example");
+    let taken = err("base", 8453, &base);
+    assert!(taken.contains("already exists"), "{taken}");
+    let taken = err("base2", 8453, &base);
+    assert!(taken.contains("already configured as 'base'"), "{taken}");
+    let ghost = ChainEdit {
+        signer: Some(Some("ghost".into())),
+        ..base
+    };
+    let missing = err("other", 99, &ghost);
+    assert!(missing.contains("signer 'ghost' not found"), "{missing}");
 
     tx.rename_chain("eth", "mainnet").unwrap();
     let out = text(&tx);
@@ -190,9 +179,10 @@ fn record_writes_touch_only_what_changed() {
         "eth",
         "c",
         &Endpoint::new("https://c.example"),
-        EndpointRole::Failover,
+        EndpointRole::Spare,
     )
     .unwrap();
+    tx.set_failover("eth", &["c".to_string()]).unwrap();
     let out = text(&tx);
     assert!(out.contains("rpcs.c = \"https://c.example\""), "{out}");
     assert!(out.contains("failover = [\"c\"]"), "{out}");
@@ -582,22 +572,16 @@ fn defaults_attach_the_only_signer_and_the_builtin_explorer() {
     let mut tx = tx(&format!(
         "{DOC}{SIGNER}[explorers.etherscan]\napi = \"https://api.etherscan.io/v2/api?chainid=${{CHAIN_ID}}\"\n"
     ));
-    let base = Chain {
-        id: 8453,
-        aliases: vec![],
-        parent: None,
-        signer: None,
-        explorer: None,
-        rpc: "a".into(),
-        failover: vec![],
-        rpcs: IndexMap::from([("a".to_string(), Endpoint::new("https://base.example"))]),
-    };
-    let attached = tx.insert_chain("base", &base, Attach::Defaults).unwrap();
+    let (_, attached) = tx
+        .add_chain("base", 8453, &at("https://base.example"))
+        .unwrap();
     assert_eq!(attached.signer.as_deref(), Some("deployer"));
     assert_eq!(attached.explorer.as_deref(), Some("etherscan"));
-    let mut op = base.clone();
-    op.id = 10;
-    let attached = tx.insert_chain("op", &op, Attach::ExplorerOnly).unwrap();
+    let no_signer = ChainEdit {
+        signer: Some(None),
+        ..at("https://op.example")
+    };
+    let (_, attached) = tx.add_chain("op", 10, &no_signer).unwrap();
     assert_eq!(attached.signer, None);
     assert_eq!(attached.explorer.as_deref(), Some("etherscan"));
     let attached = tx.attach_signer_where_missing("deployer").unwrap();
@@ -617,17 +601,9 @@ fn the_builtin_explorer_attaches_only_where_etherscan_covers_the_chain() {
     let mut tx = tx(&format!(
         "{DOC}[explorers.etherscan]\napi = \"https://api.etherscan.io/v2/api?chainid=${{CHAIN_ID}}\"\n"
     ));
-    let local = Chain {
-        id: 31337,
-        aliases: vec![],
-        parent: None,
-        signer: None,
-        explorer: None,
-        rpc: "a".into(),
-        failover: vec![],
-        rpcs: IndexMap::from([("a".to_string(), Endpoint::new("http://127.0.0.1:8545"))]),
-    };
-    let attached = tx.insert_chain("local", &local, Attach::Defaults).unwrap();
+    let (_, attached) = tx
+        .add_chain("local", 31337, &at("http://127.0.0.1:8545"))
+        .unwrap();
     assert_eq!(attached.explorer, None);
     assert_eq!(
         attached.explorer_skipped.as_deref(),
@@ -651,6 +627,24 @@ fn the_builtin_explorer_attaches_only_where_etherscan_covers_the_chain() {
     );
     let report = tx.edit_chain("eth", &edit).unwrap();
     assert!(report.warnings.is_empty());
+}
+
+/// A fork is not on Etherscan, whatever its ID: neither `add` nor `init`
+/// attaches the built-in explorer to one, or asks for a key for it.
+#[test]
+fn a_fork_gets_no_builtin_explorer() {
+    let mut tx = tx(&format!(
+        "{DOC}[explorers.etherscan]\napi = \"https://api.etherscan.io/v2/api?chainid=${{CHAIN_ID}}\"\n"
+    ));
+    let fork = ChainEdit {
+        parent: Some(Some("eth".into())),
+        ..at("https://vnet.example")
+    };
+    let (_, attached) = tx.add_chain("vnet", 1, &fork).unwrap();
+    assert_eq!(attached, Attached::default());
+    let missing = MissingExplorers::of(&tx.config().unwrap());
+    assert_eq!(missing.covered, ["eth"]);
+    assert!(missing.skipped.is_empty());
 }
 
 #[test]
@@ -681,26 +675,20 @@ fn several_signers_attach_none_and_say_why() {
     let mut tx = tx(&format!(
         "{DOC}{SIGNER}[signers.ops]\nbackend = \"keyring\"\n"
     ));
-    let base = Chain {
-        id: 8453,
-        aliases: vec![],
-        parent: None,
-        signer: None,
-        explorer: None,
-        rpc: "a".into(),
-        failover: vec![],
-        rpcs: IndexMap::from([("a".to_string(), Endpoint::new("https://base.example"))]),
-    };
-    let attached = tx.insert_chain("base", &base, Attach::Defaults).unwrap();
+    let (_, attached) = tx
+        .add_chain("base", 8453, &at("https://base.example"))
+        .unwrap();
     assert_eq!(attached.signer, None);
     assert_eq!(
         attached.signer_skipped.as_deref(),
         Some("2 signers to choose from: deployer, ops")
     );
     // Not asked to attach one: no reason either.
-    let mut op = base.clone();
-    op.id = 10;
-    let attached = tx.insert_chain("op", &op, Attach::ExplorerOnly).unwrap();
+    let no_signer = ChainEdit {
+        signer: Some(None),
+        ..at("https://op.example")
+    };
+    let (_, attached) = tx.add_chain("op", 10, &no_signer).unwrap();
     assert_eq!(attached.signer_skipped, None);
 }
 
@@ -1039,5 +1027,75 @@ fn edit_chain_adds_and_removes_endpoints() {
             .unwrap_err()
             .to_string()
             .contains("has no endpoint 'nope'")
+    );
+}
+
+/// Each explorer flag applies whichever others come with it, and a URL is
+/// checked before anything is written.
+#[test]
+fn explorer_flags_apply_together_and_are_checked() {
+    let explorer = |name: Option<&str>, api: Option<&str>, url: Option<&str>| ChainEdit {
+        explorer: name.map(|n| Some(n.into())),
+        explorer_api: api.map(str::to_string),
+        explorer_url: url.map(str::to_string),
+        ..ChainEdit::default()
+    };
+    let mut doc = tx(DOC);
+    // The built-in explorer, new here, with a browser URL.
+    let edit = explorer(Some("etherscan"), None, Some("https://etherscan.io"));
+    let report = doc.edit_chain("eth", &edit).unwrap();
+    assert_eq!(report.created_explorer.as_deref(), Some("etherscan"));
+    let stored = doc.config().unwrap().explorers["etherscan"].clone();
+    assert!(stored.is_etherscan());
+    assert_eq!(stored.url.as_deref(), Some("https://etherscan.io"));
+    // A new one of your own needs its API URL.
+    let edit = explorer(Some("scout"), None, Some("https://scout.example"));
+    let err = format!("{:#}", doc.edit_chain("eth", &edit).unwrap_err());
+    assert!(err.contains("--explorer-api"), "{err}");
+    let edit = explorer(Some("scout"), Some("https://scout.example/api"), None);
+    doc.edit_chain("eth", &edit).unwrap();
+    // Its flags alone change the chain's explorer.
+    let edit = explorer(None, None, Some("https://scout.example/${CHAIN_ID}"));
+    let report = doc.edit_chain("eth", &edit).unwrap();
+    assert_eq!(report.changes, ["explorer 'scout': browser URL changed"]);
+    for (api, url) in [
+        (Some("scout.example/api"), None),
+        (Some("ws://scout.example"), None),
+        (None, Some("scout.example")),
+        (None, Some("https://scout.example/${TOKEN}")),
+    ] {
+        let before = text(&doc);
+        assert!(doc.edit_chain("eth", &explorer(None, api, url)).is_err());
+        assert_eq!(text(&doc), before);
+    }
+}
+
+/// A key goes to the variable the explorer references already; a new
+/// variable never takes the name of one that holds something else.
+#[test]
+fn an_explorer_key_goes_where_the_explorer_reads_it() {
+    let mut doc = tx(&format!(
+        "{DOC}[explorers.scout]\napi = \"https://scout.example/api\"\nkey = \"${{MY_SCOUT}}\"\n[explorers.other]\napi = \"https://other.example/api\"\n"
+    ));
+    doc.set_var("MY_SCOUT", "old").unwrap();
+    doc.set_var("OTHER_API_KEY", "not an explorer key").unwrap();
+    let key = |explorer: &str, key: &str| ChainEdit {
+        explorer: Some(Some(explorer.into())),
+        api_key: Some(zeroize::Zeroizing::new(key.into())),
+        ..ChainEdit::default()
+    };
+    let report = doc.edit_chain("eth", &key("scout", "new")).unwrap();
+    assert_eq!(report.api_key_var.as_deref(), Some("MY_SCOUT"));
+    let report = doc.edit_chain("eth", &key("other", "fresh")).unwrap();
+    assert_eq!(report.api_key_var.as_deref(), Some("OTHER_API_KEY_2"));
+    let vars = doc.secrets().unwrap().vars.clone();
+    assert_eq!(vars["MY_SCOUT"], "new");
+    assert_eq!(vars["OTHER_API_KEY"], "not an explorer key");
+    assert_eq!(vars["OTHER_API_KEY_2"], "fresh");
+    let explorers = doc.config().unwrap().explorers.clone();
+    assert_eq!(explorers["scout"].key.as_deref(), Some("${MY_SCOUT}"));
+    assert_eq!(
+        explorers["other"].key.as_deref(),
+        Some("${OTHER_API_KEY_2}")
     );
 }

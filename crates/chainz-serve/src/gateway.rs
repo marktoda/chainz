@@ -2,19 +2,19 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use chainz_core::StorePaths;
 use chainz_core::runtime::{
     DEFAULT_PORT, GatewayAddr, GatewayState, LOOPBACK, Published, Runtime, ServeInfo, ServeLock,
 };
-use chainz_os::SocketFile;
+use chainz_core::{StorePaths, StoreStamp};
+use chainz_os::{FileStamp, SocketFile};
 use chainz_rpc::control::{MetricsSnapshot, MetricsTotals, Status, Window};
 use chainz_rpc::error::SERVER_ERROR;
-use chainz_rpc::{HttpUpstream, RpcClient};
+use chainz_rpc::{HealthStore, HttpUpstream, RpcClient};
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use serde_json::Value;
@@ -29,7 +29,7 @@ use crate::events::EventRing;
 use crate::http::{self, BoxBody, DRAIN, Reply, Tasks};
 use crate::inspector::Inspector;
 use crate::router::Router;
-use crate::state::{Snapshot, Stamps};
+use crate::state::Snapshot;
 use chainz_os::now_secs;
 
 /// The per-attempt upstream timeout, by default.
@@ -119,7 +119,9 @@ struct Shared {
     notices: broadcast::Sender<Notice>,
     /// Reloads (SIGHUP, the control API, the file watch) run one at a
     /// time, so an older read of the config can't replace a newer one.
-    reloading: tokio::sync::Mutex<()>,
+    /// Holds the config files as last read, whether or not that worked: a
+    /// broken config is reported once per change.
+    reloading: tokio::sync::Mutex<StoreStamp>,
 }
 
 impl Shared {
@@ -127,28 +129,27 @@ impl Shared {
         let _ = self.notices.send(notice);
     }
 
-    /// The config files and the health store as they are now.
-    fn stamps(&self) -> Stamps {
-        Stamps::take(&self.paths, self.state_dir.as_deref())
-    }
-
     /// Re-read the config now.
     async fn reload(&self) -> Result<()> {
-        let one_at_a_time = self.reloading.lock().await;
-        self.reload_locked(one_at_a_time).await
+        let tried = self.reloading.lock().await;
+        self.reload_locked(tried).await
     }
 
-    /// Re-read the config unless the running snapshot already reflects the
-    /// files: a reload that ran while this one waited may have read them.
+    /// Re-read the config if its files changed since they were last read.
     async fn reload_if_changed(&self) -> Result<()> {
-        let one_at_a_time = self.reloading.lock().await;
-        if self.stamps().store == self.router.snapshot().stamps().store {
+        let tried = self.reloading.lock().await;
+        if self.paths.stamp() == *tried {
             return Ok(());
         }
-        self.reload_locked(one_at_a_time).await
+        self.reload_locked(tried).await
     }
 
-    async fn reload_locked(&self, _one_at_a_time: tokio::sync::MutexGuard<'_, ()>) -> Result<()> {
+    async fn reload_locked(
+        &self,
+        mut tried: tokio::sync::MutexGuard<'_, StoreStamp>,
+    ) -> Result<()> {
+        // Before the read: a change made during it is then read again.
+        *tried = self.paths.stamp();
         let previous = self.router.snapshot();
         let (paths, state_dir, base) =
             (self.paths.clone(), self.state_dir.clone(), previous.clone());
@@ -248,6 +249,9 @@ impl Gateway {
             };
             bail!(AlreadyRunning(running));
         };
+        // Before the read, as in a reload.
+        let read = config.paths.stamp();
+        let health = config.state_dir.as_deref().and_then(health_stamp);
         let snapshot = Snapshot::load(&config.paths, config.state_dir.as_deref(), None)?;
 
         let address = SocketAddr::from((LOOPBACK, config.port));
@@ -282,7 +286,7 @@ impl Gateway {
             state_dir: config.state_dir,
             info: ServeInfo::new(&addr, now_secs()),
             notices,
-            reloading: tokio::sync::Mutex::new(()),
+            reloading: tokio::sync::Mutex::new(read),
         });
 
         // Published before anything is spawned. Both listeners are bound,
@@ -314,7 +318,12 @@ impl Gateway {
             config.probe_interval,
             stopped.clone(),
         ));
-        tasks.spawn(watch_loop(shared.clone(), config.watch_interval, stopped));
+        tasks.spawn(watch_loop(
+            shared.clone(),
+            health,
+            config.watch_interval,
+            stopped,
+        ));
         Ok(Gateway {
             shared,
             socket_file: Some(socket_file),
@@ -503,11 +512,19 @@ async fn probe_loop(
     }
 }
 
+/// The health store's file as it is now.
+fn health_stamp(state_dir: &Path) -> Option<FileStamp> {
+    FileStamp::of(&HealthStore::path(state_dir))
+}
+
 /// Reload when `config.toml` or `secrets.toml` changes, and refresh
-/// capability tags when the health store changes. "Changes" is against the
-/// stamps the running snapshot holds, so a reload that already happened
-/// (SIGHUP, the control API) is not repeated here.
-async fn watch_loop(shared: Arc<Shared>, interval: Duration, mut stopped: watch::Receiver<bool>) {
+/// capability tags when the health store changes from `health`.
+async fn watch_loop(
+    shared: Arc<Shared>,
+    mut health: Option<FileStamp>,
+    interval: Duration,
+    mut stopped: watch::Receiver<bool>,
+) {
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -515,23 +532,23 @@ async fn watch_loop(shared: Arc<Shared>, interval: Duration, mut stopped: watch:
             _ = ticker.tick() => {}
             _ = stopped.changed() => return,
         }
-        let now = shared.stamps();
+        let _ = shared.reload_if_changed().await;
+        let Some(dir) = shared.state_dir.clone() else {
+            continue;
+        };
+        let now = health_stamp(&dir);
+        if now == health {
+            continue;
+        }
+        health = now;
         let snapshot = shared.router.snapshot();
-        let loaded = snapshot.stamps();
-        if now.store != loaded.store {
-            let _ = shared.reload_if_changed().await;
-        } else if now.health != loaded.health
-            && let Some(dir) = shared.state_dir.clone()
-        {
-            let refreshed =
-                tokio::task::spawn_blocking(move || snapshot.refresh_capabilities(&dir))
-                    .await
-                    .unwrap_or_else(|e| Err(std::io::Error::other(e)));
-            if let Err(error) = refreshed {
-                shared.notice(Notice::Warning(format!(
-                    "can't refresh capability tags from health.json: {error}"
-                )));
-            }
+        let refreshed = tokio::task::spawn_blocking(move || snapshot.refresh_capabilities(&dir))
+            .await
+            .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+        if let Err(error) = refreshed {
+            shared.notice(Notice::Warning(format!(
+                "can't refresh capability tags from health.json: {error}"
+            )));
         }
     }
 }

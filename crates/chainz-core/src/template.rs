@@ -153,6 +153,16 @@ where
     Ok(Cow::Owned(out))
 }
 
+/// The variable `input` is a reference to and nothing else: `NAME` for
+/// `${NAME}`.
+pub(crate) fn sole_reference(input: &str) -> Option<&str> {
+    let mut spans = spans(input.trim());
+    match (spans.next(), spans.next()) {
+        (Some(Span::Var(name)), None) if is_valid_name(name) => Some(name),
+        _ => None,
+    }
+}
+
 /// `${name}`: how a value refers to variable `name`.
 pub(crate) fn reference(name: &str) -> String {
     format!("${{{name}}}")

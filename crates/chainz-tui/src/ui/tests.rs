@@ -9,7 +9,7 @@ use ratatui::style::{Color, Modifier};
 
 use super::*;
 use crate::app::{App, Tab};
-use crate::data::testing::{chain, invalidate, plan};
+use crate::data::testing::{HOLDER_A, HOLDER_B, address, chain, invalidate, plan};
 use crate::gateway::testing as gw;
 use crate::model::{Fault, GatewayInfo, Head, Holding, Probed, Sheet, State, Update, Via};
 use crate::plan::{Plan, Source};
@@ -99,14 +99,14 @@ fn probe(
 }
 
 fn sheet(via: Via, default: (u128, u128, u128), funder: (u128, u128, u128)) -> Sheet {
-    let holding = |signer: &str, (native, usdc, weth): (u128, u128, u128)| Holding {
-        signer: signer.into(),
+    let holding = |holder: &str, (native, usdc, weth): (u128, u128, u128)| Holding {
+        holder: address(holder),
         native: Some(native),
         tokens: vec![Some(usdc), Some(weth)],
     };
     Sheet {
         via,
-        holders: vec![holding("default", default), holding("funder", funder)],
+        holders: vec![holding(HOLDER_A, default), holding(HOLDER_B, funder)],
     }
 }
 
@@ -208,7 +208,7 @@ pub(crate) fn fixture() -> State {
             result: Ok(Sheet {
                 via: Via::Batch,
                 holders: vec![Holding {
-                    signer: "default".into(),
+                    holder: address(HOLDER_A),
                     native: Some(eth / 1_000),
                     tokens: vec![None],
                 }],

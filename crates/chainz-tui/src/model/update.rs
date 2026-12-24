@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use chainz_core::Address;
 use chainz_core::runtime::ServeInfo;
 use chainz_rpc::{ErrorClass, HealthSample, RpcError};
 
@@ -110,7 +111,7 @@ impl Via {
 /// One signer's balances on one chain.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Holding {
-    pub signer: String,
+    pub holder: Address,
     /// Native balance in wei.
     pub native: Option<u128>,
     /// Raw token balances, aligned with the chain's `tokens`.

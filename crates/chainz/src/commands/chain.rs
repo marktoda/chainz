@@ -11,9 +11,9 @@ use crate::prompt::{self, Ask, Esc, Removal, UrlPick, pick_or_url};
 use crate::{net, ui, view};
 use anyhow::{Context, Result, anyhow, bail};
 use chainz_core::Chainz;
-use chainz_core::model::{Chain, Endpoint};
+use chainz_core::model::{Chain, Endpoint, Explorer};
 use chainz_core::resolve::{self, Policy};
-use chainz_core::tx::{Attach, ChainEdit, EndpointRole};
+use chainz_core::tx::{ChainEdit, EndpointRole};
 use chainz_core::{chains, names, redact};
 use chainz_rpc::ProbeResult;
 use chainz_rpc::chainlist::{self, ChainlistEntry, ChainlistError, Registry};
@@ -260,21 +260,17 @@ fn ask_custom(
     Endpoint::check_url(&url)?;
     let id = read_chain_id(chainz, &url)?;
     let config = chainz.config();
-    let parent = match config.chain_by_id(id) {
-        Some((name, chain)) if chain.parent.is_none() => {
-            let fork = ask.confirm(
+    let forks = match config.chain_by_id(id) {
+        Some((name, chain)) if !chain.is_fork() => ask
+            .confirm(
                 &format!("Chain ID {id} is '{name}'. Is this a fork of '{name}'?"),
                 true,
-            )?;
-            if !fork {
-                bail!(
-                    "chain ID {id} is already configured as '{name}'; only a fork of it may share the ID"
-                );
-            }
-            Some(name.to_string())
-        }
+            )?
+            .then_some(name),
         _ => None,
     };
+    let parent = forks.map(str::to_string);
+    config.check_chain_id("", id, parent.as_deref())?;
     let name = match &args.name {
         Some(name) => name.clone(),
         None => {
@@ -343,10 +339,14 @@ fn ask_explorer(chainz: &Chainz, name: &str, ask: &mut dyn Ask) -> Result<Option
     if api.is_empty() {
         return Ok(None);
     }
+    Explorer::check_api(&api)?;
     let url = ask
         .text("Explorer browser URL (empty: none)", None)?
         .trim()
         .to_string();
+    if !url.is_empty() {
+        Explorer::check_browser_url(&url)?;
+    }
     let key = prompt::optional_secret(ask, "Explorer API key (empty: none)")?;
     Ok(Some(CustomExplorer {
         api,
@@ -440,58 +440,38 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
         None,
         &chainz.secrets()?.vars,
     );
-    let endpoints = ChainEdit {
+    // A fork that shares its parent's ID finds the parent on chainlist.
+    let listed = found
+        .entry()
+        .filter(|_| parent.is_none() || chainz.config().chain_by_id(id).is_none());
+    let mut edit = ChainEdit {
         rpc: Some(urls[0].clone()),
         add_rpcs: urls[1..].iter().map(|url| (None, url.clone())).collect(),
+        parent: parent.clone().map(Some),
+        signer: match args.no_signer {
+            true => Some(None),
+            false => args.signer.clone().map(Some),
+        },
+        add_aliases: listed
+            .map(|e| e.name.clone())
+            // Only a name no configured chain has (as its name or an alias,
+            // in any case): the collision validation would refuse.
+            .filter(|alias| matches!(resolve::exact(chainz.config(), alias), Ok(None)))
+            .into_iter()
+            .collect(),
         ..ChainEdit::default()
     };
-    // The explorer is defined after the endpoints are checked.
-    let explorer_edit = explorer.map(|e| ChainEdit {
-        explorer: Some(Some(short.clone())),
-        explorer_api: Some(e.api),
-        explorer_url: e.url,
-        api_key: e.key,
-        ..ChainEdit::default()
-    });
-
-    let aliases: Vec<String> = found
-        .entry()
-        .map(|e| e.name.clone())
-        .filter(|n| !n.eq_ignore_ascii_case(&short))
-        .into_iter()
-        // Only a name no configured chain has (as its name or an alias,
-        // in any case): the collision validation would refuse.
-        .filter(|alias| matches!(resolve::exact(chainz.config(), alias), Ok(None)))
-        .collect();
-    let attach = if args.no_signer {
-        Attach::ExplorerOnly
-    } else {
-        Attach::Defaults
-    };
-    let new = Chain {
-        id,
-        aliases,
-        parent: parent.clone(),
-        signer: args.signer.clone(),
-        // Named here, so no default explorer is attached; the edit below
-        // defines it.
-        explorer: explorer_edit.as_ref().map(|_| short.clone()),
-        rpc: String::new(),
-        failover: vec![],
-        rpcs: Default::default(),
-    };
-    if check_active && !args.no_check {
-        check_added(chainz, &short, &new, &endpoints, Some(EndpointRole::Active))?;
+    if let Some(explorer) = explorer {
+        edit.explorer = Some(Some(short.clone()));
+        edit.explorer_api = Some(explorer.api);
+        edit.explorer_url = explorer.url;
+        edit.api_key = explorer.key;
     }
-    let (report, attached, explorer_report) = chainz.transact(|tx| {
-        let attached = tx.insert_chain(&short, &new, attach)?;
-        let report = tx.edit_chain(&short, &endpoints)?;
-        let explorer_report = match &explorer_edit {
-            Some(edit) => Some(tx.edit_chain(&short, edit)?),
-            None => None,
-        };
-        Ok((report, attached, explorer_report))
-    })?;
+    if check_active && !args.no_check {
+        let role = Some(EndpointRole::Active);
+        check_added(chainz, &short, &Chain::new(id), &edit, role)?;
+    }
+    let (report, attached) = chainz.transact(|tx| tx.add_chain(&short, id, &edit))?;
     println!(
         "Added chain '{short}' ({id}) with {}; active: {}",
         chainz_core::fmt::count(report.added_endpoints.len(), "endpoint"),
@@ -515,16 +495,10 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
     if let Some(gap) = &attached.explorer_skipped {
         println!("  explorer: none ({gap})");
     }
-    if let Some(explorer) = explorer_report
-        .as_ref()
-        .and_then(|r| r.created_explorer.as_ref())
-    {
+    if let Some(explorer) = &report.created_explorer {
         println!("  explorer: {explorer} (defined)");
     }
-    if let Some(var) = explorer_report
-        .as_ref()
-        .and_then(|r| r.api_key_var.as_ref())
-    {
+    if let Some(var) = &report.api_key_var {
         println!("  explorer key: in ${var}");
     }
     ui::report_moved(&report.moved);
@@ -706,7 +680,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 err.to_string(),
-                "chain ID 1 is already configured as 'eth'; only a fork of it may share the ID"
+                "chain ID 1 is already configured as 'eth'; only a fork of it may share the ID (--parent eth)"
             );
         }
 

@@ -90,6 +90,7 @@ impl std::fmt::Debug for ExpandedEndpoint {
 pub struct Chainz {
     paths: StorePaths,
     config: Config,
+    stamp: StoreStamp,
     exists: bool,
     access: Access,
     secrets: OnceCell<Secrets>,
@@ -138,6 +139,8 @@ impl Chainz {
             LoadMode::Peek => Access::Peek,
         };
         let mut notices = Vec::new();
+        // Before the read: a change made during it shows as one.
+        let mut stamp = paths.stamp();
         let (mut text, warning) = files::read(paths.config(), access)?;
         notices.extend(warning.map(Notice::Permissions));
         if text.is_none() && access == Access::Own && migrate::pending(&paths).is_some() {
@@ -148,6 +151,7 @@ impl Chainz {
                     config: paths.config().to_path_buf(),
                 });
             }
+            stamp = paths.stamp();
             text = files::read(paths.config(), access)?.0;
         }
         let exists = text.is_some();
@@ -166,6 +170,7 @@ impl Chainz {
         Ok(Self {
             paths,
             config,
+            stamp,
             exists,
             access,
             secrets: OnceCell::new(),
@@ -230,6 +235,12 @@ impl Chainz {
 
     pub fn paths(&self) -> &StorePaths {
         &self.paths
+    }
+
+    /// The files as they were when this was read from them, or written to
+    /// them: compare with [`StorePaths::stamp`] to see that they changed.
+    pub fn stamp(&self) -> StoreStamp {
+        self.stamp
     }
 
     pub fn exists(&self) -> bool {
@@ -333,6 +344,7 @@ impl Chainz {
             config_changed.then_some(new_config.as_str()),
             (new_secrets != secrets_orig).then_some(new_secrets.as_str()),
         )?;
+        self.stamp = self.paths.stamp();
         drop(lock);
         self.config = config;
         self.exists = true;

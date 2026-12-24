@@ -24,9 +24,7 @@ use std::path::Path;
 use toml_edit::{DocumentMut, InlineTable, Item, Key, Table, TableLike, Value, value};
 
 mod chain_edit;
-pub use chain_edit::{
-    Attach, Attached, ChainEdit, EditReport, ExplorersAttached, MissingExplorers,
-};
+pub use chain_edit::{Attached, ChainEdit, EditReport, ExplorersAttached, MissingExplorers};
 
 /// The documents being edited inside [`Chainz::transact`](crate::store::Chainz::transact).
 pub struct Tx {
@@ -94,8 +92,6 @@ impl Held {
 pub enum EndpointRole {
     /// Neither active nor in failover.
     Spare,
-    /// Appended to the failover list.
-    Failover,
     /// Made the active endpoint.
     Active,
 }
@@ -190,9 +186,8 @@ impl Tx {
         }
     }
 
-    /// [`insert_chain`](Self::insert_chain) without the checks, for a
-    /// migration that adds signers after the chains naming them (the
-    /// result is validated as a whole).
+    /// Write chain `name` as it is, unchecked (the result is validated as
+    /// a whole).
     pub(crate) fn put_chain(&mut self, name: &str, chain: &Chain) -> Result<()> {
         let chains = implicit_table(&mut self.config, "chains")?;
         put_record(chains, name, None, chain, &["rpcs"])
@@ -263,7 +258,8 @@ impl Tx {
         })
     }
 
-    /// Rename a chain key in place, updating `default` and label scopes.
+    /// Rename a chain key in place, and every reference to it (`default`,
+    /// label scopes, its forks' `parent`).
     /// An alias equal to the new name is dropped (the name answers already).
     pub(crate) fn rename_chain(&mut self, old: &str, new: &str) -> Result<()> {
         names::check_chain_name(new)?;
@@ -343,7 +339,6 @@ impl Tx {
             c.rpcs.insert(name.to_string(), endpoint.clone());
             match role {
                 EndpointRole::Spare => {}
-                EndpointRole::Failover => c.failover.push(name.to_string()),
                 EndpointRole::Active => activate(c, name),
             }
             Ok(())

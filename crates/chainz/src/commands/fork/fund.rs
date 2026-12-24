@@ -6,7 +6,7 @@ use anyhow::{Result, anyhow, bail};
 use chainz_core::Address;
 use chainz_core::chains::NATIVE_DECIMALS;
 use chainz_core::labels::{self, LabelIndex};
-use chainz_core::model::Config;
+use chainz_core::model::{Chain, Config};
 use chainz_core::names;
 use chainz_rpc::abi::{self, units};
 use chainz_rpc::{BlockId, RpcClient, Target};
@@ -72,7 +72,7 @@ fn parse_spec(spec: &str) -> Result<Vec<(String, String)>> {
 pub fn plan_tokens(
     config: &Config,
     chain_name: &str,
-    chain_id: u64,
+    chain: &Chain,
     spec: &str,
 ) -> Result<Vec<TokenGrant>> {
     let pairs = parse_spec(spec)?;
@@ -83,9 +83,9 @@ pub fn plan_tokens(
     let mut grants = Vec::with_capacity(pairs.len());
     for (name, amount) in pairs {
         let label = index
-            .resolve(&name, chain_id)
+            .resolve(&name, chain.id)
             .map_err(|e| anyhow!("--fund: {e} ('{chain_name}')"))?;
-        let registry = labels::builtin_token_at(chain_id, &label.address);
+        let registry = labels::builtin_token_at(config.network_id(chain), &label.address);
         let grant = TokenGrant {
             label: name.clone(),
             address: label.address,
@@ -185,7 +185,9 @@ base = "0x00000000000000000000000000000000000c0de1"
 
     #[test]
     fn plans_use_registry_decimals_and_symbols() {
-        let grants = plan_tokens(&config(), "base", 8453, "usdc=1000.5,mytoken=2").unwrap();
+        let config = config();
+        let plan = |spec| plan_tokens(&config, "base", &config.chains["base"], spec);
+        let grants = plan("usdc=1000.5,mytoken=2").unwrap();
         assert_eq!(grants[0].symbol, "USDC");
         assert_eq!(grants[0].decimals, Some(6));
         assert_eq!(
@@ -196,13 +198,9 @@ base = "0x00000000000000000000000000000000000c0de1"
         assert_eq!(grants[1].symbol, "MYTOKEN");
         assert_eq!(grants[1].decimals, None);
 
-        let err = |spec| {
-            plan_tokens(&config(), "base", 8453, spec)
-                .unwrap_err()
-                .to_string()
-        };
+        let err = |spec| plan(spec).unwrap_err().to_string();
         assert!(err("udsc=1").contains("did you mean @usdc?"));
         assert!(err("usdc=0.0000001").contains("more than 6 decimal places"));
-        assert!(plan_tokens(&config(), "base", 8453, "").unwrap().is_empty());
+        assert!(plan("").unwrap().is_empty());
     }
 }

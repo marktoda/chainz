@@ -220,8 +220,11 @@ impl State {
                 continue;
             };
             chain.block_time = old.block_time;
-            chain.balances = old.balances.clone();
-            chain.balances_at_ms = old.balances_at_ms;
+            // A sheet holds its amounts in the order of the chain's tokens.
+            if old.info.tokens == chain.info.tokens {
+                chain.balances = old.balances.clone();
+                chain.balances_at_ms = old.balances_at_ms;
+            }
             if old.source == chain.source {
                 chain.head = old.head.clone();
                 chain.fault = old.fault.clone();

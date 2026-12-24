@@ -108,7 +108,7 @@ fn registry_state() -> State {
         result: Ok(Sheet {
             via: Via::Multicall3,
             holders: vec![Holding {
-                signer: "deployer".into(),
+                holder: plan.holders()[0],
                 native: Some(native),
                 tokens: (0..tokens)
                     .map(|i| Some((i as u128 + 1) * 1_000_000))

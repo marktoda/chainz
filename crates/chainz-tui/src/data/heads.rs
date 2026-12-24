@@ -222,7 +222,7 @@ impl Poller {
     /// What an earlier poller learned about the chain carries over.
     pub(super) fn new(shared: Arc<Shared>, chain: ChainPlan, slot: u32, anchor_after: u8) -> Self {
         let learned = super::lock(&shared.clocks)
-            .get(&chain.info.name)
+            .get(&(chain.info.name.clone(), chain.info.id))
             .cloned()
             .unwrap_or_default();
         let offset = shared.tuning.stagger * slot;
@@ -299,7 +299,8 @@ impl Poller {
             Err(_) => self.failures.saturating_add(1),
         };
         self.retry_after = result.as_ref().err().and_then(|f| f.retry_after);
-        super::lock(&self.shared.clocks).insert(self.chain.info.name.clone(), self.learned.clone());
+        let chain = (self.chain.info.name.clone(), self.chain.info.id);
+        super::lock(&self.shared.clocks).insert(chain, self.learned.clone());
         Update::Head {
             chain: self.chain.info.name.clone(),
             source: self.chain.source,
