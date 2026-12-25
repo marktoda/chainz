@@ -347,55 +347,93 @@ fn update_sets_and_clears_the_parent() {
     assert!(!sb.config().contains("parent"));
 }
 
-/// The environment wins over `secrets.toml`, so a key just stored may not be
-/// the one used: every command that stores one says so, and so does `doctor`.
+/// The environment wins over `secrets.toml`, so a key goes to a variable the
+/// environment gives no other value: the key given is the key used.
 #[test]
-fn storing_a_key_the_environment_overrides_warns() {
+fn a_key_given_is_used_whatever_the_environment_holds() {
     let sb = Sandbox::new();
     sb.seed(&[("eth", 1)]);
-    let warning = |name: &str| format!("${name} is set to another value in your environment");
-    let run = |args: &[&str], env: &[(&str, &str)]| {
-        let out = sb.process().args(args).envs(env.to_vec()).output().unwrap();
+    let env = [
+        ("INFURA_KEY", "env-infura"),
+        ("ETHERSCAN_API_KEY", "env-scan"),
+    ];
+    let run = |args: &[&str]| {
+        let out = sb.process().args(args).envs(env).output().unwrap();
         assert!(out.status.success(), "{args:?}: {}", stderr(&out));
-        stderr(&out)
+        (stdout(&out), stderr(&out))
     };
     let key = "0123456789abcdef0123456789abcdef";
     let url = format!("https://mainnet.infura.io/v3/{key}");
-    let infura = [("INFURA_KEY", "another-key")];
-    let add: &[&str] = &["update", "eth", "--add-rpc", &url, "--no-check"];
-    let err = run(add, &infura);
-    assert!(err.contains(&warning("INFURA_KEY")), "{err}");
-    assert!(!err.contains("another-key") && !err.contains(key), "{err}");
+    run(&["update", "eth", "--rpc", &url, "--no-check"]);
+    let scan = |key: &str| run(&["update", "eth", "--explorer", "etherscan", "--api-key", key]).0;
+    scan("typed-1");
+    assert!(sb.config().contains("${INFURA_KEY_2}"), "{}", sb.config());
+    assert!(
+        sb.config().contains("${ETHERSCAN_API_KEY_2}"),
+        "{}",
+        sb.config()
+    );
+    // The same key again changes nothing; another replaces it in place.
+    let out = scan("typed-1");
+    assert!(out.contains("No changes"), "{out}");
+    scan("typed-2");
+    assert!(!sb.secrets().contains("ETHERSCAN_API_KEY_3"));
+    let print = "echo $ETH_RPC_URL $ETHERSCAN_API_KEY";
+    let (out, _) = run(&["exec", "eth", "--direct", "--", "sh", "-c", print]);
+    assert_eq!(out.trim(), format!("{url} typed-2"));
+}
 
-    let explorer: &[&str] = &[
+/// A key stored before the environment held another moves to a variable
+/// that gives it when it is given again.
+#[test]
+fn a_key_the_environment_hides_is_repointed_when_given_again() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1)]);
+    let set: &[&str] = &[
         "update",
         "eth",
         "--explorer",
         "etherscan",
         "--api-key",
-        "k1",
+        "typed",
     ];
-    let err = run(explorer, &[("ETHERSCAN_API_KEY", "k2")]);
-    assert!(err.contains(&warning("ETHERSCAN_API_KEY")), "{err}");
-
-    let set: &[&str] = &["var", "set", "INFURA_KEY", key];
-    let err = run(set, &infura);
-    assert!(err.contains(&warning("INFURA_KEY")), "{err}");
-    // The same value, or none, changes nothing.
-    for env in [&[("INFURA_KEY", key)][..], &[]] {
-        let err = run(set, env);
-        assert!(!err.contains("INFURA_KEY"), "{err}");
-    }
-
-    // `doctor` notes the ones the config uses.
-    sb.ok(&["var", "set", "UNUSED", "a"]);
+    sb.ok(set);
+    assert!(sb.config().contains("${ETHERSCAN_API_KEY}"));
     let out = sb
         .process()
-        .args(["doctor"])
-        .envs([("INFURA_KEY", "another-key"), ("UNUSED", "b")])
+        .args(set)
+        .env("ETHERSCAN_API_KEY", "env-scan")
         .output()
         .unwrap();
     let text = stdout(&out);
-    assert!(text.contains(&warning("INFURA_KEY")), "{text}");
-    assert!(!text.contains("UNUSED"), "{text}");
+    assert!(text.contains("stored in ${ETHERSCAN_API_KEY_2}"), "{text}");
+    assert!(sb.config().contains("${ETHERSCAN_API_KEY_2}"));
+}
+
+/// Where the user names the variable, the environment hiding its value is
+/// said: by `var set`, and by `doctor` for the ones the config uses.
+#[test]
+fn a_variable_the_environment_overrides_is_reported() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1)]);
+    let warning = "$INFURA_KEY is set to another value in your environment";
+    let run = |args: &[&str], env: &[(&str, &str)]| {
+        let out = sb.process().args(args).envs(env.to_vec()).output().unwrap();
+        format!("{}{}", stdout(&out), stderr(&out))
+    };
+    let set: &[&str] = &["var", "set", "INFURA_KEY", "stored-key"];
+    let out = run(set, &[("INFURA_KEY", "env-key")]);
+    assert!(out.contains(warning), "{out}");
+    assert!(!out.contains("env-key"), "{out}");
+    // The same value, or none, changes nothing.
+    for env in [&[("INFURA_KEY", "stored-key")][..], &[]] {
+        assert!(!run(set, env).contains(warning));
+    }
+
+    sb.ok(&["var", "set", "UNUSED", "a"]);
+    let url = "https://mainnet.infura.io/v3/${INFURA_KEY}";
+    sb.ok(&["update", "eth", "--add-rpc", url, "--no-check"]);
+    let out = run(&["doctor"], &[("INFURA_KEY", "env-key"), ("UNUSED", "b")]);
+    assert!(out.contains(warning), "{out}");
+    assert!(!out.contains("UNUSED"), "{out}");
 }

@@ -8,6 +8,7 @@ use crate::model::{
     BuiltinFit, Chain, Endpoint, Explorer, Record, RpcChoice, has_alias, is_header_name,
 };
 use crate::names;
+use crate::secrets::is_overridden;
 use anyhow::{Context as _, Result, anyhow, bail};
 use zeroize::Zeroizing;
 
@@ -648,7 +649,9 @@ impl Tx {
     }
 
     /// Store `key` for explorer `name` (`record`, which then references
-    /// it): in the variable its key names already, else in a new one.
+    /// it): in the variable its key names already, else in a new one. One
+    /// the environment overrides would not give `key`, so it gets a new
+    /// one too.
     /// Returns the variable, and the line saying what changed, if anything
     /// did.
     fn store_explorer_key(
@@ -666,16 +669,18 @@ impl Tx {
             .key
             .as_deref()
             .and_then(crate::template::sole_reference);
-        let var = match referenced {
-            Some(var) => var.to_string(),
-            // Every Etherscan explorer shares forge's variable.
-            None if record.is_etherscan() => record.key_var(name),
-            None => VarTable::with_vars(&vars).intern(&record.key_var(name), key),
+        // Every Etherscan explorer shares forge's variable.
+        let own = referenced.is_some() || record.is_etherscan();
+        let base = referenced.map_or_else(|| record.key_var(name), str::to_string);
+        let var = if own && !is_overridden(&self.env, &base, key) {
+            base
+        } else {
+            VarTable::with_vars(self.env, &vars).intern(&base, key)
         };
         let held = vars.get(&var).map(|v| v == key);
         self.set_var(&var, key)?;
         let change = match held {
-            Some(true) if referenced.is_some() => None,
+            Some(true) if referenced == Some(var.as_str()) => None,
             Some(false) => {
                 let config = self.config()?;
                 let chains = config

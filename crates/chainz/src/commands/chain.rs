@@ -494,7 +494,7 @@ pub fn add_to(chainz: &mut Chainz, args: &AddArgs, ask: &mut dyn Ask) -> Result<
     if let Some(var) = &report.api_key_var {
         println!("  explorer key: in ${var}");
     }
-    ui::report_asides(chainz, &report)?;
+    ui::report_asides(&report);
     if let Some(why) = &attached.signer_skipped {
         ui::warn_signerless(std::slice::from_ref(&short), why);
     }

@@ -22,9 +22,10 @@
 - `doctor` reports a literal credential in an explorer's API URL.
 - "Chain ID N is already configured" suggests `--parent` only for a chain
   that can be a parent, and `--parent` completes no forks.
-- Storing a key that an environment variable of the same name overrides
-  (`INFURA_KEY`, `ETHERSCAN_API_KEY`) warns that the stored one is not
-  used, and `doctor` notes it.
+- A key stored while an environment variable of the same name holds another
+  one (`INFURA_KEY`, `ETHERSCAN_API_KEY`) goes to a new variable
+  (`INFURA_KEY_2`), so the key given is the one used. `var set` warns and
+  `doctor` notes when the environment overrides a stored value.
 - `signer rm` and `signer migrate` keep a keyring entry another signer uses.
 - `serve` reports a broken config once per change to the file, not twice a
   second.

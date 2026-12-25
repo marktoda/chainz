@@ -305,7 +305,7 @@ fn credentials(chainz: &mut Chainz, fix: bool, report: &mut Report) -> Result<()
         return Ok(());
     };
     let vars = secrets.vars.clone();
-    let plan = extract::plan_secret_extraction(&config, &vars);
+    let plan = extract::plan_secret_extraction(&config, &vars, chainz.env());
     let mut found = 0;
     // Credentials in a URL that only a person can move (user info, a key
     // in the query or an unknown provider's path), one line per endpoint

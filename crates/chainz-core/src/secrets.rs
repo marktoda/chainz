@@ -187,6 +187,12 @@ pub(crate) fn env_value(env: &Env, name: &str) -> Option<String> {
     if enclosing { None } else { env.var(name) }
 }
 
+/// Whether `env` makes `${name}` something other than `stored`, its value in
+/// `secrets.toml`.
+pub(crate) fn is_overridden(env: &Env, name: &str, stored: &str) -> bool {
+    env_value(env, name).is_some_and(|value| value != stored)
+}
+
 /// Resolves `${NAME}` for one context: built-ins, then the environment,
 /// then `secrets.toml` (loaded lazily, only when the environment misses).
 ///

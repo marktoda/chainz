@@ -12,6 +12,7 @@
 //! [`Chainz::transact`]: crate::store::Chainz::transact
 
 use crate::address::Address;
+use crate::contract::Env;
 use crate::extract::{self, Moved, VarTable};
 use crate::labels::{ALL_CHAINS, AddressWrite, Held, scope_phrase};
 use crate::model::{Chain, Config, Endpoint, Explorer, Signer, not_found};
@@ -30,6 +31,7 @@ pub use chain_edit::{Attached, ChainEdit, EditReport, ExplorersAttached, Missing
 pub struct Tx {
     config: DocumentMut,
     secrets: DocumentMut,
+    env: Env,
 }
 
 /// What [`Tx::set_address`] or [`Tx::write_address`] did.
@@ -76,15 +78,19 @@ pub enum Users {
 
 impl Tx {
     /// Parse both documents; errors name the file but never quote it.
+    /// `env` is what `${VAR}` resolves against: new variables avoid the
+    /// names it overrides.
     pub(crate) fn parse(
         config: &str,
         config_path: &Path,
         secrets: &str,
         secrets_path: &Path,
+        env: Env,
     ) -> Result<Self> {
         Ok(Self {
             config: parse_document(config, config_path)?,
             secrets: parse_document(secrets, secrets_path)?,
+            env,
         })
     }
 
@@ -611,7 +617,7 @@ impl Tx {
         name: &str,
         endpoint: &mut Endpoint,
     ) -> Result<Vec<Moved>> {
-        let mut vars = VarTable::with_vars(&self.secrets()?.vars);
+        let mut vars = VarTable::with_vars(self.env, &self.secrets()?.vars);
         let moved = extract::extract_endpoint(chain, name, endpoint, &mut vars);
         self.put_created_vars(&vars)?;
         Ok(moved)
@@ -620,7 +626,8 @@ impl Tx {
     /// Move every literal secret in the config into variables (see
     /// [`extract::plan_secret_extraction`]). Returns what moved.
     pub fn extract_all_secrets(&mut self) -> Result<Vec<Moved>> {
-        let plan = extract::plan_secret_extraction(&self.config()?, &self.secrets()?.vars);
+        let plan =
+            extract::plan_secret_extraction(&self.config()?, &self.secrets()?.vars, self.env);
         self.put_created_vars(plan.vars())?;
         for (chain, name, endpoint) in &plan.endpoints {
             self.set_endpoint(chain, name, endpoint)?;
