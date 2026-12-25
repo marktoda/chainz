@@ -145,6 +145,7 @@ pub fn run(args: &DoctorArgs, ask: &mut dyn crate::prompt::Ask) -> Result<i32> {
 
     println!("{}", ui::section("credentials"));
     credentials(&mut chainz, fix, &mut report)?;
+    overridden_vars(&chainz, &report);
 
     println!("{}", ui::section("signers"));
     signers(chainz.config(), &mut report);
@@ -404,6 +405,17 @@ fn credentials(chainz: &mut Chainz, fix: bool, report: &mut Report) -> Result<()
         report.fixed(&m.to_string());
     }
     Ok(())
+}
+
+/// Variables the config uses whose stored value the environment overrides:
+/// a note, since the environment winning is the rule but easy to forget.
+fn overridden_vars(chainz: &Chainz, report: &Report) {
+    // Secrets that don't parse are reported already.
+    for name in chainz.overridden_vars().unwrap_or_default() {
+        if !chainz.config().var_uses(name).is_empty() {
+            report.note(&ui::overridden_var(name));
+        }
+    }
 }
 
 fn signers(config: &Config, report: &mut Report) {

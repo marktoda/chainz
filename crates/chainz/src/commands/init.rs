@@ -200,6 +200,7 @@ fn set_etherscan(chainz: &mut Chainz, key: Zeroizing<String>) -> Result<()> {
     );
     if let Some(var) = &attached.api_key_var {
         println!("  the key is in ${{{var}}} (secrets.toml)");
+        ui::warn_overridden(chainz, &[var])?;
     }
     Ok(())
 }

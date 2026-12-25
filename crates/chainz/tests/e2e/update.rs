@@ -346,3 +346,56 @@ fn update_sets_and_clears_the_parent() {
     assert!(out.contains("parent: eth → none"), "{out}");
     assert!(!sb.config().contains("parent"));
 }
+
+/// The environment wins over `secrets.toml`, so a key just stored may not be
+/// the one used: every command that stores one says so, and so does `doctor`.
+#[test]
+fn storing_a_key_the_environment_overrides_warns() {
+    let sb = Sandbox::new();
+    sb.seed(&[("eth", 1)]);
+    let warning = |name: &str| format!("${name} is set to another value in your environment");
+    let run = |args: &[&str], env: &[(&str, &str)]| {
+        let out = sb.process().args(args).envs(env.to_vec()).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        stderr(&out)
+    };
+    let key = "0123456789abcdef0123456789abcdef";
+    let url = format!("https://mainnet.infura.io/v3/{key}");
+    let infura = [("INFURA_KEY", "another-key")];
+    let add: &[&str] = &["update", "eth", "--add-rpc", &url, "--no-check"];
+    let err = run(add, &infura);
+    assert!(err.contains(&warning("INFURA_KEY")), "{err}");
+    assert!(!err.contains("another-key") && !err.contains(key), "{err}");
+
+    let explorer: &[&str] = &[
+        "update",
+        "eth",
+        "--explorer",
+        "etherscan",
+        "--api-key",
+        "k1",
+    ];
+    let err = run(explorer, &[("ETHERSCAN_API_KEY", "k2")]);
+    assert!(err.contains(&warning("ETHERSCAN_API_KEY")), "{err}");
+
+    let set: &[&str] = &["var", "set", "INFURA_KEY", key];
+    let err = run(set, &infura);
+    assert!(err.contains(&warning("INFURA_KEY")), "{err}");
+    // The same value, or none, changes nothing.
+    for env in [&[("INFURA_KEY", key)][..], &[]] {
+        let err = run(set, env);
+        assert!(!err.contains("INFURA_KEY"), "{err}");
+    }
+
+    // `doctor` notes the ones the config uses.
+    sb.ok(&["var", "set", "UNUSED", "a"]);
+    let out = sb
+        .process()
+        .args(["doctor"])
+        .envs([("INFURA_KEY", "another-key"), ("UNUSED", "b")])
+        .output()
+        .unwrap();
+    let text = stdout(&out);
+    assert!(text.contains(&warning("INFURA_KEY")), "{text}");
+    assert!(!text.contains("UNUSED"), "{text}");
+}

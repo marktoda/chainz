@@ -22,6 +22,9 @@
 - `doctor` reports a literal credential in an explorer's API URL.
 - "Chain ID N is already configured" suggests `--parent` only for a chain
   that can be a parent, and `--parent` completes no forks.
+- Storing a key that an environment variable of the same name overrides
+  (`INFURA_KEY`, `ETHERSCAN_API_KEY`) warns that the stored one is not
+  used, and `doctor` notes it.
 - `signer rm` and `signer migrate` keep a keyring entry another signer uses.
 - `serve` reports a broken config once per change to the file, not twice a
   second.

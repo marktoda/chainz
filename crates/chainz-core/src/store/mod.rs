@@ -292,6 +292,19 @@ impl Chainz {
         Ok(self.secrets.get_or_init(|| loaded))
     }
 
+    /// The variables of `secrets.toml` that the environment gives another
+    /// value, which is the one `${VAR}` resolves to.
+    pub fn overridden_vars(&self) -> Result<Vec<&str>> {
+        let vars = &self.secrets()?.vars;
+        Ok(vars
+            .iter()
+            .filter(|(name, stored)| {
+                crate::secrets::env_value(&self.env, name).is_some_and(|value| value != **stored)
+            })
+            .map(|(name, _)| name.as_str())
+            .collect())
+    }
+
     /// The `${VAR}` resolver for chain `chain_name` (ID `chain_id`): the
     /// built-ins `${CHAIN}` and `${CHAIN_ID}`, then variables as
     /// [`VarResolver`] looks them up (`secrets.toml` is read only if

@@ -92,6 +92,7 @@ fn set(args: &VarSetArgs) -> Result<i32> {
         "{} variable '{name}'",
         if existed { "Updated" } else { "Set" }
     );
+    ui::warn_overridden(&chainz, &[name])?;
     Ok(0)
 }
 

@@ -507,13 +507,38 @@ pub fn report_moved(moved: &[chainz_core::extract::Moved]) {
     }
 }
 
+/// Why the value stored for `${name}` is not the one used.
+pub fn overridden_var(name: &str) -> String {
+    format!(
+        "${name} is set to another value in your environment, which is used instead of the one in secrets.toml; unset it to use the stored one"
+    )
+}
+
+/// Warn (stderr) of the variables among `stored`, just written, whose
+/// value the environment overrides.
+pub fn warn_overridden(chainz: &chainz_core::Chainz, stored: &[&str]) -> anyhow::Result<()> {
+    for name in chainz.overridden_vars()? {
+        if stored.contains(&name) {
+            eprintln!("{}", ERR.warn(&overridden_var(name)));
+        }
+    }
+    Ok(())
+}
+
 /// What an edit did besides its changes: the secrets it moved, and its
 /// warnings (stderr).
-pub fn report_asides(report: &chainz_core::tx::EditReport) {
+pub fn report_asides(
+    chainz: &chainz_core::Chainz,
+    report: &chainz_core::tx::EditReport,
+) -> anyhow::Result<()> {
     report_moved(&report.moved);
+    let moved = report.moved.iter().map(|m| m.var.as_str());
+    let stored: Vec<&str> = moved.chain(report.api_key_var.as_deref()).collect();
+    warn_overridden(chainz, &stored)?;
     for warning in &report.warnings {
         eprintln!("{}", ERR.warn(warning));
     }
+    Ok(())
 }
 
 /// Print a core notice on stderr, `chainz: ` before each line.

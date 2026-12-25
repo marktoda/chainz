@@ -8,6 +8,7 @@ use crate::prompt::{Ask, Esc, SecretInput, StdinTrim, UrlPick, pick_or_url};
 use crate::select::pick_chain;
 use crate::{ui, view};
 use anyhow::Result;
+use chainz_core::Chainz;
 use chainz_core::model::{Config, RpcChoice};
 use chainz_core::resolve::{self, Policy};
 use chainz_core::secrets::Vars;
@@ -56,7 +57,7 @@ pub fn update(args: &UpdateArgs, ask: &mut dyn Ask) -> Result<i32> {
         super::check_added(&chainz, &name, chainz.config().chain(&name)?, &edit, None)?;
     }
     let report = chainz.transact(|tx| tx.edit_chain(&name, &edit))?;
-    print_report(&report);
+    print_report(&chainz, &report)?;
     Ok(0)
 }
 
@@ -106,10 +107,10 @@ fn build_edit(args: &UpdateArgs, headers: Vec<(String, String)>) -> ChainEdit {
     }
 }
 
-fn print_report(report: &EditReport) {
+fn print_report(chainz: &Chainz, report: &EditReport) -> Result<()> {
     if report.is_empty() {
         println!("No changes ('{}' already has these settings)", report.chain);
-        return;
+        return Ok(());
     }
     let created = report
         .created_explorer
@@ -117,7 +118,7 @@ fn print_report(report: &EditReport) {
         .map(|explorer| format!("created [explorers.{explorer}]"));
     let changes: Vec<String> = created.chain(report.changes.iter().cloned()).collect();
     println!("{}", ui::updated_chain(&report.chain, &changes));
-    ui::report_asides(report);
+    ui::report_asides(chainz, report)
 }
 
 // ----------------------------------------------------------------- menu
