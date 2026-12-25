@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.4.0 - 2026-12-24
 
 - A fork with its own chain ID gets its parent's `@labels` everywhere, not
   only in `exec`: `label ls --chain`, the `label` filter, completion,
@@ -8,7 +8,8 @@
 - A chain added with `--parent` is never offered what describes the public
   network it forks: `init` no longer attaches Etherscan to it,
   `doctor --discover` refuses it (its parent's public RPCs would have been
-  added as the fork's), and `add` gives it no chainlist name as an alias.
+  added as the fork's) and no longer suggests it when the fork's endpoints
+  fail, and `add` gives it no chainlist name as an alias.
 - Endpoint history is kept per URL: two chains with one ID and endpoint
   name (a fork and its parent) no longer erase each other's latency, errors
   and capability tags, and an open `top` no longer brings an old URL's
@@ -19,7 +20,8 @@
   and may use only `${CHAIN_ID}` and `${CHAIN}`; the key goes to the
   variable the explorer reads. `--no-explorer` with any of the others is a
   usage error. `add` prints the warnings `update` does.
-- `doctor` reports a literal credential in an explorer's API URL.
+- `doctor` reports a literal credential in an explorer's API URL, as in an
+  endpoint's: a problem, so it exits 1.
 - "Chain ID N is already configured" suggests `--parent` only for a chain
   that can be a parent, and `--parent` completes no forks.
 - `signer rm` and `signer migrate` keep a keyring entry another signer uses.
