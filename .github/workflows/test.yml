@@ -6,10 +6,18 @@ on:
 
 name: CI
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    name: Test Suite
-    runs-on: ubuntu-latest
+    name: Test Suite (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # v2 supports Linux and macOS only.
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout sources
         uses: actions/checkout@v4
@@ -17,11 +25,20 @@ jobs:
       - name: Install stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install strace (exec structural test)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y strace
+
+      - name: Install Foundry (anvil, for fork tests)
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Run cargo test
-        run: cargo test --all-targets
+      - name: Run tests
+        run: scripts/check.sh test
+        env:
+          CHAINZ_REQUIRE_TOOLS: "1"
 
   lints:
     name: Lints
@@ -38,29 +55,89 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Run cargo fmt
-        run: cargo fmt --all -- --check
-
-      - name: Run cargo clippy
-        run: cargo clippy --all-targets -- -D warnings
+      - name: Run fmt, clippy and rustdoc
+        run: scripts/check.sh lint
 
   msrv:
-    name: MSRV (1.88)
+    name: MSRV (rust-version in Cargo.toml)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout sources
         uses: actions/checkout@v4
 
+      - name: Read the MSRV from Cargo.toml
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
       - name: Install MSRV toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.88"
+          toolchain: ${{ steps.msrv.outputs.version }}
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
       - name: Run cargo check
-        run: cargo check --all-targets
+        run: cargo check --locked --workspace --all-targets
+
+  perf:
+    name: Hot-path perf gate vs the last release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v4
+        with:
+          # Every tag, to find the last release.
+          fetch-depth: 0
+
+      # What people run: the newest release.
+      - name: Checkout the baseline
+        run: git worktree add base "$(git tag -l 'v*' --sort=-v:refname | head -1)"
+
+      - name: Install stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install hyperfine
+        uses: taiki-e/install-action@v2
+        with:
+          tool: hyperfine@1.20.0
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            base
+
+      - name: Build the baseline and this commit
+        run: |
+          cargo build --release --locked -p chainz
+          # base/ has its own [workspace], so it builds as its own root.
+          cargo build --release --locked -p chainz --manifest-path base/Cargo.toml
+
+      - name: Run perf gate
+        run: scripts/perf-gate.sh base/target/release/chainz target/release/chainz
+
+      # Exits 1 when the gateway adds 1 ms or more to the p50 round trip
+      # (measured: under 0.1 ms).
+      - name: Gateway latency budget
+        run: cargo run --release --locked -p chainz-serve --example latency
+
+  package:
+    name: Package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v4
+
+      - name: Install stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify publishable packages
+        run: cargo package --locked --workspace
 
   audit:
     name: Security Audit

@@ -1,0 +1,553 @@
+//! Routing: pick the endpoints a request may use, try them in order, and
+//! record what happened.
+//!
+//! The rules, by request kind:
+//!
+//! | Request | Endpoints |
+//! | --- | --- |
+//! | read | the active endpoint, then each `failover` endpoint whose head is current |
+//! | send, or any method not known to be a read | the active endpoint only |
+//! | filter creation | the active endpoint only; the filter ID becomes sticky |
+//! | filter use | the endpoint that created the filter |
+//! | batch | the strictest rule among its calls |
+//! | pinned (`/<token>/<chain>/<endpoint>`) | that endpoint only |
+//!
+//! A read moves to the next endpoint only on: a connection error (including
+//! a response cut off mid-body), a timeout, HTTP 502/503/504, JSON-RPC
+//! `-32005`, or a 429 whose wait would take the request past
+//! [`SAME_ENDPOINT_WAIT`] on that endpoint. Whether a request is sent to the same
+//! endpoint again is [`SameEndpoint`]'s rule, the pinned fork proxy's too.
+//! A pinned request is answered within [`PINNED_DEADLINE`].
+//!
+//! Every send to an endpoint, retries included, first takes a slot from
+//! that endpoint's adaptive bucket, so requests that hit the same limit
+//! come back spaced out rather than all at once. A request with no other
+//! endpoint to go to queues in the bucket for up to [`MAX_QUEUE`]; past
+//! that it is answered 429 at once, with the bucket's wait as
+//! `Retry-After`.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use chainz_rpc::capabilities::Needs;
+use chainz_rpc::control::{MetricsSnapshot, RecordStatus, RequestRecord};
+use chainz_rpc::error::SERVER_ERROR;
+use chainz_rpc::upstream::{Answer, MAX_INSPECTED_BODY, SAME_ENDPOINT_WAIT};
+use chainz_rpc::{ErrorClass, HttpUpstream, RpcError, SameEndpoint};
+use hyper::StatusCode;
+use serde_json::Value;
+
+use crate::classify::{self, Kind, Params, Parsed};
+use crate::events::EventRing;
+use crate::http::{GATEWAY, Reply};
+use crate::inspector::Inspector;
+use crate::metrics::{Metrics, Sample};
+use crate::state::{ChainState, EndpointState, Snapshot};
+use crate::summary;
+use chainz_os::{now_ms, now_secs};
+
+/// The longest a request with nowhere else to go waits for a slot in the
+/// endpoint's bucket.
+pub const MAX_QUEUE: Duration = Duration::from_secs(10);
+/// The longest the router takes to answer a pinned request: past it the
+/// request fails as a timeout, so a client waiting on the gateway (a
+/// fork's proxy) knows how long that can be.
+pub const PINNED_DEADLINE: Duration = Duration::from_secs(60);
+
+/// How one request may be routed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Plan {
+    /// Active endpoint, then eligible failover endpoints.
+    Read(Needs),
+    /// Active endpoint only.
+    ActiveOnly,
+    /// One named endpoint only.
+    Sticky(String),
+}
+
+/// The request-independent state the router works with.
+pub struct Router {
+    snapshot: RwLock<Arc<Snapshot>>,
+    upstream: HttpUpstream,
+    metrics: Metrics,
+    inspector: Inspector,
+}
+
+/// A chain to route to, with the snapshot it came from.
+pub struct ChainHandle {
+    snapshot: Arc<Snapshot>,
+    chain: Arc<ChainState>,
+}
+
+impl std::fmt::Debug for Router {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Router").finish_non_exhaustive()
+    }
+}
+
+impl Router {
+    /// A router over `snapshot`, forwarding through `upstream` (whose
+    /// client sets the per-attempt timeout).
+    pub fn new(snapshot: Snapshot, upstream: HttpUpstream, inspector: Inspector) -> Self {
+        Router {
+            snapshot: RwLock::new(Arc::new(snapshot)),
+            upstream,
+            metrics: Metrics::default(),
+            inspector,
+        }
+    }
+
+    pub fn snapshot(&self) -> Arc<Snapshot> {
+        self.snapshot
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Replace the snapshot (reload).
+    pub fn set_snapshot(&self, snapshot: Snapshot) {
+        *self.snapshot.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(snapshot);
+    }
+
+    /// A chain of the current snapshot by name, alias or ID.
+    pub fn chain(&self, reference: &str) -> Option<ChainHandle> {
+        let snapshot = self.snapshot();
+        let chain = snapshot.chain(reference)?.clone();
+        Some(ChainHandle { snapshot, chain })
+    }
+
+    /// Both metrics windows at unix time `now`.
+    pub fn metrics(&self, now: u64) -> MetricsSnapshot {
+        self.metrics.snapshot(now)
+    }
+
+    /// The records behind `/_chainz/events`.
+    pub fn events(&self) -> &EventRing {
+        self.inspector.events()
+    }
+
+    /// Stop the request log; its writer drains and exits.
+    pub fn close_log(&self) {
+        self.inspector.close_log();
+    }
+
+    /// Route one request body for `chain`, optionally pinned to an endpoint.
+    pub async fn handle(&self, chain: ChainHandle, pin: Option<&str>, body: Bytes) -> Reply {
+        let ChainHandle { snapshot, chain } = chain;
+        let chain = &chain;
+        let started = Instant::now();
+        let at_ms = now_ms();
+        chain.touch(at_ms / 1000);
+        let parsed = match classify::parse(&body) {
+            Ok(parsed) => parsed,
+            Err((code, message)) => {
+                return Reply::error(StatusCode::BAD_REQUEST, &Value::Null, code, message);
+            }
+        };
+        let method = summary::method_label(&parsed);
+        let batch = summary::batch_methods(&parsed);
+        let mut params_summary = summary::summarize(&parsed, chain.id(), &snapshot.labels);
+        let id = parsed.reply_id();
+
+        let candidates = match self.candidates(chain, &parsed, pin) {
+            Ok(candidates) => candidates,
+            Err(message) => {
+                self.inspector.push(RequestRecord {
+                    id: 0,
+                    at_ms,
+                    chain: chain.name().to_string(),
+                    method,
+                    batch,
+                    params_summary,
+                    upstream: pin.unwrap_or(chain.active_name()).to_string(),
+                    attempts: 0,
+                    latency_ms: 0,
+                    status: RecordStatus::Error {
+                        class: ErrorClass::Unsupported,
+                        code: None,
+                    },
+                    response_bytes: 0,
+                });
+                return Reply::error(StatusCode::BAD_REQUEST, &id, SERVER_ERROR, &message);
+            }
+        };
+
+        let idempotent = parsed.calls().iter().all(|c| c.kind == Kind::Read);
+        let series = summary::metrics_key(&parsed);
+        let attempts = AtomicU32::new(0);
+        let trip = self.attempt(chain, &candidates, idempotent, &series, body, &attempts);
+        let outcome = match pin {
+            None => trip.await,
+            Some(pin) => tokio::time::timeout(PINNED_DEADLINE, trip)
+                .await
+                .unwrap_or_else(|_| Outcome {
+                    result: Err(RpcError::Timeout),
+                    endpoint: pin.to_string(),
+                }),
+        };
+        let (reply, status) = match outcome.result {
+            Ok(Answer { body, code }) => {
+                if code.is_none() {
+                    self.after_success(
+                        chain,
+                        &parsed,
+                        &body,
+                        &outcome.endpoint,
+                        &mut params_summary,
+                    );
+                }
+                let status = match code {
+                    None => RecordStatus::Ok,
+                    code => RecordStatus::Error {
+                        class: ErrorClass::Rpc,
+                        code,
+                    },
+                };
+                (Reply::ok(body), status)
+            }
+            Err(error) => {
+                let status = RecordStatus::Error {
+                    class: error.class(),
+                    code: None,
+                };
+                let upstream = format!("endpoint '{}'", outcome.endpoint);
+                (Reply::failure(&error, &id, GATEWAY, &upstream), status)
+            }
+        };
+        self.inspector.push(RequestRecord {
+            id: 0,
+            at_ms,
+            chain: chain.name().to_string(),
+            method,
+            batch,
+            params_summary,
+            upstream: outcome.endpoint,
+            attempts: attempts.into_inner(),
+            latency_ms: chainz_os::millis(started.elapsed()),
+            status,
+            response_bytes: reply.len() as u64,
+        });
+        reply
+    }
+
+    /// The endpoint this request goes to first, and where it may move on
+    /// to, in order.
+    fn candidates(
+        &self,
+        chain: &ChainState,
+        parsed: &Parsed,
+        pin: Option<&str>,
+    ) -> Result<Candidates, String> {
+        let only = |endpoint| Candidates {
+            first: endpoint,
+            then: Vec::new(),
+        };
+        if let Some(pin) = pin {
+            return Ok(only(chain.endpoint(pin)?));
+        }
+        match plan(chain, parsed)? {
+            Plan::Sticky(name) => Ok(only(chain.endpoint(&name)?)),
+            Plan::ActiveOnly => Ok(only(chain.active()?)),
+            Plan::Read(needs) => {
+                // Tagged endpoints only; the active endpoint also qualifies
+                // while its tags are unknown, and when nothing qualifies.
+                let active = chain.active()?;
+                let mut then: Vec<_> = chain
+                    .current_failovers()
+                    .filter(|e| e.supports(needs) == Some(true))
+                    .cloned()
+                    .collect();
+                let first = if active.supports(needs) != Some(false) || then.is_empty() {
+                    active
+                } else {
+                    then.remove(0)
+                };
+                Ok(Candidates { first, then })
+            }
+        }
+    }
+
+    /// Try each candidate in order; the last one's answer is final.
+    /// `attempts` counts upstream sends across endpoints.
+    async fn attempt(
+        &self,
+        chain: &ChainState,
+        candidates: &Candidates,
+        idempotent: bool,
+        method: &str,
+        body: Bytes,
+        attempts: &AtomicU32,
+    ) -> Outcome {
+        let trip = Trip {
+            chain,
+            method,
+            body,
+            attempts,
+        };
+        let alone = candidates.then.is_empty();
+        let mut endpoint = &candidates.first;
+        let mut next = candidates.then.iter();
+        loop {
+            let has_next = !next.as_slice().is_empty();
+            let rule = SameEndpoint::new(idempotent, alone);
+            let (result, shift) = self.try_endpoint(&trip, endpoint, has_next, rule).await;
+            match next.next() {
+                Some(following) if shift => endpoint = following,
+                _ => {
+                    return Outcome {
+                        result,
+                        endpoint: endpoint.name().to_string(),
+                    };
+                }
+            }
+        }
+    }
+
+    /// Send to one endpoint, sending again as long as `rule` says to, after
+    /// a slot in the endpoint's bucket each time (waiting up to
+    /// [`MAX_QUEUE`] for one when there is no next endpoint, else
+    /// [`SAME_ENDPOINT_WAIT`]). Returns the answer and whether the request should
+    /// move on to the next endpoint (only ever true when `has_next`).
+    async fn try_endpoint(
+        &self,
+        trip: &Trip<'_>,
+        endpoint: &EndpointState,
+        has_next: bool,
+        mut rule: SameEndpoint,
+    ) -> (Result<Answer, RpcError>, bool) {
+        let Trip {
+            chain,
+            method,
+            ref body,
+            attempts,
+        } = *trip;
+        let allowance = if has_next {
+            SAME_ENDPOINT_WAIT
+        } else {
+            MAX_QUEUE
+        };
+        loop {
+            // Every send takes a slot, retries included: requests that
+            // waited out the same 429 don't all retry at once.
+            let budget = allowance.saturating_sub(rule.waited());
+            match endpoint.acquire(Instant::now(), budget) {
+                Ok(wait) => {
+                    if !wait.is_zero() {
+                        tokio::time::sleep(wait).await;
+                        rule.spend(wait);
+                    }
+                }
+                Err(wait) => {
+                    // The bucket alone says the wait is too long: move on,
+                    // or tell the client how long to wait. Nothing was sent,
+                    // so this is no upstream attempt.
+                    self.metrics.record_refusal(
+                        now_secs(),
+                        chain.name(),
+                        endpoint.name(),
+                        method,
+                        has_next,
+                    );
+                    let error = RpcError::RateLimited {
+                        retry_after: Some(wait),
+                    };
+                    return (Err(error), has_next);
+                }
+            }
+            attempts.fetch_add(1, Ordering::Relaxed);
+            let sent = Instant::now();
+            let result = self.upstream.send(endpoint.target(), body.clone()).await;
+            let latency_ms = chainz_os::millis(sent.elapsed());
+            let mut sample = Sample {
+                latency_ms,
+                ..Sample::default()
+            };
+            // Whether another endpoint could take it instead.
+            let movable = match &result {
+                Ok(answer) => {
+                    sample.bytes = answer.body.len() as u64;
+                    if answer.is_rate_limited() {
+                        sample.error = Some(ErrorClass::Rpc);
+                    } else {
+                        endpoint.on_success();
+                    }
+                    answer.is_rate_limited()
+                }
+                Err(RpcError::RateLimited { .. }) => {
+                    endpoint.on_rate_limited(Instant::now());
+                    sample.error = Some(ErrorClass::RateLimited);
+                    sample.rate_limited = true;
+                    true
+                }
+                Err(error) => {
+                    sample.error = Some(error.class());
+                    error.is_transient()
+                }
+            };
+            // A rate limit is waited out here (keeping read-your-writes for
+            // nonce reads and receipt polling) before a read moves on.
+            let again = rule.again(&result);
+            let shift = again.is_none() && movable && has_next;
+            sample.failover = shift;
+            self.metrics
+                .record(now_secs(), chain.name(), endpoint.name(), method, &sample);
+            match again {
+                Some(wait) => tokio::time::sleep(wait).await,
+                None => return (result, shift),
+            }
+        }
+    }
+
+    /// Bookkeeping after a successful answer: sticky filters, and the real
+    /// transaction hash for a raw send.
+    fn after_success(
+        &self,
+        chain: &ChainState,
+        parsed: &Parsed,
+        body: &Bytes,
+        endpoint: &str,
+        params_summary: &mut String,
+    ) {
+        let calls = parsed.calls();
+        let interesting = calls.iter().any(|c| {
+            c.kind == Kind::FilterCreate || matches!(c.shape, Params::Uninstall | Params::RawTx)
+        });
+        if !interesting || body.len() > MAX_INSPECTED_BODY {
+            return;
+        }
+        let Ok(response) = serde_json::from_slice::<Value>(body) else {
+            return;
+        };
+        let responses: Vec<&Value> = match &response {
+            Value::Array(items) => items.iter().collect(),
+            other => vec![other],
+        };
+        for call in calls {
+            let Some(result) = responses
+                .iter()
+                .find(|r| r.get("id") == Some(&call.id))
+                .and_then(|r| r.get("result"))
+            else {
+                continue;
+            };
+            let params = call.shape;
+            if call.kind == Kind::FilterCreate {
+                if let Some(filter) = result.as_str() {
+                    chain.remember_filter(filter, endpoint);
+                }
+            } else if params == Params::Uninstall
+                && let Some(filter) = classify::filter_id(call)
+            {
+                chain.forget_filter(filter);
+            }
+            // The node's hash is authoritative (blob transactions hash
+            // differently from their network encoding). The `…Sync` form
+            // answers with the receipt.
+            if matches!(parsed, Parsed::Single(_))
+                && params == Params::RawTx
+                && let Some(hash) = result
+                    .as_str()
+                    .or_else(|| result.get("transactionHash")?.as_str())
+                    .and_then(tx_hash)
+            {
+                *params_summary = format!("tx {hash}");
+            }
+        }
+    }
+}
+
+/// One request on its way through its candidate endpoints.
+struct Trip<'a> {
+    chain: &'a ChainState,
+    method: &'a str,
+    body: Bytes,
+    attempts: &'a AtomicU32,
+}
+
+/// Where a request may go.
+struct Candidates {
+    first: Arc<EndpointState>,
+    /// Where it may move on to, in order.
+    then: Vec<Arc<EndpointState>>,
+}
+
+/// What [`Router::attempt`] ended with.
+struct Outcome {
+    /// The upstream's answer, or the last error.
+    result: Result<Answer, RpcError>,
+    /// The endpoint that answered or failed last.
+    endpoint: String,
+}
+
+/// A transaction hash as a node returns it (`0x` and 64 hex digits),
+/// lowercased; `None` for anything else.
+fn tx_hash(result: &str) -> Option<String> {
+    let digits = result.strip_prefix("0x")?;
+    (digits.len() == 64 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| result.to_ascii_lowercase())
+}
+
+/// Decide the routing rule for a request: the strictest among its calls.
+fn plan(chain: &ChainState, parsed: &Parsed) -> Result<Plan, String> {
+    let mut needs = Needs::default();
+    let mut active_only = false;
+    let mut sticky: Option<String> = None;
+    for call in parsed.calls() {
+        match call.kind {
+            Kind::Read => needs = needs.union(classify::needs(call, chain.head())),
+            Kind::ActiveOnly | Kind::FilterCreate => active_only = true,
+            Kind::FilterUse => {
+                match classify::filter_id(call).and_then(|id| chain.filter_endpoint(id)) {
+                    Some(endpoint) => match &sticky {
+                        Some(other) if *other != endpoint => {
+                            return Err(
+                                "batch uses filters created on different endpoints".to_string()
+                            );
+                        }
+                        _ => sticky = Some(endpoint),
+                    },
+                    // Not created through this gateway: the active endpoint
+                    // is the only one that could know it.
+                    None => active_only = true,
+                }
+            }
+        }
+    }
+    match sticky {
+        Some(endpoint) if active_only && endpoint != chain.active_name() => Err(format!(
+            "batch mixes a filter created on endpoint '{endpoint}' with calls bound to the active endpoint '{}'",
+            chain.active_name()
+        )),
+        Some(endpoint) => Ok(Plan::Sticky(endpoint)),
+        None if active_only => Ok(Plan::ActiveOnly),
+        None => Ok(Plan::Read(needs)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tx_hash_is_checked_not_sliced() {
+        let hash = format!("0x{}", "aB".repeat(32));
+        assert_eq!(tx_hash(&hash), Some(hash.to_ascii_lowercase()));
+        // 66 bytes, but a multi-byte character straddles byte 2.
+        let straddle = format!("a\u{e9}{}", "b".repeat(63));
+        assert_eq!(straddle.len(), 66);
+        assert_eq!(tx_hash(&straddle), None);
+        for bad in [
+            String::new(),
+            "0x".to_string(),
+            "0x12".to_string(),
+            format!("0X{}", "a".repeat(64)),
+            format!("0x{}", "g".repeat(64)),
+            format!("0x{}", "a".repeat(65)),
+            format!("0x{}\u{e9}", "a".repeat(62)),
+        ] {
+            assert_eq!(tx_hash(&bad), None, "{bad}");
+        }
+    }
+}

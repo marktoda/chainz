@@ -1,0 +1,190 @@
+//! Golden tests for `--once`: the text tables and the JSON document, from
+//! fixed states and a fixed clock. Regenerate with `CHAINZ_BLESS=1`.
+
+use chainz_core::StorePaths;
+use chainz_core::{Chainz, LoadMode};
+use chainz_rpc::{ErrorClass, HealthStore};
+
+use crate::data::testing::{chains_only, plan, short_tempdir};
+use crate::model::{Fault, Head, Holding, Sheet, State, Update, Via};
+use crate::plan::Plan;
+use crate::ui::tests::{NOW, fixture, with_gateway};
+
+/// A plan built by [`Plan::build`] from a real config: registry tokens,
+/// native symbols and URL redaction as the dashboard really derives them.
+fn registry_plan() -> Plan {
+    let dir = short_tempdir();
+    let paths = StorePaths::in_dir(dir.path().join("config"));
+    chainz_os::write_private(
+        paths.config(),
+        r#"version = 2
+default = "base"
+
+[chains.eth]
+id = 1
+aliases = ["mainnet"]
+rpc = "infura"
+failover = ["llama"]
+
+[chains.eth.rpcs]
+infura = "https://mainnet.infura.io/v3/${INFURA_KEY}"
+llama = "https://eth.llamarpc.com"
+alchemy = "https://eth-mainnet.g.alchemy.com/v2/0123456789abcdef0123456789abcdef"
+stream = "wss://eth.example.org/ws/hunter2"
+
+[chains.base]
+id = 8453
+rpc = "public"
+
+[chains.base.rpcs]
+public = "https://mainnet.base.org"
+
+[chains.gnosis]
+id = 100
+rpc = "public"
+
+[chains.gnosis.rpcs]
+public = "https://rpc.gnosischain.com"
+
+[chains.polygon]
+id = 137
+rpc = "public"
+
+[chains.polygon.rpcs]
+public = "https://polygon-rpc.com"
+
+[chains.celo]
+id = 42220
+rpc = "forno"
+
+[chains.celo.rpcs]
+forno = "https://forno.celo.org"
+
+[chains.devnet]
+id = 31337
+rpc = "local"
+
+[chains.devnet.rpcs]
+local = "http://127.0.0.1:8545"
+
+[signers.deployer]
+backend = "keyring"
+address = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+
+[signers.cold]
+backend = "keyring"
+"#
+        .as_bytes(),
+    )
+    .unwrap();
+    chainz_os::write_private(paths.secrets(), b"[vars]\nINFURA_KEY = \"s3cr3t\"\n").unwrap();
+    let chainz = Chainz::open_at(paths, LoadMode::Strict).unwrap();
+    Plan::build(&chainz, false)
+}
+
+/// The registry plan with heads and balances on most chains.
+fn registry_state() -> State {
+    let plan = registry_plan();
+    let mut state = State::new(&plan, &HealthStore::empty());
+    let ether = 1_000_000_000_000_000_000u128;
+    let source = |chain: &str| plan.chain(chain).unwrap().source;
+    let head = |chain: &str, number: u64, ms: u32| Update::Head {
+        chain: chain.into(),
+        source: source(chain),
+        at_ms: NOW,
+        via_gateway: false,
+        result: Ok(Head {
+            number,
+            timestamp: Some(NOW / 1_000 - 3),
+            base_fee: Some(1_500_000_000),
+            latency_ms: ms,
+        }),
+        block_time: Some(5.0),
+    };
+    let sheet = |chain: &str, native: u128, tokens: usize| Update::Balances {
+        chain: chain.into(),
+        source: source(chain),
+        at_ms: NOW - 5_000,
+        result: Ok(Sheet {
+            via: Via::Multicall3,
+            holders: vec![Holding {
+                holder: plan.holders()[0],
+                native: Some(native),
+                tokens: (0..tokens)
+                    .map(|i| Some((i as u128 + 1) * 1_000_000))
+                    .collect(),
+            }],
+        }),
+    };
+    for (chain, number) in [
+        ("eth", 23_000_000),
+        ("base", 38_000_000),
+        ("gnosis", 41_000_000),
+    ] {
+        state.apply(head(chain, number, 70));
+    }
+    state.apply(Update::Head {
+        chain: "devnet".into(),
+        source: source("devnet"),
+        at_ms: NOW,
+        via_gateway: false,
+        result: Err(Fault::new(
+            ErrorClass::Connect,
+            "could not connect to endpoint",
+        )),
+        block_time: None,
+    });
+    let tokens = |chain: &str| plan.chain(chain).unwrap().info.tokens.len();
+    for (chain, native) in [
+        ("eth", ether / 4),
+        ("base", ether * 3),
+        ("gnosis", ether * 12),
+        ("polygon", chainz_rpc::hex::SATURATED),
+        ("celo", 0),
+    ] {
+        state.apply(sheet(chain, native, tokens(chain)));
+    }
+    state.apply(Update::Balances {
+        chain: "devnet".into(),
+        source: source("devnet"),
+        at_ms: NOW,
+        result: Err(Fault::new(
+            ErrorClass::Connect,
+            "could not connect to endpoint",
+        )),
+    });
+    state
+}
+
+/// Every state the golden files cover, by name.
+fn states() -> Vec<(&'static str, State)> {
+    vec![
+        (
+            "empty",
+            State::new(&chains_only(vec![]), &HealthStore::empty()),
+        ),
+        (
+            "empty-with-signers",
+            State::new(&plan(vec![]), &HealthStore::empty()),
+        ),
+        ("fixture", fixture()),
+        ("gateway", with_gateway(fixture())),
+        ("registry", registry_state()),
+    ]
+}
+
+#[test]
+fn once_text_matches_the_golden_files() {
+    for (name, state) in states() {
+        chainz_testkit::golden!(&format!("once/{name}.txt"), &crate::once::text(&state, NOW));
+    }
+}
+
+#[test]
+fn once_json_matches_the_golden_files() {
+    for (name, state) in states() {
+        let snapshot = crate::snapshot::Snapshot::new(&state, NOW);
+        let json = serde_json::to_string_pretty(&snapshot).unwrap() + "\n";
+        chainz_testkit::golden!(&format!("once/{name}.json"), &json);
+    }
+}

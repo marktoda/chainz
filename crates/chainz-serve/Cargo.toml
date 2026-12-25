@@ -1,0 +1,32 @@
+[package]
+name = "chainz-serve"
+description = "The chainz local RPC gateway and fork proxy. Internal to chainz: no stable API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chainz-core.workspace = true
+chainz-rpc.workspace = true
+chainz-os.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "http1", "server-graceful"] }
+http-body-util = "0.1"
+sha3.workspace = true
+rand.workspace = true
+
+[features]
+# `testing::ControlServer`: the control handler over canned state, for
+# tests of control clients.
+testing = []
+
+[dev-dependencies]
+chainz-testkit.workspace = true
+tempfile.workspace = true

@@ -1,0 +1,23 @@
+[package]
+name = "chainz-rpc"
+description = "JSON-RPC client, endpoint health and the gateway control protocol for chainz. Internal to chainz: no stable API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+chainz-os.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+bytes.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+chainz-testkit.workspace = true
+sha3.workspace = true
+tempfile.workspace = true

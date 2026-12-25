@@ -1,359 +1,404 @@
 # Chainz
 
-A CLI tool for managing EVM chain configurations
-
-## Features
-
-- Interactive chain discovery and configuration (backed by [chainlist](https://chainid.network), cached locally)
-- Short chain names with aliases and prefix matching (`chainz exec eth`)
-- RPC health checking (`chainz doctor`, with `--fix` failover to healthy RPCs)
-- Safe-by-default private key management (OS keyring, encrypted, 1Password, explicit plaintext)
-- Multiple RPC support per chain and a configurable default chain
-- RPC-only chain configurations when signing is not needed
-- Environment variable interpolation
-- Command execution with chain-specific variable expansion
-- Shell completions and `--json` output for scripting
-
-## Installation
-
-Requires Rust 1.88+.
+A local multichain workbench for EVM development. Chainz keeps one source of
+truth for your chains, endpoints, signers and addresses, and hands that
+context to the tools you already use:
 
 ```bash
-git clone https://github.com/marktoda/chainz.git
-cd chainz
-cargo install --path .
+chainz exec base -- cast balance @wallet
+chainz exec arb  -- forge script Deploy --broadcast
 ```
 
-## Quick Start
+Around that sit three optional extras: a local RPC gateway (`serve`), a live
+dashboard (`top`) and disposable anvil forks (`fork`).
+
+> **Upgrading from 0.4?** Your `config.json` is migrated automatically the
+> first time 2.0 runs. See [Upgrading from 0.4](#upgrading-from-04).
+
+## Install
+
+Linux and macOS. Needs Rust 1.90 or later:
 
 ```bash
-# Initialize with interactive wizard
-chainz init
-
-# Add a new chain
-chainz add
-
-# List configured chains
-chainz list
-
-# Inspect one chain in detail
-chainz show ethereum
-
-# Removal requires an exact primary name or chain ID
-chainz remove ethereum
-
-# Execute a command for a given chain (prefix matching works)
-chainz exec eth -- cast block-number
-21532741
-
-# Set a default chain, then omit it
-chainz use ethereum
-chainz exec -- cast block-number
-
-# Check config and RPC health; switch dead RPCs to healthy ones
-chainz doctor --fix
-
-# Open a subshell with chain environment (prompt shows the chain)
-chainz shell ethereum
-
-# Install shell completions (zsh example)
-chainz completions zsh > ~/.zfunc/_chainz
+cargo install chainz --locked
 ```
 
-## Usage
+or with Nix: `nix profile install github:marktoda/chainz`. Forks also need
+[Foundry](https://getfoundry.sh)'s `anvil` on `PATH`.
 
-### Adding Chains
+## Quick start
 
-Chainz provides an interactive wizard for adding chains:
+With nothing configured, `chainz` prints:
+
+```
+Quick start:
+  chainz signer add deployer               # store a key (OS keyring by default)
+  chainz add base                          # add a chain from chainlist; the signer attaches
+  chainz exec base -- cast block-number    # run a tool with the chain's context
+On a terminal, `chainz init` walks through the same steps.
+```
+
+`signer add` asks for the key on a terminal; in a script, pipe it:
+`printf %s "$KEY" | chainz signer add deployer --stdin`. The first signer
+attaches to every chain that has none, and `add` attaches the only signer
+and, once it is configured, the `etherscan` explorer. More setup:
 
 ```bash
-> chainz add
-Chain Selection
-══════════════════════════════════════════════════════
-? Type to search and select a chain
-> ethereum (1)
-  optimism (10)
-  arbitrum (42161)
-  polygon (137)
-  ...
-
-RPC Configuration
-══════════════════════════════════════════════════════
-Testing RPCs...
-13 of 18 RPCs healthy
-? Select an RPC
-> RPC 1 · https://…alchemy.com/… (120ms)
-  RPC 2 · https://…llamarpc.com (184ms)
-
-Key Configuration
-══════════════════════════════════════════════════════
-? Select a key
-> default (0x123...789)
-  deployer (0xabc...def)
-  Add new key
-
-Chain added: ethereum (ChainId: 1)
+printf %s "$KEY" | chainz var set INFURA_KEY --stdin
+chainz update base --rpc 'https://base-mainnet.infura.io/v3/${INFURA_KEY}'
+printf %s "$ETHERSCAN_KEY" | chainz update base --explorer etherscan --api-key-stdin
+chainz use base                 # the default chain, for `chainz exec -- …`
+chainz ls                       # every chain
+chainz ls base                  # one chain, with each endpoint's health
+chainz doctor                   # check everything
 ```
 
-### Managing Chains
+Then load [completions](#completions).
 
-`list` is a compact index; the active RPC is redacted so credential-bearing
-URLs are safe to display. The `*` marks the default chain:
+A chain can be named by its short name, an alias, its chain ID, an
+unambiguous prefix or a live fork's name. Well-known long names
+(`ethereum`, `arbitrum`, `optimism`…) find the configured chain with that
+ID, so `arbitrum` means your `arb`. `rm` takes only an exact name or ID.
+With no chain argument, chainz uses `$CHAINZ_CHAIN` (set inside an `exec`
+subshell), then the default from `chainz use`, then asks on a terminal.
+
+## exec: run a tool with chain context
+
+`chainz exec CHAIN -- CMD…` (or `chainz x`) resolves the chain, exports its
+context, rewrites `@tokens` in the arguments, then **replaces itself** with
+the command (`execvp`): signals, exit status and TTYs behave as if you had
+run the command directly. Chainz adds about 3 ms.
+
+| Variable | Value |
+| --- | --- |
+| `ETH_RPC_URL` | the active endpoint, or the gateway URL while `serve` runs |
+| `ETH_RPC_HEADERS` | endpoint headers (direct connections only) |
+| `CHAIN_ID`, `CHAINZ_CHAIN` | chain ID and short name |
+| `ETHERSCAN_API_KEY` | the chain's explorer key |
+| `VERIFIER_URL`, `VERIFIER_API_KEY` | for explorers other than Etherscan |
+| `ETH_FROM`, `WALLET_ADDRESS` | the signer's cached address |
+| `ETH_KEYSTORE` | the keystore path, for keystore signers |
+| `RAW_PRIVATE_KEY` | only with `--expose-key` |
+
+| Token | Expands to |
+| --- | --- |
+| `@rpc`, `@chainid`, `@chain` | endpoint URL, chain ID, short name |
+| `@wallet`, `@funder` | the chain's signer's address, or a named signer's |
+| `@explorer`, `@explorer_key` | verifier URL and key |
+| `@usdc`, `@myrouter` | a label on this chain |
+| `@usdc:arb` | a label on another chain |
+| `@@` | a literal `@` |
+
+An argument that is only an unknown token is an error with a suggestion
+(`@udsc`: did you mean `@usdc`?). Inside a longer argument (`foo@bar.com`,
+`@uniswap/v3-core`) an unknown token is left alone.
 
 ```bash
-> chainz list
-  CHAIN      ID  RPC                             KEY
-* ethereum    1  https://…llamarpc.com           default
-  optimism   10  https://…optimism.io            —
-* default chain
+chainz exec base -- cast call @usdc 'balanceOf(address)(uint256)' @wallet
+chainz exec eth --signer funder -- cast send @wallet --value 1ether
+chainz exec op --rpc llama -- cast block-number                  # another endpoint
+chainz exec op --rpc http://127.0.0.1:8545 -- cast block-number  # a URL, this run only
+chainz exec base --explain -- forge script Deploy                # show, don't run
+chainz x base                       # no command: a subshell with the context
+eval "$(chainz env base)"           # or export it into this shell
 ```
 
-Use `show` for one chain's details, or `list --verbose` for all details.
-Both support the explicit `--show-secrets` escape hatch:
+Name several chains (or pass `--all`) to run the command on each of them
+at the same time, each with its own context and tokens:
 
 ```bash
-chainz show ethereum
-chainz show ethereum --json
-chainz list --verbose
+chainz x eth,base,arb -- cast block-number
+chainz x --all -- cast balance @wallet --ether
 ```
 
-Update interactively, or target a chain and make a direct change:
+Each line of output comes behind its chain's name (`name<TAB>line` in a
+pipe), in the order the chains were given, and the exit code is the first
+failing chain's. The commands get no stdin, and their output is a pipe, so
+a tool that colours only on a terminal prints plain.
+
+Only `--expose-key` unlocks a key; everything else uses the signer's cached
+address.
+
+## Chains and endpoints
+
+`update` changes any of a chain's settings in one atomic write. With no
+flags on a terminal it opens a menu.
 
 ```bash
-> chainz update
-? Select chain to update
-? What would you like to update?
-> RPC URL
-  Key
-  Verification
-  Rename
-  Save and finish
-
-> chainz update ethereum --name eth --no-key
-> chainz update eth --rpc-url https://eth.llamarpc.com
+chainz update eth --rpc infura                      # activate an endpoint by name
+chainz update eth --rpc https://gw/rpc/1 --header 'x-key: ${GW}'   # add, check, activate
+chainz update eth --add-rpc llama=https://eth.llamarpc.com          # add a spare
+chainz update eth --rpc llama --rm-rpc infura       # replace the active endpoint
+chainz update eth --failover llama,ankr             # what the gateway may fall back to
+chainz update eth --signer deployer --explorer etherscan
+chainz update eth --name ethereum --alias main
+chainz edit eth                                     # the chain's table in $EDITOR
 ```
 
-Chains may omit a key entirely. This is useful for read-only RPC commands;
-`@wallet`, `@key`, and `--expose-key` fail with a clear message until a key is
-attached.
+### Custom chains and remote forks
 
-### Executing Commands
-
-Execute commands with chain-specific variables expanded. Chains can be
-referenced by name, alias, unambiguous prefix, or chain ID:
+Any chain can be added by hand with its ID, a name and a URL:
+`chainz add 4242 --name devnet --url http://10.0.0.5:8545`. On a
+terminal, `chainz add` with no chain opens the picker, whose first entry,
+"Custom chain", asks for the RPC URL, reads the chain ID from it, and
+asks for the rest (whether it is a fork, a name, an explorer). A fork that
+lives somewhere else (a Tenderly virtual testnet, an anvil on another
+machine) names the chain it forks with `--parent`:
 
 ```bash
-> chainz exec 1 -- cast block-number
-21532741
-
-> chainz exec eth -- cast balance @wallet
-1.5 ETH
-
-> chainz exec 10 -- forge script Deploy
+chainz add --parent eth --name vnet --url https://virtual.mainnet.rpc.tenderly.co/<id>
+chainz update vnet --explorer vnet --explorer-api https://virtual.mainnet.rpc.tenderly.co/<id>/verify/etherscan \
+  --explorer-url https://dashboard.tenderly.co/explorer/vnet/<id>
+printf %s "$TENDERLY_ACCESS_KEY" | chainz update vnet --api-key-stdin
+chainz exec vnet -- forge script Deploy --broadcast --verify --verifier-url @explorer --etherscan-api-key @explorer_key
 ```
 
-Set a default chain to omit the chain argument entirely:
+- With no chain ID given, the fork runs as its parent's ID (`add 73571
+  --parent eth …` for a fork with its own). The endpoint's ID is checked.
+- A fork sharing its parent's ID is reached by name only: `exec 1` is
+  always `eth`. Its signatures would replay on `eth`, so `--expose-key` is
+  refused there (and `ETH_KEYSTORE` is not exported), and so is a label
+  on it (it would apply on `eth` too).
+- `@usdc` and your other labels resolve on the fork's own ID first, then
+  on its parent's.
+- A fork gets no default explorer; `--explorer-api` defines one (one per
+  virtual testnet, since each has its own verifier URL).
+
+`doctor` checks files, config, credentials, signers and every chain's
+active endpoint, and exits 1 while a problem is left. Given a chain, it
+probes, ranks and tags all of that chain's endpoints.
 
 ```bash
-> chainz use ethereum
-Default chain set to 'ethereum'
-> chainz exec -- cast block-number
-21532741
+chainz doctor --fix            # fix file modes, move literal credentials into variables, swap dead endpoints
+chainz doctor base --fix       # activate the best endpoint, propose a failover list
+chainz doctor base --discover  # add public endpoints from chainlist that answer
 ```
 
-Available expansions:
-- `@wallet` — Wallet address
-- `@rpc` — RPC URL
-- `@chainid` — Chain ID
-- `@chainname` — Chain name
-- `@key` — Private key
-
-`@key` is retained for compatibility but exposes the private key in child
-process arguments. Prefer env-only exposure when a tool accepts environment
-variables:
+## Labels
 
 ```bash
-chainz exec ethereum --expose-key -- sh -c 'PRIVATE_KEY="$RAW_PRIVATE_KEY" forge script Deploy'
+chainz label add myrouter 0x… --chain base
+chainz label add my-safe 0x… --all-chains
+chainz label ls --builtin                  # yours, plus the built-in tokens
+chainz label 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913   # what is this?
+cast logs … | chainz label --chain base    # 0x… → usdc(0x…)
+chainz label import .                      # contracts from Foundry's broadcast/
 ```
 
-Chainz resolves a key once and injects only what was requested: using
-`@wallet` does not put `RAW_PRIVATE_KEY` in the child environment. If a shell
-expands `$RAW_PRIVATE_KEY` into a downstream command argument, that downstream
-argument can still be visible to other processes.
+Built-in labels cover major tokens (`weth`, `usdc`, `usdce`, `usdt`, `wbtc`,
+`dai`) where they exist; your own labels take precedence. `label import`
+names each contract a `forge script --broadcast` run deployed, on the chain
+it ran on; `--dry-run` shows the plan.
 
-Override the key for a single command:
+## Signers
+
+| Backend | Key lives in |
+| --- | --- |
+| `keyring` (default) | the OS keyring (`encrypted` where there is none) |
+| `encrypted` | `secrets.toml`, password-encrypted |
+| `1password` | a 1Password item (`--vault`, `--item`) |
+| `keystore` | a Foundry keystore, unlocked by cast or forge, never by chainz |
+| `plaintext` | `secrets.toml`, only if you ask for it |
+
+A Foundry keystore made by `cast wallet new` has no address field; pass
+`--address "$(cast wallet address --keystore PATH)"`. `signer migrate`
+moves plaintext keys into safe storage; `signer migrate NAME --to BACKEND`
+with the signer's own backend unlocks it once to cache a missing address.
+Give keys and variable values on
+stdin (`--stdin`): an argument works but warns, since it shows in shell
+history and `ps`.
+
+## serve: local RPC gateway
 
 ```bash
-> chainz exec ethereum -k deployer -- forge script Deploy
+chainz serve            # foreground, with a live summary line
+chainz serve --detach   # background; then `serve status`, `serve stop`
+chainz serve log -f --chain base --method eth_call
 ```
 
-### Chain Shells
+A loopback proxy on `127.0.0.1:18545`. While it runs, `exec` goes through
+it (`--direct` bypasses it), and you get:
 
-`chainz shell [chain]` opens your `$SHELL` with the chain's environment
-(`ETH_RPC_URL`, `CHAIN_ID`, `CHAIN_NAME`, `VERIFIER_*`, `CHAINZ_CHAIN`) —
-private keys are never injected. Shells that honor an inherited `PS1` get
-a `(⛓ ethereum)` prefix, but interactive shells often reset `PS1` from rc
-files, so this isn't reliable everywhere. For a prompt that always works
-(zsh, starship, or a customized bash), key off `CHAINZ_CHAIN` instead, e.g.:
+- **Failover you approve.** Reads fall back only to the endpoints in the
+  chain's `failover` list. Transactions are never retried or sent
+  elsewhere.
+- **Rate-limit smoothing** per endpoint, waiting out short `Retry-After`s.
+- **An inspector**: every request, with addresses shown as labels
+  (`eth_call → @usdc.balanceOf`). `--log FILE` appends JSONL.
+- **Metrics**: requests, errors, p50 and p95 latency, 429s and failovers per
+  chain, endpoint and method.
 
-```toml
-# starship.toml
-[env_var.CHAINZ_CHAIN]
-format = "\\(⛓ $env_value\\) "
-```
+Each start mints a random token for its URLs
+(`http://127.0.0.1:18545/<token>/base`); endpoint secrets and headers never
+leave the gateway. Config changes apply live.
 
-### Managing Keys
-
-Add and manage private keys. Without `--type`, Chainz uses the OS keyring when
-available and otherwise uses password-encrypted storage. Plaintext requires an
-explicit `--type private-key`:
+## top: live dashboard
 
 ```bash
-> chainz key add deployer
-Enter private key: ****
-Added key 'deployer'
-
-> chainz key list
-Stored keys:
-- default (0x123...789, keyring)
-- deployer (0xabc...def, encrypted)
+chainz top                 # interactive
+chainz top --once --json   # one snapshot, for scripts
 ```
 
-Read key material from stdin in scripts so it does not enter shell history or
-process listings:
+Tabs for chains (head, block age, base fee, active endpoint and latency),
+one chain's endpoints (health and capability tags; `s` activates one),
+signer balances, and gateway traffic while `serve` runs.
+
+## fork: disposable anvil forks
 
 ```bash
-> printf '%s\n' "$PRIVATE_KEY" | chainz key add ci-key --stdin
-Added key 'ci-key'
+$ chainz fork base --fund usdc=10000,weth=5
+base-fork  http://127.0.0.1:8601  block 38,112,904  chain 8453
+
+$ chainz exec base-fork -- cast send @usdc 'transfer(address,uint256)' @myrouter 1e6 --unlocked
+$ chainz fork ls
+$ chainz fork stop base-fork        # or Ctrl-C, or --all
 ```
 
-On a headless machine without an OS keyring, the safe encrypted fallback needs
-an interactive password prompt and exits clearly instead of hanging. Scripts
-that deliberately accept plaintext storage can opt in explicitly:
-
-```bash
-printf '%s\n' "$PRIVATE_KEY" | chainz key add ci-key --stdin --type private-key
-```
-
-Migrate one key, or every plaintext key, into safe storage:
-
-```bash
-chainz key migrate default
-chainz key migrate --all --to encrypted
-```
-
-Removing an attached key is blocked by default. Use `--force` to detach it
-from every referencing chain before removal.
-
-### Health Checks
-
-`chainz doctor` checks key storage, key references, and RPC connectivity for
-every chain (concurrently). With `--fix`, any dead selected RPC is switched to
-a healthy alternative from that chain's RPC list. Exits nonzero when failures
-are found, so it can gate scripts. Interactive RPC tests and `doctor` probes
-time out after 4 seconds per endpoint; results stream in live and pickers
-list healthy endpoints fastest-first:
-
-```bash
-> chainz doctor --fix
-Configuration
-  ✓ configuration invariants hold
-
-Keys
-  ⚠ 'default' is stored as a plaintext private key — migrate with `chainz key migrate default`
-
-Key references
-  ✓ all chains reference existing keys
-
-RPC health
-  ✓ ethereum (https://eth.llamarpc.com)
-  ✗ optimism (https://dead.example.com)
-
-Fixing RPCs
-  ✓ optimism: switched to https://mainnet.optimism.io
-```
-
-### Scripting
-
-`list`, `show`, and `key list` support `--json`. Credential-bearing URLs are redacted
-and key material is never included by default. `list --show-secrets` is the
-explicit escape hatch for trusted interactive use:
-
-```bash
-> chainz list --json | jq '.[].name'
-> chainz show ethereum --json | jq '.selected_rpc'
-> chainz key list --json | jq '.[] | {name, address}'
-```
-
-### Custom Variables
-
-Set and use custom variables for RPC URL interpolation. Stdin avoids placing
-values in shell history; values are redacted from ordinary output:
-
-```bash
-> printf '%s\n' "$ALCHEMY_KEY" | chainz var set ALCHEMY_KEY --stdin
-> printf '%s\n' "$ETHERSCAN_KEY" | chainz var set ETHERSCAN_KEY --stdin
-
-> chainz var list
-Variables:
-  ALCHEMY_KEY = [REDACTED]
-  ETHERSCAN_KEY = [REDACTED]
-
-> chainz var get ALCHEMY_KEY --show
-ALCHEMY_KEY = abc123
-```
-
-`chainz var list --json` is an explicitly revealing machine-readable form;
-use it only in trusted scripting contexts.
+- A fork is a chain name while it runs, by name only: `exec 8453` is always
+  the real chain.
+- Anvil reads state through one pinned endpoint: the active one, or
+  `--rpc NAME|URL`. `--block N` pins the first endpoint that serves
+  historical state (or `--rpc`).
+- Your signer gets ETH by default; `--fund` adds tokens, `--no-fund` skips
+  it.
+- A fork shares its parent's chain ID, so a signature made for it would be
+  valid on the real chain. Chainz refuses `--expose-key` on every fork it
+  runs, `--chain-id N` or not: send with `--unlocked`.
+- Anvil dies with chainz, even on SIGKILL (Linux).
 
 ## Configuration
 
-### Config File
+| Path | Holds |
+| --- | --- |
+| `$XDG_CONFIG_HOME/chainz/config.toml` | chains, endpoints, explorers, signer references, labels |
+| `$XDG_CONFIG_HOME/chainz/secrets.toml` | variable values, plaintext and encrypted keys (mode `0600`) |
+| `$XDG_STATE_HOME/chainz/` | endpoint health, gateway and fork logs |
+| `$XDG_RUNTIME_DIR/chainz/` (the state dir when unset, as on macOS) | the running gateway and forks |
+| `$XDG_CACHE_HOME/chainz/` | the chainlist download |
 
-Configs are stored at `$XDG_CONFIG_HOME/chainz/config.json` (defaulting to
-`~/.config/chainz/config.json`) with owner-only permissions (`0600`), since
-the file can contain private keys. A legacy `~/.chainz.json` is migrated to
-the new location automatically on first run.
+`$XDG_CONFIG_HOME` is `~/.config` when unset. `chainz doctor` lists every
+path. The config is plain TOML that keeps your comments and ordering;
+`chainz edit` validates it on save:
 
-```json
-{
-  "chains": [
-    {
-      "name": "ethereum",
-      "aliases": ["Ethereum Mainnet"],
-      "chain_id": 1,
-      "rpc_urls": [
-        "https://eth-mainnet.g.alchemy.com/v2/${ALCHEMY_KEY}",
-        "https://eth.llamarpc.com"
-      ],
-      "selected_rpc": "https://eth.llamarpc.com",
-      "verification_api_key": "abc123",
-      "key_name": "default"
-    }
-  ],
-  "variables": {
-    "ALCHEMY_KEY": "def456"
-  },
-  "keys": {
-    "default": {
-      "address": "0x0123456789abcdef0123456789abcdef01234567",
-      "type": "EncryptedKey",
-      "value": "<base64>",
-      "nonce": "<base64>",
-      "salt": "<base64>",
-      "version": 1,
-      "kdf_memory_kib": 19456,
-      "kdf_iterations": 2,
-      "kdf_parallelism": 1
-    }
-  },
-  "default_chain": "ethereum"
-}
+```toml
+version = 2
+default = "eth"
+
+[explorers.etherscan]
+api = "https://api.etherscan.io/v2/api?chainid=${CHAIN_ID}"
+key = "${ETHERSCAN_API_KEY}"
+
+[explorers.blockscout]                  # any other: VERIFIER_URL, VERIFIER_API_KEY
+api = "https://eth.blockscout.com/api"
+key = "${BLOCKSCOUT_KEY}"
+url = "https://eth.blockscout.com"      # optional: addresses link here on a terminal
+
+[chains.eth]
+id = 1
+aliases = ["ethereum", "mainnet"]
+signer = "default"
+explorer = "etherscan"
+rpc = "infura"
+failover = ["llama"]
+[chains.eth.rpcs]
+infura = "https://mainnet.infura.io/v3/${INFURA_KEY}"
+gw = { url = "https://gw.example.org/rpc/1", headers = { x-secret = "${GW_SECRET}" } }
+llama = "https://eth.llamarpc.com"
+
+[chains.vnet]                           # a Tenderly virtual testnet of eth
+id = 1
+parent = "eth"
+rpc = "tenderly"
+[chains.vnet.rpcs]
+tenderly = "https://virtual.mainnet.rpc.tenderly.co/${VNET_ID}"
+
+[signers.default]
+backend = "keyring"
+address = "0x…"
+
+[addresses.myrouter]
+base = "0x…"
+
+[ui]
+banner = true                           # exec names the chain on stderr first (terminal only)
 ```
 
-The chainlist used by `chainz add` is cached at `~/.cache/chainz/chains.json`
-for 24 hours; pass `--refresh` to `add`/`update` to force a re-download.
+`${NAME}` resolves from the built-ins (`${CHAIN_ID}`, `${CHAIN}`), then the
+environment, then `secrets.toml` (`chainz var set`). An unresolved name is
+an error. A nested `chainz exec` never inherits the outer chain's keys.
+
+Writing a URL with a known API key (Infura, Alchemy) or a credential
+header moves the secret into a variable and says so; `doctor --fix` does
+the same for what is already there.
+
+On a terminal chainz draws more than it does into a pipe: every chain in
+its own colour, recorded health as sparklines and bars, endpoints racing
+while `doctor CHAIN` probes them. None of it reaches a pipe, a file or
+`--json`, and `NO_COLOR` removes the colour.
+
+## Scripting
+
+- Off a terminal chainz never prompts: it fails and names the flag to pass.
+  (`chainz edit` is the exception: it runs `$EDITOR` wherever it is, so a
+  scripted editor works.)
+  Removals (`rm`, `signer rm`, `label rm`, `var rm`) ask on a terminal and
+  need `--yes` (`-y`) off one. Password prompts read the terminal itself,
+  not stdin, so a piped key (`signer add NAME --stdin`) still gets its
+  encryption password asked for when a terminal is there.
+- Every listing takes `--json` (`serve log` aside: `serve --log FILE`
+  writes the request records as JSONL).
+- Secrets are masked unless you pass `--reveal`, and only the parts that
+  could be secret: `https://mainnet.infura.io/v3/[REDACTED]`.
+- Exit codes: 0 on success; 1 for an error, or a problem the command
+  reports (`doctor`); 2 for a usage error, including a missing argument or
+  `--yes` off a terminal; from `exec`, the command's own status, 126 when it can't run
+  and 127 when it doesn't exist; 130 for a cancelled prompt. A foreground
+  `fork` exits 130 after Ctrl-C and 143 after `fork stop`.
+
+## Completions
+
+Completions are dynamic: chain names, endpoints, signers, labels, variables
+and `exec`'s `@tokens` come from your config as you type. Generate the
+loader at shell startup, so it follows upgrades:
+
+```bash
+source <(chainz completions zsh)     # ~/.zshrc, after compinit
+source <(chainz completions bash)    # ~/.bashrc
+chainz completions fish | source     # ~/.config/fish/config.fish
+```
+
+`chainz completions --help` covers elvish and PowerShell.
+
+## Upgrading from 0.4
+
+2.0 is the release after 0.4; there is no 1.x. The first time it runs
+(`chainz ls` is a harmless way to trigger it), it migrates `config.json`
+once:
+
+- Chains get short names (`eth`, `op`, `arb`, `uni`, …); the old names stay
+  as aliases, so `chainz exec "OP Mainnet"` still works.
+- Every endpoint is kept and named after its host. The failover list starts
+  empty.
+- Known URL credentials (Infura, Alchemy) and verifier keys move into
+  variables in `secrets.toml`; anything else is reported.
+- Signers keep their backend and address; keyring entries need no
+  re-entry. A signer that 0.4 stored without an address is reported, with
+  how to cache one.
+- `config.json` is renamed to `config.v1.json.bak` once the new files are
+  written. To go back, rename it to `config.json` and reinstall 0.4, which
+  ignores `config.toml`; changes made in 2.0 are not carried back.
+
+Several commands and flags were renamed, and the old spellings are gone.
+The [CHANGELOG](https://github.com/marktoda/chainz/blob/main/CHANGELOG.md#upgrading-from-04) maps each one.
+If you saved 0.4's completions to a file (`chainz completions zsh >
+~/.zfunc/_chainz`), delete it: it completes the old commands and can shadow
+the loader above.
+
+## Development
+
+See [CONTRIBUTING.md](https://github.com/marktoda/chainz/blob/main/CONTRIBUTING.md) and
+[docs/architecture.md](https://github.com/marktoda/chainz/blob/main/docs/architecture.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT
