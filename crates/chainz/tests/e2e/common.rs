@@ -10,7 +10,7 @@
 //! RPCs are [`Mock`]s on loopback; nothing here touches the network.
 
 pub use chainz_testkit::{
-    Answer, Call, ChildGuard, Mock, TEST_ADDRESS, TEST_ADDRESS_2, TEST_KEY, TEST_KEY_2,
+    Answer, Call, ChildGuard, Mock, REFUSED, TEST_ADDRESS, TEST_ADDRESS_2, TEST_KEY, TEST_KEY_2,
     require_tool, wait_until,
 };
 pub use predicates::prelude::*;

@@ -356,7 +356,36 @@ fn ask_explorer(chainz: &Chainz, name: &str, ask: &mut dyn Ask) -> Result<Option
 /// `add`: find the chain, pick its endpoints, and insert it with the
 /// default signer and explorer attached (unless `--no-signer`).
 pub fn add(args: &AddArgs, ask: &mut dyn Ask) -> Result<i32> {
-    add_to(&mut open()?, args, ask)
+    add_to(&mut open()?, args, ask).map_err(|e| match e.downcast_ref::<ChainlistUnavailable>() {
+        Some(_) => anyhow!("{e:#}; to add the chain by hand, run `{}`", by_hand(args)),
+        None => e,
+    })
+}
+
+/// The `add` command that needs no chainlist for the chain `args` asks
+/// for: with `--url`, a chain is its ID or a built-in name, and needs
+/// `--name` when it has no built-in short name. Capitals stand for what
+/// the user has to fill in.
+fn by_hand(args: &AddArgs) -> String {
+    let query = args.chain.as_deref();
+    let id = query.and_then(|q| {
+        resolve::parse_chain_id(q).or_else(|| chains::by_name(q).map(|known| known.id))
+    });
+    let (chain, wanted) = match (query, id) {
+        (Some(q), Some(_)) => (q, None),
+        // A name only chainlist knows: it can still name the chain.
+        (q, _) => ("ID", q),
+    };
+    let named = id.is_some_and(|id| names::default_chain_name(id, None).is_some());
+    let name = args
+        .name
+        .as_deref()
+        .or(wanted)
+        .filter(|name| names::is_valid_chain_name(name))
+        .or((!named).then_some("NAME"))
+        .map(|name| format!(" --name {name}"))
+        .unwrap_or_default();
+    format!("chainz add {chain}{name} --url URL")
 }
 
 /// [`add`] to an open store, asking through `ask` (`init`'s chain step).

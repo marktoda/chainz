@@ -41,6 +41,8 @@
   the migration summary.
 - The Custom chain entry says so when the URL needs `${CHAIN_ID}`, which is
   what it is asking the URL for.
+- When chainlist can't be downloaded, `add` gives the command that adds the
+  chain without it (`chainz add base --url URL`).
 
 ## 2.3.0 - 2026-12-11
 

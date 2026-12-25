@@ -59,6 +59,55 @@ fn add_with_url_stays_offline() {
     assert!(!sb.cache_file("chains.json").exists());
 }
 
+/// When chainlist can't be downloaded, the error gives the `add` command
+/// that works without it, and that command does work.
+#[test]
+fn add_without_chainlist_says_how_to_add_the_chain_by_hand() {
+    for (args, by_hand) in [
+        (&["base"][..], "chainz add base --url URL"),
+        (&["8453"], "chainz add 8453 --url URL"),
+        (
+            &["base", "--name", "l2"],
+            "chainz add base --name l2 --url URL",
+        ),
+        // No built-in name: `add` needs one.
+        (&["4242"], "chainz add 4242 --name NAME --url URL"),
+        // With `--url`, a name only chainlist knows is no chain.
+        (&["mychain"], "chainz add ID --name mychain --url URL"),
+        (&["My Chain"], "chainz add ID --name NAME --url URL"),
+    ] {
+        let sb = Sandbox::new();
+        let out = sb
+            .process()
+            .env("HTTPS_PROXY", REFUSED)
+            .arg("add")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let err = stderr(&out);
+        assert!(err.contains("chainlist is unavailable"), "{err}");
+        assert!(err.contains(&format!("run `{by_hand}`")), "{err}");
+
+        let rpc = Mock::chain_id(match args[0] {
+            "base" | "8453" => 8453,
+            _ => 4242,
+        });
+        let url = rpc.url();
+        let filled: Vec<&str> = by_hand
+            .split(' ')
+            .skip(1)
+            .map(|word| match word {
+                "ID" => "4242",
+                "NAME" => "custom",
+                "URL" => &url,
+                word => word,
+            })
+            .collect();
+        sb.ok(&filled);
+    }
+}
+
 /// `add` attaches only an only signer; with several it says the
 /// chain has none and how to attach one.
 #[test]
