@@ -39,6 +39,7 @@
   a failed balance read look fresh.
 - Counts read "1 chain", not "1 chains", in `top`, `serve`, `doctor` and
   the migration summary.
+- `edit` uses `EDITOR` when `VISUAL` is set but empty.
 - The Custom chain entry says so when the URL needs `${CHAIN_ID}`, which is
   what it is asking the URL for.
 

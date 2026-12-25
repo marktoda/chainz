@@ -36,6 +36,14 @@ fn edit_validates_before_saving() {
         .assert()
         .success();
     assert!(sb.config().contains("id = 5"));
+    // An empty $VISUAL is no editor.
+    sb.cmd()
+        .env("VISUAL", "")
+        .env("EDITOR", "sed -i.bak s/id\\ =\\ 5$/id\\ =\\ 1/")
+        .args(["edit"])
+        .assert()
+        .success();
+    assert_eq!(sb.config(), before);
 }
 
 #[test]
