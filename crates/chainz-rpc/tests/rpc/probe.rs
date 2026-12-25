@@ -45,3 +45,43 @@ async fn probe_ok_and_chain_mismatch() {
     assert_eq!(r.head, None);
     assert_redacted(&r, "");
 }
+
+/// Endpoints refuse a batch in different ways; each still serves the same
+/// calls one by one, so none of them is down.
+#[tokio::test]
+async fn an_endpoint_that_refuses_batches_is_probed_call_by_call() {
+    let refusals = [
+        Reply::json(
+            json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "no batches"}}),
+        ),
+        Reply::json(json!([])),
+        Reply::status(400),
+        Reply::status(500),
+    ];
+    for refusal in refusals {
+        let shown = format!("{refusal:?}");
+        let server = Mock::http(move |_, request| match request.method().as_str() {
+            _ if request.json().is_array() => refusal.clone(),
+            "eth_chainId" => Reply::result(request, json!("0x1")),
+            _ => Reply::result(request, json!("0x7")),
+        });
+        let r = probe(&RpcClient::new(), &server.target(1)).await;
+        assert_eq!(r.head, Some(7), "{shown}: {r:?}");
+        let r = probe(&RpcClient::new(), &server.target(2)).await;
+        assert!(
+            matches!(r.error, Some(RpcError::ChainMismatch { .. })),
+            "{shown}: {r:?}"
+        );
+    }
+}
+
+/// A refusal that is not about the batch is not asked about twice.
+#[tokio::test]
+async fn a_probe_turned_away_does_not_ask_again() {
+    for status in [401, 403, 429, 503] {
+        let server = Mock::http(move |_, _| Reply::status(status));
+        let r = probe(&RpcClient::new(), &server.target(1)).await;
+        assert!(!r.is_ok(), "{r:?}");
+        assert_eq!(server.hits(), 1, "HTTP {status}");
+    }
+}
