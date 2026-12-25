@@ -19,6 +19,10 @@
   and may use only `${CHAIN_ID}` and `${CHAIN}`; the key goes to the
   variable the explorer reads. `--no-explorer` with any of the others is a
   usage error. `add` prints the warnings `update` does.
+- `exec --explain` prints a URL's variables by name (`${INFURA_KEY}`) in
+  `ETH_RPC_URL`, `VERIFIER_URL` and `@explorer`. It printed their values,
+  masked only where they looked like a key, so a secret of digits or
+  lowercase letters was shown.
 - `doctor` reports a literal credential in an explorer's API URL.
 - "Chain ID N is already configured" suggests `--parent` only for a chain
   that can be a parent, and `--parent` completes no forks.

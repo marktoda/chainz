@@ -355,6 +355,41 @@ fn exec_explain_redacts_and_does_not_run() {
         );
 }
 
+/// A secret may look like a word or a number, so `--explain` prints the
+/// variables of a URL by name instead of judging their values.
+#[test]
+fn explain_names_the_variables_of_a_url_and_never_prints_them() {
+    let sb = Sandbox::new();
+    sb.write_config("version = 2\n[chains.eth]\nid = 1\nrpc = \"a\"\nexplorer = \"scout\"\n[chains.eth.rpcs]\na = \"https://rpc.example/v1/${TOKEN}\"\n[explorers.scout]\napi = \"https://scout.example/${CHAIN_ID}/${TOKEN}\"\n");
+    for secret in ["hunterpassword", "123456789012"] {
+        let out = sb
+            .process()
+            .env("TOKEN", secret)
+            .args([
+                "exec",
+                "eth",
+                "--explain",
+                "--",
+                "true",
+                "@rpc",
+                "@explorer",
+            ])
+            .output()
+            .unwrap();
+        let text = stdout(&out);
+        assert!(out.status.success(), "{text}{}", stderr(&out));
+        assert!(!text.contains(secret), "{text}");
+        assert!(
+            text.contains("ETH_RPC_URL=https://rpc.example/v1/${TOKEN}\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("VERIFIER_URL=https://scout.example/1/${TOKEN}\n"),
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn exec_on_a_chain_without_a_signer_runs_until_one_is_needed() {
     let sb = Sandbox::new();

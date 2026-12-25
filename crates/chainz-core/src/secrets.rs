@@ -229,6 +229,13 @@ impl<'a> VarResolver<'a> {
     pub(crate) fn expand<'i>(&self, input: &'i str) -> anyhow::Result<Cow<'i, str>> {
         template::expand(input, |name| self.lookup(name))
     }
+
+    /// `input` with only its built-ins expanded; every other template stays
+    /// as written. This is the form to show: once a variable's value is in
+    /// the text, nothing can tell for sure that it is a secret.
+    pub(crate) fn expand_builtins(&self, input: &str) -> String {
+        template::expand_known(input, |name| self.builtins.value(name))
+    }
 }
 
 #[cfg(test)]

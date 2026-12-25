@@ -62,6 +62,8 @@ struct ExplorerContext {
     name: String,
     /// API URL, expanded.
     api: String,
+    /// A safe-to-print form of the API URL: its variables by name.
+    api_display: String,
     /// API key, expanded.
     key: Option<String>,
     /// Why the configured key could not be expanded (an unset variable,
@@ -75,7 +77,7 @@ impl fmt::Debug for ExplorerContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ExplorerContext")
             .field("name", &self.name)
-            .field("api", &redact::url(&self.api))
+            .field("api", &self.api_display)
             .field("key", &self.key.as_ref().map(|_| redact::REDACTED))
             .field("key_error", &self.key_error)
             .field("etherscan", &self.etherscan)
@@ -177,12 +179,14 @@ pub struct Context {
 }
 
 /// How `--explain` shows a variable's value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Shown {
     /// As is.
     Plain,
-    /// A URL, redacted.
-    Url,
+    /// As this text: a URL's safe-to-print form, made from the configured
+    /// URL. The expanded one holds the secrets, and masking what looks like
+    /// one misses a secret that looks like a word or a number.
+    As(String),
     /// `name: value` pairs, names only.
     Headers,
     /// Not at all.
@@ -216,9 +220,9 @@ impl EnvVar {
 
     /// The value as `--explain` prints it.
     pub fn display(&self) -> String {
-        match self.shown {
+        match &self.shown {
             Shown::Plain => self.value.clone(),
-            Shown::Url => redact::url(&self.value),
+            Shown::As(text) => text.clone(),
             Shown::Headers => crate::contract::headers::redacted(&self.value),
             Shown::Secret => redact::REDACTED.to_string(),
         }
@@ -368,6 +372,7 @@ fn explorer_context(
         .expand(&explorer.api)
         .with_context(|| format!("explorer '{name}' api"))?
         .into_owned();
+    let api_display = redact::url(&vars.expand_builtins(&explorer.api));
     let (key, key_error) = match explorer.key.as_deref().map(|k| vars.expand(k)) {
         None => (None, None),
         Some(Ok(key)) => (Some(key.into_owned()), None),
@@ -376,6 +381,7 @@ fn explorer_context(
     Ok(Some(ExplorerContext {
         name: name.clone(),
         api,
+        api_display,
         key,
         key_error,
         etherscan: explorer.is_etherscan(),
@@ -462,7 +468,8 @@ impl Context {
         let mut set = Vec::with_capacity(12);
         let mut warnings = Vec::new();
         let mut push = |name, value: String, shown| set.push(EnvVar { name, value, shown });
-        push(ETH_RPC_URL, self.rpc.url.clone(), Shown::Url);
+        let rpc_display = Shown::As(self.rpc.display.clone());
+        push(ETH_RPC_URL, self.rpc.url.clone(), rpc_display);
         if !self.rpc.via_gateway && !self.rpc.headers.is_empty() {
             let encoded = crate::contract::headers::encode(&self.rpc.headers)?;
             push(ETH_RPC_HEADERS, encoded, Shown::Headers);
@@ -479,7 +486,8 @@ impl Context {
             }
             if !explorer.etherscan {
                 // The API URL may carry a key (`?apikey=`).
-                push(VERIFIER_URL, explorer.api.clone(), Shown::Url);
+                let api_display = Shown::As(explorer.api_display.clone());
+                push(VERIFIER_URL, explorer.api.clone(), api_display);
                 if let Some(key) = &explorer.key {
                     push(VERIFIER_API_KEY, key.clone(), Shown::Secret);
                 }
@@ -782,7 +790,7 @@ impl<'a> Expander<'a> {
                     .ok_or_else(|| anyhow!("chain '{chain}' has no explorer"))?;
                 ExpandedArg {
                     value: explorer.api.clone(),
-                    display: redact::url(&explorer.api),
+                    display: explorer.api_display.clone(),
                 }
             }
             ContextToken::ExplorerKey => {
