@@ -292,7 +292,8 @@ impl State {
     /// Requests per second over the last [`FEED_RATE_SECS`] of the feed.
     pub fn feed_rate(&self, now_ms: u64) -> f64 {
         let since = now_ms.saturating_sub(FEED_RATE_SECS * 1_000);
-        let recent = self.feed.iter().rev().take_while(|r| r.at_ms >= since);
+        // Records come in the order requests end, `at_ms` is when they began.
+        let recent = self.feed.iter().filter(|r| r.at_ms >= since);
         recent.count() as f64 / FEED_RATE_SECS as f64
     }
 
@@ -405,12 +406,13 @@ impl State {
             Update::Traffic(Err(message)) => self.traffic_error = Some(message),
             // A resubscription replays the backlog: keep only what is newer
             // than the newest record shown, so nothing doubles and nothing
-            // lands out of order.
+            // lands out of order. IDs tell, given as requests end; `at_ms`
+            // does not, being when they began, which for a slow one is
+            // before requests already shown. But a restarted gateway counts
+            // from 1 again: what began after every record shown is new too.
             Update::Feed(item) => {
-                let newer = self
-                    .feed
-                    .back()
-                    .is_none_or(|last| (item.at_ms, item.id) > (last.at_ms, last.id));
+                let newer = self.feed.back().is_none_or(|last| item.id > last.id)
+                    || self.feed.iter().all(|shown| item.at_ms > shown.at_ms);
                 if newer {
                     push_capped(&mut self.feed, item, FEED_CAP);
                 }

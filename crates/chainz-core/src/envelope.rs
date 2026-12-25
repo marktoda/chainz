@@ -9,7 +9,7 @@ use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use anyhow::{Result, anyhow, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use rand::Rng;
+use rand::RngExt as _;
 use zeroize::Zeroizing;
 
 /// The envelope version this build reads and writes.
@@ -27,7 +27,7 @@ const KDF_PARALLELISM: u32 = 1;
 /// An envelope's decoded parts.
 pub(crate) struct Envelope {
     ciphertext: Vec<u8>,
-    nonce: Vec<u8>,
+    nonce: [u8; NONCE_LEN],
     salt: Vec<u8>,
     kdf: argon2::Params,
 }
@@ -46,7 +46,10 @@ impl Envelope {
         let ciphertext = decode("ciphertext", &secret.ciphertext)?;
         let nonce = decode("nonce", &secret.nonce)?;
         let salt = decode("salt", &secret.salt)?;
-        if ciphertext.is_empty() || nonce.len() != NONCE_LEN || salt.len() < SALT_LEN {
+        let Ok(nonce) = <[u8; NONCE_LEN]>::try_from(nonce) else {
+            bail!("invalid encrypted-key parameters");
+        };
+        if ciphertext.is_empty() || salt.len() < SALT_LEN {
             bail!("invalid encrypted-key parameters");
         }
         let envelope = Envelope {
@@ -109,7 +112,7 @@ pub(crate) fn seal(private_key: &str, password: &str) -> Result<SignerSecret> {
     let cipher = Aes256Gcm::new_from_slice(&key[..])
         .map_err(|_| anyhow!("failed to initialize encryption"))?;
     let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce), private_key.as_bytes())
+        .encrypt(&Nonce::from(nonce), private_key.as_bytes())
         .map_err(|_| anyhow!("failed to encrypt the private key"))?;
     Ok(Envelope::record(&ciphertext, &nonce, &salt))
 }
@@ -121,10 +124,51 @@ pub(crate) fn open(secret: &SignerSecret, password: &str) -> Result<Zeroizing<St
     let cipher = Aes256Gcm::new_from_slice(&key[..])
         .map_err(|_| anyhow!("failed to initialize decryption"))?;
     let plaintext = cipher
-        .decrypt(
-            Nonce::from_slice(&envelope.nonce),
-            envelope.ciphertext.as_ref(),
-        )
+        .decrypt(&Nonce::from(envelope.nonce), envelope.ciphertext.as_ref())
         .map_err(|_| anyhow!("wrong password or corrupted key"))?;
     Ok(Zeroizing::new(String::from_utf8(plaintext)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secrets::Secrets;
+
+    /// Records the released binaries wrote (`key add --type encrypted`,
+    /// `signer add --backend encrypted`), both with aes-gcm 0.10. They are
+    /// literal because sealing them here would only show that this build
+    /// reads its own output. Never regenerate them: a failure means people's
+    /// stored keys no longer open.
+    const RELEASED: &str = r#"
+[signers."0.4.0"]
+ciphertext = "16aJMyXkL5AeaM6PlHeiY6QQ4JXGIJJlPMRaxT6JUACXuJGE+646NuIArtttkw8wsLxM5SeVoEIPGu9iJM9yKXa4MudFXJj3Ix86CISMbqU="
+nonce = "H+XoE5U25uJbL0nf"
+salt = "gBGMGERdKYmhleNtT7iFPg=="
+version = 1
+kdf_memory_kib = 19456
+kdf_iterations = 2
+kdf_parallelism = 1
+
+[signers."2.3.0"]
+ciphertext = "1sKFErYbWZLI2FPoiKs2EIQIiUguLSL6d7LEltPwMYD/ufYW28xH8SYWmwNl3EDCT+Gcad+XJJpm6gMD72VVfnlj/QAhkiuBWc1vRWTzoJ4="
+nonce = "Pz0FplYN1qaEP3Be"
+salt = "rHSYz6Wms+9qjvXgn7Bj1A=="
+version = 1
+kdf_memory_kib = 19456
+kdf_iterations = 2
+kdf_parallelism = 1
+"#;
+
+    #[test]
+    fn keys_encrypted_by_released_versions_still_open() {
+        // Anvil's test key #0.
+        let key = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+        let secrets = Secrets::parse(RELEASED).unwrap();
+        for release in ["0.4.0", "2.3.0"] {
+            let secret = &secrets.signers[release];
+            let opened = open(secret, "hunter2").unwrap();
+            assert_eq!(opened.trim_start_matches("0x"), key, "chainz {release}");
+            assert!(open(secret, "wrong").is_err(), "chainz {release}");
+        }
+    }
 }

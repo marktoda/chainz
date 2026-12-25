@@ -237,6 +237,8 @@ fn doctor_chain_with_every_endpoint_down_fails() {
             ),
             "{text}"
         );
+        // One problem, as plain `doctor` counts it.
+        assert!(text.contains("✗ 1 problem"), "{text}");
     }
     assert!(sb.config().contains("rpc = \"a\""));
 }

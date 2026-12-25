@@ -41,10 +41,13 @@ pub fn run(args: &EditArgs, ask: &mut dyn Ask) -> Result<i32> {
     Ok(0)
 }
 
+/// `$VISUAL`, else `$EDITOR`, else `vi`; a blank one counts as unset.
 fn editor() -> String {
-    std::env::var("VISUAL")
-        .or_else(|_| std::env::var("EDITOR"))
-        .unwrap_or_else(|_| "vi".to_string())
+    ["VISUAL", "EDITOR"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|editor| !editor.trim().is_empty())
+        .unwrap_or_else(|| "vi".to_string())
 }
 
 /// Open `text` in `$EDITOR` and return the edited text.

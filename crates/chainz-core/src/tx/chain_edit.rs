@@ -169,16 +169,26 @@ impl ChainEdit {
         }
     }
 
-    /// Set the header flags on `endpoint`.
+    /// Set the header flags on `endpoint`. Header names have no case: one
+    /// it already holds is replaced, however it is spelled there.
     fn put_headers(&self, endpoint: &mut Endpoint) -> Result<()> {
         for (header, value) in &self.headers {
             let header = header.trim();
             if !is_header_name(header) {
                 bail!("invalid header name '{header}'");
             }
-            endpoint
+            let mut held = endpoint
                 .headers
-                .insert(header.to_string(), value.trim().to_string());
+                .keys()
+                .filter(|name| name.eq_ignore_ascii_case(header))
+                .cloned()
+                .collect::<Vec<_>>()
+                .into_iter();
+            let name = held.next().unwrap_or_else(|| header.to_string());
+            for duplicate in held {
+                endpoint.headers.shift_remove(&duplicate);
+            }
+            endpoint.headers.insert(name, value.trim().to_string());
         }
         Ok(())
     }

@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.4.0 - 2026-12-24
+## 2.4.0 - 2026-12-25
 
 - A fork with its own chain ID gets its parent's `@labels` everywhere, not
   only in `exec`: `label ls --chain`, the `label` filter, completion,
@@ -10,6 +10,9 @@
   `doctor --discover` refuses it (its parent's public RPCs would have been
   added as the fork's) and no longer suggests it when the fork's endpoints
   fail, and `add` gives it no chainlist name as an alias.
+- An endpoint that refuses JSON-RPC batches no longer looks dead: a health
+  probe asks it again call by call, so `doctor --fix` keeps it and the
+  gateway fails over to it.
 - Endpoint history is kept per URL: two chains with one ID and endpoint
   name (a fork and its parent) no longer erase each other's latency, errors
   and capability tags, and an open `top` no longer brings an old URL's
@@ -20,29 +23,42 @@
   and may use only `${CHAIN_ID}` and `${CHAIN}`; the key goes to the
   variable the explorer reads. `--no-explorer` with any of the others is a
   usage error. `add` prints the warnings `update` does.
+- `exec --explain` prints a URL's variables by name (`${INFURA_KEY}`) in
+  `ETH_RPC_URL`, `VERIFIER_URL` and `@explorer`. It printed their values,
+  masked only where they looked like a key, so a secret of digits or
+  lowercase letters was shown.
 - `doctor` reports a literal credential in an explorer's API URL, as in an
   endpoint's: a problem, so it exits 1.
 - "Chain ID N is already configured" suggests `--parent` only for a chain
   that can be a parent, and `--parent` completes no forks.
 - `signer rm` and `signer migrate` keep a keyring entry another signer uses.
+- `update --header` replaces a header the config spells in another case,
+  instead of adding a second one that was exported beside it.
 - `serve` reports a broken config once per change to the file, not twice a
   second.
 - `fork` of a fork with its own chain ID funds the parent's native token
   and refuses a network anvil can't fork, as for the parent.
 - `fork --detach` waits longer when there are more tokens to fund, instead
   of 300 s in every case.
+- `doctor CHAIN` counts a dead active endpoint with nothing to replace it as
+  one problem, as `doctor` does, not two.
 - `label add` says when a label on a fork with its own ID hides one of its
   parent's built-in tokens; `label ls --builtin` no longer calls a token
   shadowed by a label of the same address.
 - `top` no longer asks an endpoint for balances a second time when it
   answers that its rate limit is reached (`-32005`).
+- `top` keeps a slow request in the feed: one that ended after a request
+  begun later was dropped.
 - `top`: after a shell opened with `e`, a config that doesn't load is
   reported instead of "back from eth", and a config change no longer makes
   a failed balance read look fresh.
 - Counts read "1 chain", not "1 chains", in `top`, `serve`, `doctor` and
   the migration summary.
+- `edit` uses `EDITOR` when `VISUAL` is set but empty.
 - The Custom chain entry says so when the URL needs `${CHAIN_ID}`, which is
   what it is asking the URL for.
+- When chainlist can't be downloaded, `add` gives the command that adds the
+  chain without it (`chainz add base --url URL`).
 
 ## 2.3.0 - 2026-12-11
 

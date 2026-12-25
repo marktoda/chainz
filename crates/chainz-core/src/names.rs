@@ -131,8 +131,8 @@ pub(crate) fn is_chain_id_like(text: &str) -> bool {
 }
 
 /// Whether `name` is a valid chain name: `[a-z0-9][a-z0-9_-]*`, and not
-/// [all digits](is_chain_id_like).
-pub(crate) fn is_valid_chain_name(name: &str) -> bool {
+/// all digits (numbers mean chain IDs).
+pub fn is_valid_chain_name(name: &str) -> bool {
     is_name(name) && !is_chain_id_like(name)
 }
 
