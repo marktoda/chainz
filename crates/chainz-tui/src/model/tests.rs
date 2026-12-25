@@ -444,6 +444,40 @@ fn feed_is_capped_and_its_rate_counts_the_recent_window() {
     assert_eq!(state.feed_rate(newest + 60_000), 0.0);
 }
 
+#[test]
+fn the_feed_keeps_a_slow_request_and_a_restarted_gateways() {
+    let mut state = state();
+    state.apply(Update::Gateway(Some(GatewayInfo { port: 18545 })));
+    let item = |id, at_ms| {
+        Update::Feed(FeedItem {
+            id,
+            at_ms,
+            chain: "eth".into(),
+            method: "eth_call".into(),
+            summary: String::new(),
+            upstream: "a".into(),
+            attempts: 1,
+            latency_ms: 10,
+            error: None,
+        })
+    };
+    let ids = |state: &State| state.feed.iter().map(|f| f.id).collect::<Vec<_>>();
+    // 8 began before 7 and ended after it.
+    state.apply(item(7, NOW - 1_000));
+    state.apply(item(8, NOW - 3_000));
+    assert_eq!(ids(&state), [7, 8]);
+    // The replayed backlog adds nothing.
+    state.apply(item(7, NOW - 1_000));
+    state.apply(item(8, NOW - 3_000));
+    assert_eq!(ids(&state), [7, 8]);
+    // The slow one, though last, doesn't hide 7 from the rate.
+    assert_eq!(state.feed_rate(NOW + 8_000), 0.1);
+    // A restarted gateway counts from 1 again.
+    state.apply(item(1, NOW));
+    state.apply(item(2, NOW - 500));
+    assert_eq!(ids(&state), [7, 8, 1, 2]);
+}
+
 fn timeout() -> Fault {
     Fault::from(&chainz_rpc::RpcError::Timeout)
 }
