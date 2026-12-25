@@ -205,10 +205,16 @@ pub(super) fn endpoints(
         report.problem(&format!("{chain}: active endpoint '{}' {problem}", c.rpc));
     }
     let Some(repair) = Repair::propose(chain, c, p, &ranking) else {
-        report.problem(&format!(
+        let none = format!(
             "no healthy endpoint on {chain}; {}",
             more_endpoints_hint(chain, c.is_fork())
-        ));
+        );
+        match failing {
+            // The active endpoint's problem, already counted: this is what
+            // to do about it.
+            Some(_) => println!("  {}", ui::dim(&none)),
+            None => report.problem(&none),
+        }
         return Ok(());
     };
     if !fix {
