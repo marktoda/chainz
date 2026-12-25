@@ -29,6 +29,36 @@ fn update_reports_what_changed() {
     assert!(sb.ok(&["use", "eth"]).starts_with("No changes"));
 }
 
+/// Header names have no case: `--header` replaces one written by hand in
+/// another, also where an earlier update left both.
+#[test]
+fn update_header_replaces_one_in_another_case() {
+    for held in [
+        "X-Key = \"${OLD}\"",
+        "X-Key = \"${OLD}\", x-key = \"${OLD}\"",
+    ] {
+        let sb = Sandbox::new();
+        sb.write_config(&format!(
+            "version = 2\n[chains.eth]\nid = 1\nrpc = \"a\"\n[chains.eth.rpcs]\na = {{ url = \"http://127.0.0.1:1\", headers = {{ {held}, x-team = \"t\" }} }}\n"
+        ));
+        sb.ok(&["update", "eth", "--header", "x-key: ${NEW}", "--no-check"]);
+        let out = sb
+            .process()
+            .args([
+                "exec",
+                "eth",
+                "--direct",
+                "--",
+                "printenv",
+                "ETH_RPC_HEADERS",
+            ])
+            .envs([("OLD", "old"), ("NEW", "new")])
+            .output()
+            .unwrap();
+        assert_eq!(stdout(&out).trim(), "X-Key: new,x-team: t", "{held}");
+    }
+}
+
 #[test]
 fn update_applies_every_flag_in_one_write() {
     let sb = Sandbox::new();

@@ -23,6 +23,8 @@
 - "Chain ID N is already configured" suggests `--parent` only for a chain
   that can be a parent, and `--parent` completes no forks.
 - `signer rm` and `signer migrate` keep a keyring entry another signer uses.
+- `update --header` replaces a header the config spells in another case,
+  instead of adding a second one that was exported beside it.
 - `serve` reports a broken config once per change to the file, not twice a
   second.
 - `fork` of a fork with its own chain ID funds the parent's native token
