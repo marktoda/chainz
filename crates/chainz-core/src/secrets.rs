@@ -179,6 +179,20 @@ pub fn check_var_name(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The value `env` gives `${name}`, ahead of `secrets.toml`'s: none for the
+/// exec contract's own variables inside a chainz context (see
+/// [`VarResolver`]).
+pub(crate) fn env_value(env: &Env, name: &str) -> Option<String> {
+    let enclosing = CONTRACT_VARS.contains(&name) && env.chainz_chain().is_some();
+    if enclosing { None } else { env.var(name) }
+}
+
+/// Whether `env` makes `${name}` something other than `stored`, its value in
+/// `secrets.toml`.
+pub(crate) fn is_overridden(env: &Env, name: &str, stored: &str) -> bool {
+    env_value(env, name).is_some_and(|value| value != stored)
+}
+
 /// Resolves `${NAME}` for one context: built-ins, then the environment,
 /// then `secrets.toml` (loaded lazily, only when the environment misses).
 ///
@@ -216,8 +230,7 @@ impl<'a> VarResolver<'a> {
         if let Some(value) = self.builtins.value(name) {
             return Ok(Some(value));
         }
-        let shadowed = CONTRACT_VARS.contains(&name) && self.env.chainz_chain().is_some();
-        if !shadowed && let Some(value) = self.env.var(name) {
+        if let Some(value) = env_value(&self.env, name) {
             return Ok(Some(Cow::Owned(value)));
         }
         let secrets = (self.secrets)()?;

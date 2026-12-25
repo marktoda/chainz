@@ -3,6 +3,8 @@ use crate::model::Config;
 use crate::secrets::Secrets;
 use crate::store::{Chainz, LoadMode, StorePaths};
 
+const NO_ENV: Env = Env::from_fn(|_| None);
+
 const FIXTURE: &str = include_str!("../../tests/fixtures/v1-config.json");
 
 fn fixture_secrets() -> Vec<String> {
@@ -43,7 +45,7 @@ fn parsed(plan: &Plan) -> (Config, Secrets) {
 
 #[test]
 fn fixture_migrates_with_the_expected_shape() {
-    let plan = plan(FIXTURE).unwrap();
+    let plan = plan(FIXTURE, NO_ENV).unwrap();
     let s = &plan.summary;
     assert_eq!(
         (s.chains, s.endpoints, s.signers, s.variables),
@@ -154,7 +156,7 @@ fn fixture_migrates_with_the_expected_shape() {
 
 #[test]
 fn config_toml_holds_no_extracted_secret() {
-    let plan = plan(FIXTURE).unwrap();
+    let plan = plan(FIXTURE, NO_ENV).unwrap();
     for secret in fixture_secrets() {
         assert!(
             !plan.config_toml.contains(&secret),
@@ -179,14 +181,14 @@ fn migration_writes_once_in_order_and_backs_up_v1() {
     std::fs::write(paths.v1_config(), FIXTURE).unwrap();
     assert_eq!(pending(&paths), Some(paths.v1_config().to_path_buf()));
     // The plan is what the migration writes.
-    let planned = plan(FIXTURE).unwrap();
+    let planned = plan(FIXTURE, NO_ENV).unwrap();
 
     let handles: Vec<_> = (0..8)
         .map(|_| {
             let paths = paths.clone();
             std::thread::spawn(move || {
                 let lock = WriteLock::acquire(&paths).unwrap();
-                migrate_locked(&lock).unwrap().is_some()
+                migrate_locked(&lock, NO_ENV).unwrap().is_some()
             })
         })
         .collect();
@@ -250,7 +252,7 @@ fn plaintext_and_encrypted_keys_move_to_secrets() {
       },
       "default_chain": "local dev"
     }"#;
-    let plan = plan(v1).unwrap();
+    let plan = plan(v1, NO_ENV).unwrap();
     let (config, secrets) = parsed(&plan);
     assert_eq!(config.default.as_deref(), Some("local-dev"));
     assert_eq!(config.chains["local-dev"].signer.as_deref(), Some("my-key"));
@@ -305,7 +307,7 @@ fn legacy_home_source_is_backed_up_under_its_own_name() {
     let paths = StorePaths::in_dir(dir.path().join("config/chainz")).with_legacy(legacy.clone());
     std::fs::write(&legacy, v1_with(&[("Base", 8453)], "")).unwrap();
     let lock = WriteLock::acquire(&paths).unwrap();
-    let summary = migrate_locked(&lock).unwrap().unwrap();
+    let summary = migrate_locked(&lock, NO_ENV).unwrap().unwrap();
     let backup = dir.path().join(".chainz.v1.json.bak");
     assert_eq!(summary.backup.as_deref(), Some(backup.as_path()));
     assert!(backup.exists() && !legacy.exists());
@@ -323,7 +325,7 @@ fn keyring_service_and_username_are_kept() {
           "plain": {"name": "plain", "type": "Keyring", "service": "chainz", "username": "plain"}
         }"#,
     );
-    let plan = plan(&v1).unwrap();
+    let plan = plan(&v1, NO_ENV).unwrap();
     let (config, _) = parsed(&plan);
     let work = &config.signers["work-key"];
     assert_eq!(work.backend, Backend::Keyring);
@@ -342,7 +344,7 @@ fn variable_renames_never_collide_or_chain() {
                   "verification_url": "https://v.example/api", "verification_api_key": "${A-B}"}],
       "variables": {"A-B": "dash", "A_B": "under", "CHAIN": "c", "CHAIN_VAR": "cv", "9x": "nine"}
     }"#;
-    let plan = plan(v1).unwrap();
+    let plan = plan(v1, NO_ENV).unwrap();
     let (config, secrets) = parsed(&plan);
     // Valid names keep their name; the cleaned-up ones take the next free.
     assert_eq!(secrets.vars["A_B"], "under");
@@ -380,7 +382,7 @@ fn clashing_aliases_are_dropped_and_duplicate_ids_merged() {
       ],
       "default_chain": "arb"
     }"#;
-    let plan = plan(v1).unwrap();
+    let plan = plan(v1, NO_ENV).unwrap();
     let (config, _) = parsed(&plan);
     assert_eq!(config.chains["arb"].aliases, ["Arbitrum One", "arbitrum"]);
     assert_eq!(config.chains["arb-sepolia"].aliases, ["Arb Sepolia"]);
@@ -420,7 +422,7 @@ fn header_values_with_commas_move_into_variables() {
            "x-list": "a,b", "x-token": "0123456789abcdef-secret", "accept": "json", "bad name": "kept-value"}}],
         "selected_rpc": "https://gw.example/rpc"}]
     }"#;
-    let plan = plan(v1).unwrap();
+    let plan = plan(v1, NO_ENV).unwrap();
     let (config, secrets) = parsed(&plan);
     let endpoint = &config.chains["base"].rpcs["gw"];
     assert_eq!(endpoint.headers["x-list"], "${GW_X_LIST}");
@@ -464,7 +466,7 @@ fn unmigratable_keys_are_skipped_with_a_note() {
                      "address": "0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF"}
       }
     }"#;
-    let plan = plan(v1).unwrap();
+    let plan = plan(v1, NO_ENV).unwrap();
     let (config, secrets) = parsed(&plan);
     assert_eq!(
         config
@@ -546,7 +548,7 @@ fn v1_encrypted_keys_still_decrypt_after_migration() {
             v1_encrypted_record(key, "hunter2", false)
         ),
     );
-    let plan = plan(&v1).unwrap();
+    let plan = plan(&v1, NO_ENV).unwrap();
     let (config, secrets) = parsed(&plan);
     for name in ["cold", "legacy"] {
         assert_eq!(config.signers[name].backend, Backend::Encrypted);
@@ -559,4 +561,20 @@ fn v1_encrypted_keys_still_decrypt_after_migration() {
     assert_eq!(secrets.signers["cold"].kdf_memory_kib, Some(1024));
     // A record from before v1 stored its KDF parameters uses v1's defaults.
     assert_eq!(secrets.signers["legacy"].kdf_memory_kib, None);
+}
+
+/// A credential the migration names a variable for keeps its value when the
+/// environment holds another under that name.
+#[test]
+fn extracted_keys_avoid_names_the_environment_overrides() {
+    let v1 = r#"{ "chains": [ { "name": "eth", "chain_id": 1, "rpc_urls": ["https://mainnet.infura.io/v3/abcdef0123456789"], "selected_rpc": "https://mainnet.infura.io/v3/abcdef0123456789" } ], "variables": {}, "keys": {} }"#;
+    let env = Env::from_fn(|name| (name == "INFURA_KEY").then(|| "env-key".to_string()));
+    let plan = plan(v1, env).unwrap();
+    assert!(
+        plan.config_toml.contains("${INFURA_KEY_2}"),
+        "{}",
+        plan.config_toml
+    );
+    let secrets = Secrets::parse(&plan.secrets_toml).unwrap();
+    assert_eq!(secrets.vars["INFURA_KEY_2"], "abcdef0123456789");
 }
