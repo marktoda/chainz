@@ -29,6 +29,8 @@
   and refuses a network anvil can't fork, as for the parent.
 - `fork --detach` waits longer when there are more tokens to fund, instead
   of 300 s in every case.
+- `doctor CHAIN` counts a dead active endpoint with nothing to replace it as
+  one problem, as `doctor` does, not two.
 - `label add` says when a label on a fork with its own ID hides one of its
   parent's built-in tokens; `label ls --builtin` no longer calls a token
   shadowed by a label of the same address.
