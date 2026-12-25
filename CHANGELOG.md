@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Releases come with prebuilt binaries for Linux (static) and macOS, each
+  on x86-64 and ARM64, and their SHA-256 checksums. The README's
+  [Install](README.md#install) section has the commands.
 - A fork with its own chain ID gets its parent's `@labels` everywhere, not
   only in `exec`: `label ls --chain`, the `label` filter, completion,
   `fork --fund` and `top`.
