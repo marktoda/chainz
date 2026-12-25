@@ -43,6 +43,8 @@
   shadowed by a label of the same address.
 - `top` no longer asks an endpoint for balances a second time when it
   answers that its rate limit is reached (`-32005`).
+- `top` keeps a slow request in the feed: one that ended after a request
+  begun later was dropped.
 - `top`: after a shell opened with `e`, a config that doesn't load is
   reported instead of "back from eth", and a config change no longer makes
   a failed balance read look fresh.
