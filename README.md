@@ -17,7 +17,33 @@ dashboard (`top`) and disposable anvil forks (`fork`).
 
 ## Install
 
-Linux and macOS. Needs Rust 1.90 or later:
+Linux and macOS, on x86-64 and ARM. Releases after 2.3.0 come with prebuilt
+binaries. Pick your target:
+
+| System | `target` |
+| --- | --- |
+| Linux, x86-64 | `x86_64-unknown-linux-musl` |
+| Linux, ARM64 | `aarch64-unknown-linux-musl` |
+| macOS, Apple silicon | `aarch64-apple-darwin` |
+| macOS, Intel | `x86_64-apple-darwin` |
+
+then download the latest release, check it and put `chainz` on your `PATH`:
+
+```bash
+target=x86_64-unknown-linux-musl
+url=https://github.com/marktoda/chainz/releases/latest/download
+curl -fLO "$url/chainz-$target.tar.gz" -O "$url/SHA256SUMS"
+grep "chainz-$target.tar.gz" SHA256SUMS | shasum -a 256 -c &&
+  tar -xzf "chainz-$target.tar.gz" &&
+  mkdir -p ~/.local/bin && install -m 755 "chainz-$target/chainz" ~/.local/bin/
+```
+
+Where there is no `shasum`, use `sha256sum -c`. The Linux binaries are
+static and run on any distribution. The macOS ones are not notarized: one
+downloaded with a browser, not `curl`, needs
+`xattr -d com.apple.quarantine chainz` first.
+
+To build it yourself, with Rust 1.90 or later:
 
 ```bash
 cargo install chainz --locked

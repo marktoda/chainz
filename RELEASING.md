@@ -1,14 +1,22 @@
 # Releasing chainz
 
 Releases are tag-gated. Pushing a version tag publishes the workspace's six
-crates and creates a GitHub release, but only after the release candidate
-passes its tests and package check. All six share the one version in the
+crates and creates a GitHub release with prebuilt binaries, but only after
+every binary builds and the release candidate passes its tests and package
+check. All six share the one version in the
 root `Cargo.toml`, and `cargo publish --workspace` uploads them in
 dependency order (see [docs/architecture.md](docs/architecture.md#crates)).
 
 The five library crates are published only so `cargo install chainz`
 works ([no stable API](docs/architecture.md#crates)); their version always
 moves with `chainz`'s.
+
+The binaries come from `.github/workflows/binaries.yml`, which also runs on
+pull requests that touch it, `scripts/package-binary.sh`, a `Cargo.toml` or
+`Cargo.lock`. `scripts/package-binary.sh TARGET` builds one archive locally.
+The release job adds `SHA256SUMS`. If only that job fails, the crates are
+already published: re-run the failed job, which picks up the binaries
+already built.
 
 ## One-time repository setup
 
