@@ -517,7 +517,7 @@ fn v1_encrypted_record(private_key: &str, password: &str, with_params: bool) -> 
     .unwrap();
     let ciphertext = aes_gcm::Aes256Gcm::new_from_slice(&key)
         .unwrap()
-        .encrypt(aes_gcm::Nonce::from_slice(&nonce), private_key.as_bytes())
+        .encrypt(&aes_gcm::Nonce::from(nonce), private_key.as_bytes())
         .unwrap();
     let params = if with_params {
         format!(
