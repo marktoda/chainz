@@ -1,0 +1,138 @@
+//! A pinned proxy: one loopback URL, `http://127.0.0.1:<port>/<token>`,
+//! that forwards every JSON-RPC body to **one** endpoint and nowhere else.
+//!
+//! This is what a fork needs: anvil fetches state lazily, so every request
+//! must reach the same node, and anvil's argv (visible in `ps`) must carry
+//! no endpoint secret. Retries stay on that endpoint, by the gateway's own
+//! rule ([`SameEndpoint`]); there is no failover, no rate-limit smoothing
+//! and no inspector. When the upstream is a running gateway's pinned route,
+//! the gateway retries and the proxy only waits for it ([`Via::Gateway`]).
+//!
+//! The same loopback rules as the gateway apply: the
+//! token, a `Host` naming this server, `POST` with `application/json`, no
+//! CORS headers.
+
+use std::io;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use chainz_core::runtime::{GatewayAddr, LOOPBACK};
+use chainz_rpc::{HttpUpstream, RpcClient, SameEndpoint, Target};
+use hyper::body::Incoming;
+use hyper::{Request, Response};
+use tokio::net::TcpListener;
+
+use crate::auth;
+use crate::http::{self, BoxBody, PINNED, Reply, Tasks};
+use crate::router::PINNED_DEADLINE;
+
+/// A running pinned proxy; dropping it stops it at once (its only client,
+/// the fork's anvil, is stopped with it).
+pub struct PinnedProxy {
+    addr: GatewayAddr,
+    _server: Tasks,
+}
+
+impl std::fmt::Debug for PinnedProxy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PinnedProxy")
+            .field("port", &self.addr.port)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a pinned proxy forwards to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    /// The endpoint itself: the proxy retries there.
+    Endpoint,
+    /// A running gateway's pinned route to the endpoint, which retries
+    /// itself: the proxy sends each request once and waits as long as the
+    /// gateway may take to answer it.
+    Gateway,
+}
+
+impl Via {
+    fn client(self) -> RpcClient {
+        match self {
+            Via::Endpoint => RpcClient::new(),
+            Via::Gateway => RpcClient::with_timeout(PINNED_DEADLINE + GATEWAY_SLACK),
+        }
+    }
+}
+
+/// What the proxy allows a gateway past its deadline.
+const GATEWAY_SLACK: Duration = Duration::from_secs(5);
+
+struct State {
+    upstream: HttpUpstream,
+    via: Via,
+    target: Target,
+    addr: GatewayAddr,
+}
+
+impl PinnedProxy {
+    /// Bind a free loopback port and serve: each request body goes to
+    /// `target`, reached [`via`](Via) the endpoint or a gateway. The
+    /// proxy's tasks live on the runtime that calls this.
+    pub async fn start(target: Target, via: Via) -> io::Result<PinnedProxy> {
+        let listener = TcpListener::bind(SocketAddr::from((LOOPBACK, 0))).await?;
+        let addr = GatewayAddr {
+            port: listener.local_addr()?.port(),
+            token: auth::new_token(),
+        };
+        let state = Arc::new(State {
+            upstream: HttpUpstream::new(via.client()),
+            via,
+            target,
+            addr: addr.clone(),
+        });
+        let handler = move |request| {
+            let state = state.clone();
+            async move { handle(&state, request).await }
+        };
+        let mut server = Tasks::new();
+        server.serve(listener, handler, Duration::ZERO);
+        Ok(PinnedProxy {
+            addr,
+            _server: server,
+        })
+    }
+
+    /// The URL to hand out (for example to `anvil --fork-url`). Contains
+    /// the token: treat it as a secret from other local users.
+    pub fn url(&self) -> String {
+        self.addr.base_url()
+    }
+}
+
+/// One request: auth, then forwarding.
+async fn handle(state: &State, request: Request<Incoming>) -> Response<BoxBody> {
+    // Only `/<token>`: a chain or endpoint segment means nothing here.
+    let authorize = |path: &str| {
+        let token = GatewayAddr::parse_path(path)
+            .filter(|path| path.chain.is_none())
+            .map(|path| path.token);
+        match token.is_some_and(|token| auth::token_matches(token, &state.addr.token)) {
+            true => Ok(()),
+            false => Err(http::forbidden()),
+        }
+    };
+    let body = match http::guard(request, state.addr.port, authorize).await {
+        Ok(((), body)) => body,
+        Err(response) => return *response,
+    };
+    let answer = match state.via {
+        Via::Endpoint => SameEndpoint::forward(&state.upstream, &state.target, &body).await,
+        Via::Gateway => state.upstream.send(&state.target, body).await,
+    };
+    match answer {
+        Ok(answer) => Reply::ok(answer.body).into_response(),
+        // An HTTP error, so a client (anvil) treats it as a transport
+        // failure and never as chain state.
+        Err(error) => {
+            Reply::failure(&error, &serde_json::Value::Null, PINNED, "upstream").into_response()
+        }
+    }
+}

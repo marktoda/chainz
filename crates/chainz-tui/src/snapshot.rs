@@ -1,0 +1,277 @@
+//! The `--once --json` document: one snapshot of everything the tabs
+//! show, in a shape meant for `jq`.
+//!
+//! Amounts that can exceed 2^53 (wei, raw token units) are decimal strings.
+//! A value too large to read exactly (2^128 - 1 or more, which only a
+//! broken or hostile endpoint reports) is `null`, and amounts say so with
+//! `saturated`.
+//! URLs are redacted unless `--reveal` (they come from the plan, which
+//! applied that choice already).
+
+use serde::Serialize;
+
+use crate::model::{self, Fault, State, Via};
+use crate::view::{self, ChainRow};
+use chainz_rpc::abi::units::format_exact;
+
+/// The whole document.
+#[derive(Debug, Serialize)]
+pub struct Snapshot<'a> {
+    /// When the snapshot was taken, unix seconds.
+    pub at: u64,
+    /// The gateway, if one runs.
+    pub gateway: Gateway,
+    /// Every chain, in config order.
+    pub chains: Vec<Chain>,
+    /// Every signer with a cached address.
+    pub balances: Vec<SignerBalances>,
+    /// The gateway's status and metrics; `null` without a gateway.
+    pub traffic: Option<&'a model::TrafficSnapshot>,
+}
+
+/// Whether a gateway runs.
+#[derive(Debug, Serialize)]
+pub struct Gateway {
+    /// `chainz serve` holds its lock.
+    pub running: bool,
+    /// Its loopback port.
+    pub port: Option<u16>,
+}
+
+/// An error, as a class and a message.
+#[derive(Debug, Serialize)]
+pub struct Problem {
+    /// Stable class (`timeout`, `connect`, `rate_limited`, …).
+    pub class: String,
+    /// Human-readable text; never a URL.
+    pub message: String,
+}
+
+/// One chain.
+#[derive(Debug, Serialize)]
+pub struct Chain {
+    /// Short name.
+    pub name: String,
+    pub id: u64,
+    pub aliases: Vec<String>,
+    /// The endpoint serving the chain: the one the gateway reports
+    /// serving it from when the head was read through the gateway (it may
+    /// have failed over), else the configured active endpoint.
+    /// `endpoints[].active` marks the same one.
+    pub rpc: String,
+    /// Whether the head was read through the gateway.
+    pub via_gateway: bool,
+    /// `ok`, `lag`, `slow`, `down` or `pending`.
+    pub status: &'static str,
+    /// Head block number.
+    pub head: Option<u64>,
+    /// Head block timestamp, unix seconds.
+    pub block_timestamp: Option<u64>,
+    /// Seconds since the head block.
+    pub block_age_secs: Option<u64>,
+    /// Average block time, seconds.
+    pub block_time_secs: Option<f64>,
+    /// Base fee in wei; `null` when unknown or saturated.
+    pub base_fee_wei: Option<String>,
+    /// Base fee in gwei.
+    pub base_fee_gwei: Option<f64>,
+    /// Latency of the head request.
+    pub latency_ms: Option<u32>,
+    /// Median latency over the recent history.
+    pub p50_ms: Option<u32>,
+    /// Blocks behind the best known head.
+    pub lag_blocks: u64,
+    /// Why the head could not be read.
+    pub error: Option<Problem>,
+    /// The chain's endpoints, with their last known health.
+    pub endpoints: Vec<Endpoint>,
+}
+
+/// One endpoint, with its most recent probe (from the health history;
+/// `--once` does not probe).
+#[derive(Debug, Serialize)]
+pub struct Endpoint {
+    pub name: String,
+    /// URL, redacted unless `--reveal`.
+    pub url: String,
+    /// Whether it serves the chain (see [`Chain::rpc`]).
+    pub active: bool,
+    /// `ws://` or `wss://`.
+    pub websocket: bool,
+    /// `ok`, `lagging`, `failing`, `websocket`, `invalid` or `unknown`.
+    pub status: &'static str,
+    pub tags: Vec<String>,
+    /// Latency of the last probe.
+    pub latency_ms: Option<u32>,
+    /// Median latency over the recent probes.
+    pub p50_ms: Option<u32>,
+    /// Head at the last probe.
+    pub head: Option<u64>,
+    /// Blocks behind the best endpoint.
+    pub lag_blocks: Option<u64>,
+    /// Error class of the last probe.
+    pub error: Option<String>,
+    /// When it was last probed, unix milliseconds.
+    pub probed_at_ms: Option<u64>,
+}
+
+/// One signer's balances across chains.
+#[derive(Debug, Serialize)]
+pub struct SignerBalances {
+    pub signer: String,
+    /// Its cached address.
+    pub address: String,
+    /// One entry per chain.
+    pub chains: Vec<ChainBalances>,
+}
+
+/// One signer's balances on one chain.
+#[derive(Debug, Serialize)]
+pub struct ChainBalances {
+    pub chain: String,
+    pub id: u64,
+    /// `multicall3` or `batch`.
+    pub via: Option<&'static str>,
+    /// Native balance.
+    pub native: Option<Amount>,
+    /// Built-in token balances.
+    pub tokens: Vec<TokenBalance>,
+    /// Why the balances could not be read.
+    pub error: Option<Problem>,
+}
+
+/// An amount in raw units and formatted with its decimals.
+#[derive(Debug, Serialize)]
+pub struct Amount {
+    pub symbol: String,
+    pub decimals: u8,
+    /// Raw units, as a decimal string; `null` when saturated.
+    pub raw: Option<String>,
+    /// `raw / 10^decimals`, exact; `null` when saturated.
+    pub formatted: Option<String>,
+    /// The endpoint reported 2^128 - 1 or more: not an amount to trust.
+    pub saturated: bool,
+}
+
+/// One token balance.
+#[derive(Debug, Serialize)]
+pub struct TokenBalance {
+    /// Label name (`usdc`).
+    pub name: String,
+    pub address: String,
+    /// The balance; `null` when the call failed.
+    pub balance: Option<Amount>,
+}
+
+fn amount(a: view::Amount) -> Amount {
+    let raw = view::exact(a.raw);
+    Amount {
+        symbol: a.symbol.to_string(),
+        decimals: a.decimals,
+        raw: raw.map(|r| r.to_string()),
+        formatted: raw.map(|r| format_exact(r, a.decimals)),
+        saturated: raw.is_none(),
+    }
+}
+
+impl From<&Fault> for Problem {
+    fn from(fault: &Fault) -> Self {
+        Problem {
+            class: fault.class.to_string(),
+            message: fault.message.clone(),
+        }
+    }
+}
+
+fn chain(state: &State, row: &ChainRow) -> Chain {
+    let c = row.chain;
+    let head = c.head.as_ref();
+    Chain {
+        name: c.info.name.clone(),
+        id: c.info.id,
+        aliases: c.info.aliases.clone(),
+        rpc: row.rpc.to_string(),
+        via_gateway: c.via_gateway,
+        status: row.status.word(),
+        head: head.map(|h| h.number),
+        block_timestamp: head.and_then(|h| h.timestamp),
+        block_age_secs: row.block_age_secs,
+        block_time_secs: row.block_time_secs,
+        base_fee_wei: row.base_fee_wei.map(|f| f.to_string()),
+        base_fee_gwei: row.base_fee_gwei(),
+        latency_ms: head.map(|h| h.latency_ms),
+        p50_ms: row.p50_ms,
+        lag_blocks: c.lag,
+        error: c.fault.as_ref().map(Problem::from),
+        endpoints: view::endpoint_rows(state, c)
+            .into_iter()
+            .map(|r| Endpoint {
+                name: r.endpoint.info.name.clone(),
+                url: r.endpoint.info.url.clone(),
+                active: r.serving,
+                websocket: r.endpoint.info.websocket,
+                status: r.status.word(),
+                tags: r.endpoint.tags.clone(),
+                latency_ms: r.latency_ms,
+                p50_ms: r.p50_ms,
+                head: r.latest.and_then(|s| s.head),
+                lag_blocks: r.lag,
+                error: r
+                    .latest
+                    .and_then(|s| s.error)
+                    .map(|class| class.to_string()),
+                probed_at_ms: r.latest.map(|s| s.at_ms),
+            })
+            .collect(),
+    }
+}
+
+fn balances(state: &State) -> Vec<SignerBalances> {
+    state
+        .signers
+        .iter()
+        .filter_map(|signer| Some((signer, signer.address?)))
+        .map(|(signer, address)| SignerBalances {
+            signer: signer.name.clone(),
+            address: address.to_checksum(),
+            chains: view::balance_rows(signer, &state.chains)
+                .into_iter()
+                .map(|row| ChainBalances {
+                    chain: row.chain.info.name.clone(),
+                    id: row.chain.info.id,
+                    via: row.via.map(Via::word),
+                    native: row.native.amount().map(amount),
+                    tokens: row
+                        .tokens
+                        .iter()
+                        .map(|(token, balance)| TokenBalance {
+                            name: token.name.clone(),
+                            address: token.address.to_checksum(),
+                            balance: balance.amount().map(amount),
+                        })
+                        .collect(),
+                    error: row.chain.balance_fault.as_ref().map(Problem::from),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+impl<'a> Snapshot<'a> {
+    /// The snapshot of `state` at `now_ms`.
+    pub fn new(state: &'a State, now_ms: u64) -> Self {
+        Snapshot {
+            at: now_ms / 1_000,
+            gateway: Gateway {
+                running: state.gateway.is_some(),
+                port: state.gateway.as_ref().map(|g| g.port),
+            },
+            chains: view::chain_rows(state, &state.chains, now_ms)
+                .iter()
+                .map(|row| chain(state, row))
+                .collect(),
+            balances: balances(state),
+            traffic: state.traffic.as_ref(),
+        }
+    }
+}

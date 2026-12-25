@@ -1,0 +1,3 @@
+ NAME  ID    ALIASES            RPC                       EPS  SIGNER    EXPLORER
+*eth   1     ethereum, mainnet  infura                    5    deployer  etherscan
+ base  8453  -                  public https://…base.org  1    default   -
