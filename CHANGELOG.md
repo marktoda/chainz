@@ -9,6 +9,9 @@
   network it forks: `init` no longer attaches Etherscan to it,
   `doctor --discover` refuses it (its parent's public RPCs would have been
   added as the fork's), and `add` gives it no chainlist name as an alias.
+- An endpoint that refuses JSON-RPC batches no longer looks dead: a health
+  probe asks it again call by call, so `doctor --fix` keeps it and the
+  gateway fails over to it.
 - Endpoint history is kept per URL: two chains with one ID and endpoint
   name (a fork and its parent) no longer erase each other's latency, errors
   and capability tags, and an open `top` no longer brings an old URL's
