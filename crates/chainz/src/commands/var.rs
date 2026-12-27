@@ -92,6 +92,9 @@ fn set(args: &VarSetArgs) -> Result<i32> {
         "{} variable '{name}'",
         if existed { "Updated" } else { "Set" }
     );
+    if chainz.overridden_vars()?.contains(&name) {
+        eprintln!("{}", ui::ERR.warn(&ui::overridden_var(name)));
+    }
     Ok(0)
 }
 

@@ -10,6 +10,7 @@ fn tx(config: &str) -> Tx {
         Path::new("config.toml"),
         "",
         Path::new("secrets.toml"),
+        Env::from_fn(|_| None),
     )
     .unwrap()
 }
@@ -217,6 +218,7 @@ fn signer_records_merge_and_remove_with_their_secret() {
         Path::new("config.toml"),
         "[signers.hot]\nprivate_key = \"0x01\"\n",
         Path::new("secrets.toml"),
+        Env::from_fn(|_| None),
     )
     .unwrap();
     let signer: Signer = toml::from_str(

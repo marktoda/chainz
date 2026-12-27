@@ -131,8 +131,8 @@ pub enum LoadMode {
 }
 
 /// Migrate a v1 config under `lock`, if there is one to migrate.
-fn migrate_notice(lock: &WriteLock) -> Result<Option<Notice>> {
-    let summary = migrate::migrate_locked(lock)?;
+fn migrate_notice(lock: &WriteLock, env: Env) -> Result<Option<Notice>> {
+    let summary = migrate::migrate_locked(lock, env)?;
     Ok(summary.map(|summary| Notice::Migrated {
         summary,
         config: lock.paths().config().to_path_buf(),
@@ -169,6 +169,7 @@ impl Chainz {
             LoadMode::Strict | LoadMode::Lenient => Access::Own,
             LoadMode::Peek => Access::Peek,
         };
+        let env = Env::process();
         let mut notices = Vec::new();
         // Before the read: a change made during it shows as one.
         let mut stamp = paths.stamp();
@@ -176,7 +177,7 @@ impl Chainz {
         notices.extend(warning.map(Notice::Permissions));
         if text.is_none() && access == Access::Own && migrate::pending(&paths).is_some() {
             let lock = WriteLock::acquire(&paths)?;
-            notices.extend(migrate_notice(&lock)?);
+            notices.extend(migrate_notice(&lock, env)?);
             stamp = paths.stamp();
             text = files::read(paths.config(), access)?.0;
         }
@@ -202,7 +203,7 @@ impl Chainz {
             secrets: OnceCell::new(),
             notices: RefCell::new(notices),
             sink: None,
-            env: Env::process(),
+            env,
         })
     }
 
@@ -292,6 +293,17 @@ impl Chainz {
         Ok(self.secrets.get_or_init(|| loaded))
     }
 
+    /// The variables of `secrets.toml` that the environment gives another
+    /// value, which is the one `${VAR}` resolves to.
+    pub fn overridden_vars(&self) -> Result<Vec<&str>> {
+        let vars = &self.secrets()?.vars;
+        Ok(vars
+            .iter()
+            .filter(|(name, stored)| crate::secrets::is_overridden(&self.env, name, stored))
+            .map(|(name, _)| name.as_str())
+            .collect())
+    }
+
     /// The `${VAR}` resolver for chain `chain_name` (ID `chain_id`): the
     /// built-ins `${CHAIN}` and `${CHAIN_ID}`, then variables as
     /// [`VarResolver`] looks them up (`secrets.toml` is read only if
@@ -343,7 +355,7 @@ impl Chainz {
     /// if it changed. On any error nothing is written.
     pub fn transact<T>(&mut self, edit: impl FnOnce(&mut Tx) -> Result<T>) -> Result<T> {
         let lock = WriteLock::acquire(&self.paths)?;
-        if let Some(notice) = migrate_notice(&lock)? {
+        if let Some(notice) = migrate_notice(&lock, self.env)? {
             self.notify(notice);
         }
         let Edited {
@@ -387,6 +399,7 @@ impl Chainz {
             self.paths.config(),
             &secrets_text,
             self.paths.secrets(),
+            self.env,
         )?;
         let out = edit(&mut tx)?;
         let (config, secrets) = tx.check(self.paths.config())?;
@@ -422,7 +435,13 @@ impl Chainz {
     /// [`replace_chain_snippet`](Self::replace_chain_snippet)).
     pub fn chain_snippet(&self, name: &str) -> Result<ChainSnippet> {
         let config = self.config_text()?;
-        let tx = Tx::parse(&config, self.paths.config(), "", self.paths.secrets())?;
+        let tx = Tx::parse(
+            &config,
+            self.paths.config(),
+            "",
+            self.paths.secrets(),
+            self.env,
+        )?;
         Ok(ChainSnippet {
             chain: name.to_string(),
             text: tx.chain_snippet(name)?,

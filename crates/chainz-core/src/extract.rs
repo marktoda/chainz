@@ -19,10 +19,13 @@
 //! Variable names: `INFURA_KEY` and `ALCHEMY_KEY` for URL keys,
 //! `<ENDPOINT>_<HEADER>` for headers, `ETHERSCAN_API_KEY` for an
 //! Etherscan explorer's key and `<EXPLORER>_API_KEY` for any other; `_2`,
-//! `_3`… on collision. A value some variable already holds reuses that
-//! variable.
+//! `_3`… on collision, which is a variable or an environment variable (it
+//! would win over `secrets.toml`) with another value. A value some variable
+//! already holds reuses that variable, unless the environment overrides it.
 
+use crate::contract::Env;
 use crate::model::{Config, Endpoint, Explorer, Record};
+use crate::secrets::is_overridden;
 use crate::template;
 use indexmap::IndexMap;
 use std::collections::HashMap;
@@ -31,17 +34,30 @@ use zeroize::Zeroize;
 
 /// Variable names and values: the existing ones plus those created for
 /// extracted secrets. `Debug` shows names only.
-#[derive(Default)]
 pub(crate) struct VarTable {
+    env: Env,
     by_value: HashMap<String, String>,
     vars: IndexMap<String, String>,
     created: Vec<String>,
 }
 
 impl VarTable {
+    /// An empty table, for variables resolved against `env`.
+    pub(crate) fn new(env: Env) -> Self {
+        Self {
+            env,
+            by_value: HashMap::new(),
+            vars: IndexMap::new(),
+            created: Vec::new(),
+        }
+    }
+
     /// A table over existing variables (`secrets.toml`'s `[vars]`).
-    pub(crate) fn with_vars<'a>(vars: impl IntoIterator<Item = (&'a String, &'a String)>) -> Self {
-        let mut table = Self::default();
+    pub(crate) fn with_vars<'a>(
+        env: Env,
+        vars: impl IntoIterator<Item = (&'a String, &'a String)>,
+    ) -> Self {
+        let mut table = Self::new(env);
         for (name, value) in vars {
             table.insert(name, value);
         }
@@ -49,21 +65,28 @@ impl VarTable {
     }
 
     /// Record an existing variable. The first variable holding a value is
-    /// the one [`intern`](Self::intern) reuses for it.
+    /// the one [`intern`](Self::intern) reuses for it, unless `${name}`
+    /// resolves to something else (the environment overrides it).
     pub(crate) fn insert(&mut self, name: &str, value: &str) {
-        self.by_value
-            .entry(value.to_string())
-            .or_insert_with(|| name.to_string());
+        if !is_overridden(&self.env, name, value) {
+            self.by_value
+                .entry(value.to_string())
+                .or_insert_with(|| name.to_string());
+        }
         self.vars.insert(name.to_string(), value.to_string());
     }
 
     /// The variable holding `secret`: an existing one, else a new one named
     /// after `base` (see [`new_var_name`](crate::secrets::new_var_name)).
+    /// Its name is one the environment gives no other value, so `${NAME}`
+    /// is `secret`.
     pub(crate) fn intern(&mut self, base: &str, secret: &str) -> String {
         if let Some(name) = self.by_value.get(secret) {
             return name.clone();
         }
-        let name = crate::secrets::new_var_name(base, |n| self.vars.contains_key(n));
+        let name = crate::secrets::new_var_name(base, |n| {
+            self.vars.contains_key(n) || is_overridden(&self.env, n, secret)
+        });
         self.insert(&name, secret);
         self.created.push(name.clone());
         name
@@ -298,10 +321,14 @@ impl SecretPlan {
 
 /// Plan moving every literal secret in `config` into variables, reusing
 /// `existing` variables (`secrets.toml`'s `[vars]`) that hold the same
-/// value. Used by `doctor --fix`; `add` and `update` extract only
+/// value and avoiding names `env` overrides. Used by `doctor --fix`; `add` and `update` extract only
 /// the endpoints they write ([`Tx::edit_chain`](crate::tx::Tx::edit_chain)).
-pub fn plan_secret_extraction(config: &Config, existing: &IndexMap<String, String>) -> SecretPlan {
-    let mut vars = VarTable::with_vars(existing);
+pub fn plan_secret_extraction(
+    config: &Config,
+    existing: &IndexMap<String, String>,
+    env: Env,
+) -> SecretPlan {
+    let mut vars = VarTable::with_vars(env, existing);
     let mut endpoints = Vec::new();
     let mut explorer_keys = Vec::new();
     let mut moved = Vec::new();
@@ -376,7 +403,7 @@ plain = "https://mainnet.base.org"
         let mut existing = IndexMap::new();
         existing.insert("ALREADY".to_string(), "x".to_string());
         existing.insert("MY_ALCHEMY".to_string(), "alchemykey0001".to_string());
-        let plan = plan_secret_extraction(&config, &existing);
+        let plan = plan_secret_extraction(&config, &existing, Env::from_fn(|_| None));
         let moved: Vec<String> = plan.moved.iter().map(ToString::to_string).collect();
         assert_eq!(
             moved,
@@ -405,6 +432,7 @@ plain = "https://mainnet.base.org"
             std::path::Path::new("config.toml"),
             "[vars]\nALREADY = \"x\"\nMY_ALCHEMY = \"alchemykey0001\"\n",
             std::path::Path::new("secrets.toml"),
+            Env::from_fn(|_| None),
         )
         .unwrap();
         assert_eq!(tx.extract_all_secrets().unwrap(), plan.moved);
@@ -426,7 +454,7 @@ plain = "https://mainnet.base.org"
         assert_eq!(secrets.vars["GW_X_LIST"], "a,b");
 
         // Nothing left to do.
-        assert!(plan_secret_extraction(&config, &secrets.vars).is_empty());
+        assert!(plan_secret_extraction(&config, &secrets.vars, Env::from_fn(|_| None)).is_empty());
     }
 
     #[test]
@@ -439,6 +467,7 @@ plain = "https://mainnet.base.org"
             std::path::Path::new("config.toml"),
             "",
             std::path::Path::new("secrets.toml"),
+            Env::from_fn(|_| None),
         )
         .unwrap();
         let moved = tx.extract_all_secrets().unwrap();

@@ -138,7 +138,7 @@ impl Env {
 
     /// An environment answered by `get` (tests).
     #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn from_fn(get: fn(&str) -> Option<String>) -> Self {
+    pub(crate) const fn from_fn(get: fn(&str) -> Option<String>) -> Self {
         Self { get }
     }
 

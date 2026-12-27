@@ -26,12 +26,12 @@
 //! are never dropped without such a note.
 
 use crate::address::Address;
-use crate::contract::headers;
+use crate::contract::{Env, headers};
 use crate::extract::{self, VarTable};
 use crate::fmt::count;
 use crate::model::{Backend, Chain, Endpoint, Explorer, Signer};
 use crate::names;
-use crate::secrets::{SignerSecret, check_var_name};
+use crate::secrets::{SignerSecret, check_var_name, is_overridden};
 use crate::store::files::{StorePaths, WriteLock, new_config_text};
 use crate::template;
 use crate::tx::Tx;
@@ -242,13 +242,16 @@ fn signer_name(raw: &str, taken: &HashSet<String>) -> String {
 
 /// New names for the v1 variables v2 would reject (`A-B`, `CHAIN`). Names
 /// that are already valid are claimed first, so a cleaned-up name never
-/// takes one; a clash gets `_2`, `_3`….
-fn var_renames(vars: &BTreeMap<String, String>) -> HashMap<String, String> {
+/// takes one; a clash, also with a name `env` gives another value, gets
+/// `_2`, `_3`….
+fn var_renames(vars: &BTreeMap<String, String>, env: Env) -> HashMap<String, String> {
     let keep = |n: &str| check_var_name(n).is_ok();
     let mut taken: HashSet<String> = vars.keys().filter(|n| keep(n)).cloned().collect();
     let mut renames = HashMap::new();
-    for name in vars.keys().filter(|n| !keep(n)) {
-        let new = crate::secrets::new_var_name(name, |n| taken.contains(n));
+    for (name, value) in vars.iter().filter(|(n, _)| !keep(n)) {
+        let new = crate::secrets::new_var_name(name, |n| {
+            taken.contains(n) || is_overridden(&env, n, value)
+        });
         taken.insert(new.clone());
         renames.insert(name.clone(), new);
     }
@@ -256,7 +259,7 @@ fn var_renames(vars: &BTreeMap<String, String>) -> HashMap<String, String> {
 }
 
 /// Compute the migration of v1 JSON text without touching the filesystem.
-pub(crate) fn plan(v1_json: &str) -> Result<Plan> {
+pub(crate) fn plan(v1_json: &str, env: Env) -> Result<Plan> {
     let v1: V1Config = serde_json::from_str(v1_json).map_err(|e| {
         anyhow!(
             "failed to parse the v1 config: {:?} error at line {}, column {}",
@@ -269,9 +272,9 @@ pub(crate) fn plan(v1_json: &str) -> Result<Plan> {
 
     // Variables (step 6), renaming those v2 would reject. Every template
     // is rewritten in one pass, so renames never chain.
-    let renames = var_renames(&v1.variables);
+    let renames = var_renames(&v1.variables, env);
     let rename = |text: &str| template::rename_vars(text, &renames);
-    let mut vars = VarTable::default();
+    let mut vars = VarTable::new(env);
     for (name, value) in &v1.variables {
         let new = renames.get(name).unwrap_or(name);
         if new != name {
@@ -293,6 +296,7 @@ pub(crate) fn plan(v1_json: &str) -> Result<Plan> {
         Path::new("config.toml"),
         "",
         Path::new("secrets.toml"),
+        env,
     )?;
     if let Some(default) = &v1.default_chain {
         match chains.by_v1_name.get(&default.to_ascii_lowercase()) {
@@ -854,20 +858,20 @@ pub(crate) fn pending(paths: &StorePaths) -> Option<PathBuf> {
 }
 
 /// [`plan`] for the v1 file at `source`.
-fn plan_file(source: &Path) -> Result<Plan> {
+fn plan_file(source: &Path, env: Env) -> Result<Plan> {
     let text = std::fs::read_to_string(source)
         .with_context(|| format!("failed to read {}", source.display()))?;
-    plan(&text).with_context(|| format!("failed to migrate {}", source.display()))
+    plan(&text, env).with_context(|| format!("failed to migrate {}", source.display()))
 }
 
 /// Migrate under `lock`. Returns `None` when there was nothing to do
 /// (config.toml exists, or no v1 file).
-pub(crate) fn migrate_locked(lock: &WriteLock) -> Result<Option<Summary>> {
+pub(crate) fn migrate_locked(lock: &WriteLock, env: Env) -> Result<Option<Summary>> {
     let paths = lock.paths();
     let Some(source) = pending(paths) else {
         return Ok(None);
     };
-    let mut plan = plan_file(&source)?;
+    let mut plan = plan_file(&source, env)?;
     let secrets = (!plan.secrets_toml.is_empty()).then_some(plan.secrets_toml.as_str());
     crate::store::files::write_pair(paths, Some(&plan.config_toml), secrets)?;
     let backup = backup_path(&source);

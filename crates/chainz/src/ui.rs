@@ -507,6 +507,13 @@ pub fn report_moved(moved: &[chainz_core::extract::Moved]) {
     }
 }
 
+/// Why the value stored for `${name}` is not the one used.
+pub fn overridden_var(name: &str) -> String {
+    format!(
+        "${name} is set to another value in your environment, which is used instead of the one in secrets.toml"
+    )
+}
+
 /// What an edit did besides its changes: the secrets it moved, and its
 /// warnings (stderr).
 pub fn report_asides(report: &chainz_core::tx::EditReport) {
