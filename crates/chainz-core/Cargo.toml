@@ -23,7 +23,7 @@ hex.workspace = true
 dirs = "6"
 zeroize.workspace = true
 aes-gcm = "0.11"
-argon2 = "0.5"
+argon2 = "0.6"
 base64.workspace = true
 rand.workspace = true
 keyring = { version = "3", features = ["apple-native", "sync-secret-service", "vendored"] }
